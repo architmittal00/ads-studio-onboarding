@@ -2,6 +2,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
 import { graphGet, graphGetAllPages, graphGetInsights } from "@/lib/facebookGraph";
 import { chunk, fetchAdDetails } from "@/lib/adCreativeDetails";
+import { createLimiter, MAX_PARALLEL_CALLS, maxPiecesPerAccount, planChunks } from "@/lib/insightChunks";
 import { toMajorUnits } from "@/lib/reportShared";
 import { normalizeStatus } from "@/lib/statusNormalize";
 import {
@@ -20,12 +21,6 @@ import {
 
 const MAX_RANGE_DAYS = 365;
 const MAX_ACCOUNTS = 10;
-// Multiple of 7 — when `time_increment=7` (weekly grouping), Facebook buckets
-// days starting from each call's own `time_range.since`, so a chunk boundary
-// that didn't land on a multiple of 7 would split one calendar week across
-// two chunks as two partial-week rows instead of one. 28 (four weeks) keeps
-// every chunk's week buckets contiguous with the next chunk's.
-const CHUNK_DAYS = 28;
 const VALID_LEVELS = LEVEL_OPTIONS.map((l) => l.value);
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -90,26 +85,6 @@ function isoDate(date) {
 // day, not 0) — matches how a human reads a date range picker.
 function inclusiveDayCount(since, until) {
   return Math.round((new Date(`${until}T00:00:00Z`) - new Date(`${since}T00:00:00Z`)) / DAY_MS) + 1;
-}
-
-// Splits one {since, until} range into consecutive sub-ranges of at most
-// `maxDays` each (the last one shorter if it doesn't divide evenly) — e.g.
-// a 90-day range in 28-day chunks becomes [28, 28, 28, 6] days. A range
-// already within the cap comes back as a single chunk, so this is a no-op
-// for the common case (today/this-week/last-30-days presets).
-function splitRangeIntoChunks(since, until, maxDays) {
-  const chunks = [];
-  let chunkStart = new Date(`${since}T00:00:00Z`);
-  const end = new Date(`${until}T00:00:00Z`);
-  while (chunkStart <= end) {
-    const chunkEnd = new Date(chunkStart);
-    chunkEnd.setUTCDate(chunkEnd.getUTCDate() + maxDays - 1);
-    if (chunkEnd > end) chunkEnd.setTime(end.getTime());
-    chunks.push({ since: isoDate(chunkStart), until: isoDate(chunkEnd) });
-    chunkStart = new Date(chunkEnd);
-    chunkStart.setUTCDate(chunkStart.getUTCDate() + 1);
-  }
-  return chunks;
 }
 
 // Drops any raw Graph API row that doesn't pass every active name filter —
@@ -656,10 +631,12 @@ export default async function handler(req, res) {
   // "monthly" buckets stay unchunked regardless of range length — even a
   // full MAX_RANGE_DAYS range is at most ~13 calendar-month buckets, nowhere
   // near enough rows to need splitting, and a fixed-day chunk size like
-  // CHUNK_DAYS would cut across calendar month boundaries anyway (the exact
-  // problem CHUNK_DAYS being a multiple of 7 exists to avoid for weekly).
+  // a fixed-day piece would cut across calendar month boundaries anyway (see
+  // lib/insightChunks.js for how weekly pieces stay on week boundaries).
   const currentChunks =
-    validTimeIncrement && validTimeIncrement !== "monthly" ? splitRangeIntoChunks(since, until, CHUNK_DAYS) : [{ since, until }];
+    validTimeIncrement && validTimeIncrement !== "monthly"
+      ? planChunks(since, until, { level: fetchLevel, hasBreakdown: group.breakdowns.length > 0, timeIncrement: validTimeIncrement, maxPieces: maxPiecesPerAccount(accountIds.length) })
+      : [{ since, until }];
 
   // One flat list of calls across every account, every current-period chunk,
   // and (when comparing) the previous period — run together in a single
@@ -702,15 +679,17 @@ export default async function handler(req, res) {
       )
     : null;
 
+  // At most MAX_PARALLEL_CALLS Meta calls run at once (lib/insightChunks.js); the rest start as these finish.
+  const limit = createLimiter(MAX_PARALLEL_CALLS);
   const callPlan = [];
   const rawCalls = [];
   for (const accountId of accountIds) {
     for (const chunk of currentChunks) {
-      rawCalls.push(graphGetInsights(`/${accountId}/insights`, token, { ...baseParams, time_range: chunk }, { timeoutMs: insightsTimeoutMs }));
+      rawCalls.push(limit(() => graphGetInsights(`/${accountId}/insights`, token, { ...baseParams, time_range: chunk }, { timeoutMs: insightsTimeoutMs })));
       callPlan.push({ accountId, period: "current" });
     }
     if (compareToPrevious) {
-      rawCalls.push(graphGetInsights(`/${accountId}/insights`, token, { ...baseParams, time_range: previousRange }, { timeoutMs: insightsTimeoutMs }));
+      rawCalls.push(limit(() => graphGetInsights(`/${accountId}/insights`, token, { ...baseParams, time_range: previousRange }, { timeoutMs: insightsTimeoutMs })));
       callPlan.push({ accountId, period: "previous" });
     }
   }
