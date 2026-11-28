@@ -1291,7 +1291,7 @@ export default function Explore() {
   useEffect(() => {
     pendingPersistRef.current = {
       activeViewId,
-      views: views.map(({ result, resultFetchedAt, loading, error, progressMessage, needsHydrate, ...spec }) => spec),
+      views: views.map(({ result, resultFetchedAt, loadMs, loading, error, progressMessage, needsHydrate, ...spec }) => spec),
       groups: liveGroups,
     };
     clearTimeout(persistTimerRef.current);
@@ -1350,6 +1350,7 @@ export default function Explore() {
         updateView(view.id, {
           result: cached.data,
           resultFetchedAt: cached.fetchedAt,
+          loadMs: null,
           error: null,
           chartMetricKey: firstChartableKey(cached.data.meta.metricKeys, effectiveCatalog, cached.data.meta.accountIds.length),
         });
@@ -1367,6 +1368,11 @@ export default function Explore() {
     // satisfy the "no impure call directly in a component-scoped function"
     // lint rule, even though this one only ever runs from an event handler.
     let startedAt = null;
+    // When the load began, for "took 8s" next to the result (read inside a callback for the same lint reason as above).
+    let loadStart = null;
+    Promise.resolve().then(() => {
+      loadStart = Date.now();
+    });
     fetchExploreInsights(spec, (message) => {
       // Gated on elapsed time, not just "a progress event arrived" — the
       // backend emits these as each account/chunk finishes regardless of how
@@ -1381,6 +1387,7 @@ export default function Explore() {
         updateView(view.id, {
           result: json,
           resultFetchedAt: Date.now(),
+          loadMs: loadStart != null ? Date.now() - loadStart : null,
           error: null,
           chartMetricKey: firstChartableKey(json.meta.metricKeys, effectiveCatalog, json.meta.accountIds.length),
         });
@@ -2296,7 +2303,7 @@ export default function Explore() {
   const resultArea = (
     <>
       {activeView.error && <div className={styles.error}>Error: {activeView.error}</div>}
-      {activeView.loading && !result && <Loader label={activeView.progressMessage || "Running your query…"} />}
+      {activeView.loading && !result && <Loader timer label={activeView.progressMessage || "Running your query…"} />}
       {!isMobile && !activeView.error && !activeView.loading && !result && (
         <ExploreEmptyState canRunQuery={canRunQuery} loading={activeView.loading} onRun={() => runQueryForView(activeView, false)} />
       )}
@@ -2323,13 +2330,13 @@ export default function Explore() {
                 zIndex: 20,
               }}
             >
-              <Loader label={activeView.progressMessage || describeQuery(activeView)} />
+              <Loader timer label={activeView.progressMessage || describeQuery(activeView)} />
             </div>
           )}
 
           {isMobile ? renderMobileResultBar() : (
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-            <CacheStatus label="Result" fetchedAt={activeView.resultFetchedAt} loading={false} onRefresh={() => runQueryForView(activeView, true)} />
+            <CacheStatus label="Result" fetchedAt={activeView.resultFetchedAt} tookMs={activeView.loadMs ?? null} loading={false} onRefresh={() => runQueryForView(activeView, true)} />
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               {showAttention && <AttentionStatus state={attention} />}
               <button type="button" className={styles.btnSecondary} onClick={handleExportCsv}>
@@ -2526,7 +2533,7 @@ export default function Explore() {
               onTableViewChange={updateActive}
             />
           ) : result.meta.lazyDates ? (
-            <Loader label="Loading every date for the chart…" />
+            <Loader timer label="Loading every date for the chart…" />
           ) : activeView.chartMetricKey ? (
             <ExploreChart
               rows={chartRows}

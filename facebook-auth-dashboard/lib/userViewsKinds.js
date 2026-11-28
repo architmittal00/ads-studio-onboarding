@@ -16,7 +16,7 @@ export const VIEW_KINDS = {
 export const VIEW_KIND_NAMES = Object.keys(VIEW_KINDS);
 
 // Keys that hold fetched data or transient state. Removed wherever they appear in a view.
-const DATA_KEYS = new Set(["result", "resultFetchedAt", "rows", "progressMessage", "needsHydrate", "loading", "error"]);
+const DATA_KEYS = new Set(["result", "resultFetchedAt", "loadMs", "rows", "progressMessage", "needsHydrate", "loading", "error"]);
 const MAX_BYTES = 600 * 1024;
 
 function strip(value, depth) {
