@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Custom Views: a timer while data loads, and how long it took (2026-11-28)
+The Custom Views loading screens (first run, the "Updating — Ad…" overlay when a view re-runs, and "Loading every date for the chart…") now show a live **"Loading for 12s"** counter (`timer` prop on `components/Loader.js`; counts from the moment the loader appears, formats as `8s` / `1m 05s`). Once the data is in, the status line reads **"Result loaded 2 minutes ago · took 8s."** (`tookMs` on `components/CacheStatus.js`, from `view.loadMs` in `pages/explore.js`; not shown for results served from the browser cache). `loadMs` is kept out of the saved tab settings (stripped in the persist step and listed in `DATA_KEYS` in `lib/userViewsKinds.js`). Other screens' loaders can opt in with `<Loader timer />`.
+
 ### Sidebar logo made smaller (2026-11-26)
 The expanded sidebar's Fastrr Sentinel logo was too big next to the menu; it is now 78px wide (was 112px) and the collapsed mark 26px (was 30px).
 
