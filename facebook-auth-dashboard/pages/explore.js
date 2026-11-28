@@ -3061,7 +3061,7 @@ export default function Explore() {
                   )}
 
                   <div>
-                    <SectionHeading hint="Include or exclude any campaign, ad set, or ad whose name contains the text below — works at any Level above, not just the matching one: e.g. exclude a campaign by name while still viewing Account-level totals, and that campaign's numbers come out of the total, not just off the screen. Add as many as you like, mixing include and exclude; takes effect next time you run the query.">
+                    <SectionHeading hint="Include or exclude any campaign, ad set, or ad whose name contains the text below — works at any Level above, not just the matching one: e.g. exclude a campaign by name while still viewing Account-level totals, and that campaign's numbers come out of the total, not just off the screen. Add as many as you like, mixing include and exclude: a row has to match every “Include only” filter and none of the “Exclude” ones (so “Ad name contains hair” plus “Ad name contains sra” keeps only ads with both words); takes effect next time you run the query.">
                       Filter rows by name
                     </SectionHeading>
                     <div className={styles.tabGroup} style={{ marginBottom: 8 }}>
@@ -3104,6 +3104,11 @@ export default function Explore() {
                         {newFilterMode === "include" ? "+ Include" : "+ Exclude"}
                       </button>
                     </div>
+                    {(activeView.nameFilters || []).filter((f) => f.mode === "include").length > 1 && (
+                      <p className={styles.muted} style={{ margin: "8px 0 0" }}>
+                        A row must match <b>all</b> of the &quot;Include&quot; filters to be shown.
+                      </p>
+                    )}
                     {(activeView.nameFilters || []).length > 0 && (
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
                         {activeView.nameFilters.map((f) => (

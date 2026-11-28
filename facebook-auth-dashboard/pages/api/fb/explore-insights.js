@@ -91,9 +91,10 @@ function inclusiveDayCount(since, until) {
 // run before anything else touches these rows, so an excluded entity never
 // contributes to a later rollup's sum. Exclude filters are ANDed together
 // (a row is dropped if it matches ANY of them — "not X and not Y"); include
-// filters are ORed together (a row is kept only if it matches AT LEAST ONE
-// of them, when there's at least one — "must be A or B"), the usual
-// allow-list-vs-blocklist combination. A row missing the field entirely
+// filters are ANDed together too (a row is kept only if it matches EVERY one
+// of them — "name contains A and contains B"), so each extra include narrows
+// the list further, the way adding a filter does everywhere else. (They were
+// ORed until 2026-11-29, which made a second include widen the list.) A row missing the field entirely
 // (e.g. an "Ad name" filter applied to a row fetched at the Campaign level)
 // just never matches, same as the original client-side version of this
 // filter.
@@ -104,7 +105,7 @@ function applyNameFilters(rows, filters) {
   const matches = (row, f) => String(row[NAME_FILTER_RAW_FIELD[f.field]] ?? "").toLowerCase().includes(f.value);
   return rows.filter((row) => {
     if (excludes.some((f) => matches(row, f))) return false;
-    if (includes.length > 0 && !includes.some((f) => matches(row, f))) return false;
+    if (includes.some((f) => !matches(row, f))) return false;
     return true;
   });
 }
