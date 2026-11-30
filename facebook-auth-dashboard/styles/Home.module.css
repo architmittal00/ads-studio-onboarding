@@ -919,11 +919,19 @@ button.stat:hover {
   color: var(--t1);
 }
 
+/* The menu scrolls inside the sidebar when the window is too short for every item (min-height: 0 lets a flex child shrink
+   below its content; without it the list pushed the footer, with the theme toggle and Sign out, off the bottom of the
+   screen, where the sidebar's overflow: hidden cut it off). The header and footer stay where they are. */
 .appNavList {
   display: flex;
   flex-direction: column;
   gap: 2px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
 
 .appNavLink {
@@ -953,6 +961,7 @@ button.stat:hover {
 }
 
 .appSidebarFooter {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 8px;
