@@ -78,6 +78,9 @@ export default function PushAds({ flag, accountId, tz, symbol, pausedAdIds, onOp
   const [pushedNow, setPushedNow] = useState([]); // ads created from this list, newest first
   const [confirming, setConfirming] = useState(false); // asking paused or active before adding
   const [launchAs, setLaunchAs] = useState("PAUSED");
+  // The name each new ad will get, by creative id: filled in when the confirmation opens, editable there. Left empty, the
+  // server names it "<source ad> - Copy" (pages/api/fb/duplicate-ad.js).
+  const [adNames, setAdNames] = useState({});
 
   const load = useCallback(
     (force = false) => {
@@ -131,6 +134,16 @@ export default function PushAds({ flag, accountId, tz, symbol, pausedAdIds, onOp
       return next;
     });
 
+  // Opens the confirmation with each picked ad's name filled in (what it would be called anyway), ready to edit.
+  function openConfirm() {
+    setAdNames((prev) => {
+      const next = { ...prev };
+      for (const c of ranked.candidates) if (pickedPush.has(c.creativeId) && !done[c.creativeId]?.ok && next[c.creativeId] == null) next[c.creativeId] = `${c.name} - Copy`;
+      return next;
+    });
+    setConfirming(true);
+  }
+
   async function pushPicked(status) {
     setConfirming(false);
     const chosen = ranked.candidates.filter((c) => pickedPush.has(c.creativeId) && !done[c.creativeId]?.ok);
@@ -151,7 +164,8 @@ export default function PushAds({ flag, accountId, tz, symbol, pausedAdIds, onOp
               sourceAdId: c.sourceAdId,
               destinationAdsetId: adsetId,
               status,
-              rec: { ...recLogContext(flag, { accountId, source, bulk: chosen.length > 1, entityType: "ad", entityName: c.name }), score: c.score, creativeId: c.creativeId },
+              ...(adNames[c.creativeId]?.trim() ? { name: adNames[c.creativeId].trim() } : {}),
+              rec: { ...recLogContext(flag, { accountId, source, bulk: chosen.length > 1, entityType: "ad", entityName: adNames[c.creativeId]?.trim() || c.name }), score: c.score, creativeId: c.creativeId },
             }),
           });
           const json = await parseJsonResponse(res).catch((e) => ({ error: e.message }));
@@ -416,7 +430,7 @@ export default function PushAds({ flag, accountId, tz, symbol, pausedAdIds, onOp
         )}
         {ranked.candidates.length > 0 && (
           <div className={styles.pushFoot}>
-            <button type="button" className={styles.btnPrimary} disabled={pushPending === 0 || !!busy} onClick={() => setConfirming(true)}>
+            <button type="button" className={styles.btnPrimary} disabled={pushPending === 0 || !!busy} onClick={openConfirm}>
               {busy === "push" ? "Adding…" : pushPending ? `Add ${pushPending} ad${pushPending === 1 ? "" : "s"} to this ad set` : "Select ads to add"}
             </button>
             <span className={styles.muted} style={{ fontWeight: 400 }}>
@@ -451,11 +465,24 @@ export default function PushAds({ flag, accountId, tz, symbol, pausedAdIds, onOp
                 <CloseIcon size={14} />
               </button>
             </div>
-            <div className={styles.pushConfirmList}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <p className={styles.muted} style={{ margin: 0 }}>
+                {pickedCandidates.length === 1 ? "Name of the new ad" : "Names of the new ads"}
+              </p>
               {pickedCandidates.map((c) => (
-                <span key={c.creativeId} className={styles.sub} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {c.name}
-                </span>
+                <div key={c.creativeId} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                  <input
+                    type="text"
+                    className={styles.select}
+                    style={{ width: "100%" }}
+                    value={adNames[c.creativeId] ?? `${c.name} - Copy`}
+                    maxLength={255}
+                    aria-label={`Name of the new ad copied from ${c.name}`}
+                    placeholder={`${c.name} - Copy`}
+                    onChange={(e) => setAdNames((n) => ({ ...n, [c.creativeId]: e.target.value }))}
+                  />
+                  {pickedCandidates.length > 1 ? <span className={styles.muted} style={{ fontSize: 11 }}>Copy of {c.name}</span> : null}
+                </div>
               ))}
             </div>
             <div>
