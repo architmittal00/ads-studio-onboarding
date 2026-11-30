@@ -11,6 +11,7 @@ import { getThemePreference } from "@/lib/clientStorage";
 import { sweepAllKnownCaches } from "@/lib/clientCache";
 import { CLARITY_PROJECT_ID, identifyClarityUser } from "@/lib/clarity";
 import UserViewsSync from "@/components/UserViewsSync";
+import { installSessionExpiryWatcher } from "@/lib/sessionExpiry";
 import { initAnalytics, installAutoTracking, identifyUser, resetAnalytics, trackPageview } from "@/lib/analytics";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -154,6 +155,10 @@ export default function App({
   useSyncThemeWithOs();
   useSweepStaleCaches();
   useBodyFontClass();
+  // Facebook ended the session (error 190 from any API answer): sign out by itself and say why (lib/sessionExpiry.js).
+  useEffect(() => {
+    installSessionExpiryWatcher();
+  }, []);
   return (
     <SessionProvider session={session} refetchOnWindowFocus={false}>
       {CLARITY_PROJECT_ID && (

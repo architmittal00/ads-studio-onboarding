@@ -12,7 +12,7 @@ const DENIED_TEXT = {
 
 // The two-step sign-in: who you are, then the shared Facebook login for ad access. The steps are
 // stated up front, the current one is lit, and a finished one shows what it holds.
-export default function TwoStepSignIn({ googleEmail, denied, deniedDomain, signedInLoading, testMode = false }) {
+export default function TwoStepSignIn({ googleEmail, denied, deniedDomain, signedInLoading, testMode = false, signedOutText = null }) {
   const step1Done = !!googleEmail;
   const deniedText = denied ? DENIED_TEXT[denied] : null;
   const current = step1Done ? 2 : 1;
@@ -53,6 +53,12 @@ export default function TwoStepSignIn({ googleEmail, denied, deniedDomain, signe
           <p className={styles.stepCount}>
             Step {current} of 2
           </p>
+
+          {signedOutText && (
+            <p className={styles.signedOut} role="status">
+              {signedOutText}
+            </p>
+          )}
 
           {deniedText && (
             <p className={styles.denied} role="alert">

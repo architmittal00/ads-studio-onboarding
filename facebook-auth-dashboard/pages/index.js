@@ -8,6 +8,7 @@ import { useEffect } from "react";
 import TwoStepSignIn from "@/components/onboarding/TwoStepSignIn";
 import styles from "@/styles/Home.module.css";
 import FastrrSentinelLogo from "@/components/FastrrSentinelLogo";
+import { SIGNED_OUT_REASON_PARAM, SIGNED_OUT_TEXT } from "@/lib/sessionExpiry";
 
 export default function Home({ googleTest = false, testMode = false }) {
   const { data: session, status } = useSession();
@@ -19,6 +20,8 @@ export default function Home({ googleTest = false, testMode = false }) {
       router.replace("/report");
     }
   }, [status, router, googleTest, session?.fbConnected]);
+  // Sent here after being signed out automatically (e.g. Facebook ended the session): says why.
+  const signedOutText = SIGNED_OUT_TEXT[router.query[SIGNED_OUT_REASON_PARAM]] || null;
   const googleEmail = googleTest ? session?.googleEmail : null;
 
   if (googleTest) {
@@ -28,7 +31,7 @@ export default function Home({ googleTest = false, testMode = false }) {
           <title>Get started · Facebook Auth Dashboard</title>
           <meta name="viewport" content="width=device-width, initial-scale=1" />
         </Head>
-        <TwoStepSignIn googleEmail={googleEmail} denied={router.query.google_denied} deniedDomain={router.query.d} signedInLoading={status === "loading"} testMode={testMode} />
+        <TwoStepSignIn googleEmail={googleEmail} denied={router.query.google_denied} deniedDomain={router.query.d} signedInLoading={status === "loading"} testMode={testMode} signedOutText={signedOutText} />
       </>
     );
   }
@@ -46,6 +49,11 @@ export default function Home({ googleTest = false, testMode = false }) {
         >
           <FastrrSentinelLogo width={200} />
           <h1 className={styles.h1}>Facebook Auth Dashboard</h1>
+          {signedOutText && (
+            <p className={styles.error} role="status" style={{ maxWidth: 420 }}>
+              {signedOutText}
+            </p>
+          )}
           <p className={styles.sub} style={{ maxWidth: 360 }}>
             Sign in with Facebook to view your profile, Pages, and Ad Account performance.
           </p>
