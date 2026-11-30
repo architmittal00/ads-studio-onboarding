@@ -1,3 +1,4 @@
+import AdsInAdsetLink from "@/components/rules/AdsInAdsetLink";
 import styles from "@/styles/Home.module.css";
 
 const OP_SHORT = { ">": "more than", "≥": "at least", "<": "less than", "≤": "at most" };
@@ -107,7 +108,9 @@ export default function FlagWhy({ flag }) {
           <div style={{ fontSize: 12.5, display: "flex", flexDirection: "column", gap: 3 }}>
             <div>
               <span className={styles.muted}>Active ads in its ad set: </span>
-              <strong>{flag.adContext.activeAdsInAdset}</strong>
+              <strong>
+                <AdsInAdsetLink flag={flag}>{flag.adContext.activeAdsInAdset}</AdsInAdsetLink>
+              </strong>
             </div>
             <div>
               <span className={styles.muted}>Share of the ad set&apos;s spend: </span>
