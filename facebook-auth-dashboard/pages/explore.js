@@ -93,6 +93,11 @@ const MAX_VIEWS = 15;
 // changing anything about how a normal, fast query feels.
 const CONTEXTUAL_LOADER_DELAY_MS = 5000;
 
+// "Report format": a preset for the daily account report people paste into a sheet. Turning it on picks account level, daily
+// grouping and these columns (more can be added afterwards); the table gets "Account Name" as its first column, and the CSV
+// export writes plain numbers, no currency symbols, and dates as mm/dd/yyyy (see buildCsvTable).
+const REPORT_METRIC_KEYS = ["spend", "impressions", "inline_link_clicks", "landing_page_views", "add_to_cart", "initiate_checkout", "add_payment_info", "purchases", "revenue"];
+
 const TIME_GROUPING_OPTIONS = [
   { value: "", label: "No grouping (totals)" },
   { value: "1", label: "Daily" },
@@ -309,6 +314,8 @@ function createBlankView(seedAccountId = "") {
     breakdownGroup: "none",
     timeIncrement: "",
     metricKeys: ["spend", "impressions", "clicks", "ctr"],
+    // See REPORT_METRIC_KEYS: report-style table columns and a plain-number CSV.
+    reportFormat: false,
     compareToPrevious: false,
     // How a comparison column's delta is displayed — "change" (the default,
     // a % swing) or "absolute" (the raw difference, in the metric's own
@@ -1190,6 +1197,7 @@ export default function Explore() {
         tableSortKey: v.tableSortKey ?? null,
         tableSortDir: v.tableSortDir || "desc",
         includeZeroSpend: !!v.includeZeroSpend,
+        reportFormat: !!v.reportFormat,
         tableSearch: v.tableSearch || "",
         tableColOrder: v.tableColOrder || null,
         tableFirstColFrozen: v.tableFirstColFrozen !== false,
@@ -1772,6 +1780,26 @@ export default function Explore() {
   }, [result, filteredRows, adAccounts]);
 
   // The chart plots every date, so a date-grouped result that only holds per-entity totals is re-run with all of them.
+  // Report format on: the daily account report preset (account level, daily, the report's columns in order). Off: only the
+  // export / first-column behaviour goes back; the query itself is left as the person has it.
+  function setReportFormat(on) {
+    if (!on) {
+      updateActive({ reportFormat: false });
+      return;
+    }
+    const known = new Set(effectiveCatalog.map((m) => m.key));
+    updateActive({
+      reportFormat: true,
+      level: "account",
+      breakdownGroup: "none",
+      timeIncrement: "1",
+      metricKeys: REPORT_METRIC_KEYS.filter((k) => known.has(k)),
+      compareToPrevious: false,
+      viewMode: "table",
+      tableColOrder: null,
+    });
+  }
+
   function switchViewMode(mode) {
     updateActive({ viewMode: mode });
     if (mode === "chart" && result?.meta.lazyDates) runQueryForView({ ...activeView, viewMode: "chart" }, false);
@@ -1800,8 +1828,8 @@ export default function Explore() {
     if (!result) return;
     try {
       const data = await loadExportData();
-      track("explore_export_csv", { row_count: data.rows.length });
-      const csv = toCsvString(buildCsvTable(data.rows, data.meta, adAccounts, currencyByAccountId, effectiveCatalog));
+      track("explore_export_csv", { row_count: data.rows.length, report_format: !!activeView.reportFormat });
+      const csv = toCsvString(buildCsvTable(data.rows, data.meta, adAccounts, currencyByAccountId, effectiveCatalog, !!activeView.reportFormat));
       downloadCsv(`${exportFileBase()}.csv`, csv);
     } catch (err) {
       updateActive({ error: err.message });
@@ -1814,8 +1842,8 @@ export default function Explore() {
     try {
       const data = await loadExportData();
       const scales = activeView.tableColorScales || {};
-      track("explore_export_xlsx", { row_count: data.rows.length, color_scales: Object.keys(scales).length });
-      const sheet = buildXlsxSheet(data.rows, data.meta, adAccounts, currencyByAccountId, effectiveCatalog, scales);
+      track("explore_export_xlsx", { row_count: data.rows.length, color_scales: Object.keys(scales).length, report_format: !!activeView.reportFormat });
+      const sheet = buildXlsxSheet(data.rows, data.meta, adAccounts, currencyByAccountId, effectiveCatalog, scales, !!activeView.reportFormat);
       downloadXlsx(`${exportFileBase()}.xlsx`, buildXlsx({ sheetName: "Custom Views", ...sheet }));
     } catch (err) {
       updateActive({ error: err.message });
@@ -2524,6 +2552,7 @@ export default function Explore() {
               resultFilters={activeView.resultFilters}
               onOpenChildView={openChildViewFromSelection}
               compareDisplay={activeView.compareDisplay}
+              reportFormat={!!activeView.reportFormat}
               tableSortKey={activeView.tableSortKey}
               tableSortDir={activeView.tableSortDir}
               tableSearch={activeView.tableSearch}
@@ -2989,6 +3018,25 @@ export default function Explore() {
                       Choose what to look at, then tap <strong>Show results</strong> below.
                     </p>
                   )}
+                  <div>
+                    <label style={{ display: "flex", alignItems: "flex-start", gap: 10, cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={!!activeView.reportFormat}
+                        onChange={(e) => setReportFormat(e.target.checked)}
+                        style={{ marginTop: 3 }}
+                      />
+                      <span>
+                        <span style={{ fontWeight: 700 }}>Report format</span>
+                        <span className={styles.muted} style={{ display: "block", fontWeight: 400, marginTop: 2 }}>
+                          Daily account report: Account Name, Date, Spend, Impressions, Link Clicks, Landing Page Views, Add to Cart, Initiate
+                          Checkout, Add Payment Info, Purchases, Purchase Value. Add any other columns you like. The CSV then has plain numbers
+                          (no ₹, no commas) and dates as mm/dd/yyyy, ready to paste into a sheet; the table here looks the same as ever.
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+
                   <div>
                     <SectionHeading
                       hint={`Pick one or more accounts — results from all of them come back merged into this one view, tagged with which account each row came from (up to ${MAX_ACCOUNTS_PER_VIEW} at a time).`}
@@ -3482,14 +3530,16 @@ function landingPageLinkLabel(url, maxLen = 40) {
 // whenever both are present, rather than combined into a single string where
 // an ad's own name became indistinguishable from the breakdown value sitting
 // next to it.
-function leadingColumnDefs(meta) {
+function leadingColumnDefs(meta, reportFormat = false) {
   const defs = [];
   // Pivot mode (see `timePivotEnabled`) nests date rows under each entity
   // instead of listing them as their own column — a separate "Date" column
   // would be blank on every pivoted-parent row and redundant on every date
   // row (which already shows its date in place of the entity name).
   const pivotMode = !!meta.timeIncrement && meta.breakdownGroup === "none" && meta.level !== "account";
-  if (meta.accountIds.length > 1) defs.push({ key: "accountId", label: "Account" });
+  // Report format always leads with the account's name, even for one account, and always before the date.
+  if (reportFormat) defs.push({ key: "accountId", label: "Account Name" });
+  else if (meta.accountIds.length > 1) defs.push({ key: "accountId", label: "Account" });
   if (meta.timeIncrement && !pivotMode) defs.push({ key: "date", label: "Date" });
   if (meta.level !== "account") {
     defs.push({ key: "entityLabel", label: LEVEL_OPTIONS.find((l) => l.value === meta.level)?.label || "Name" });
@@ -3531,6 +3581,7 @@ function ExploreResultsTable({
   tableFirstColFrozen,
   tableColorScales,
   onTableViewChange,
+  reportFormat = false,
 }) {
   const isMobile = useIsMobile();
   const allKeys = [...meta.metricKeys, ...meta.customFields];
@@ -4000,7 +4051,7 @@ function ExploreResultsTable({
   const LEADING_MAX_WIDTH = isMobile
     ? { accountId: 120, date: 100, entityLabel: 150, breakdownLabel: 130, label: 130 }
     : { accountId: 200, date: 120, entityLabel: 240, breakdownLabel: 200, label: 160 };
-  const leadingColumns = leadingColumnDefs(meta).map((def) => {
+  const leadingColumns = leadingColumnDefs(meta, reportFormat).map((def) => {
     if (def.key === "accountId") {
       return { ...def, maxWidth: LEADING_MAX_WIDTH.accountId, render: accountName, sortValue: accountName };
     }
@@ -4813,8 +4864,8 @@ function ExploreResultsTable({
 // functions directly (they return <DeltaBadge>, not text). Rows passed in
 // are expected to already be filtered/sorted exactly as the user sees them —
 // this doesn't re-derive either.
-function buildCsvTable(rows, meta, adAccounts, currencyByAccountId, effectiveCatalog) {
-  const leading = leadingColumnDefs(meta);
+function buildCsvTable(rows, meta, adAccounts, currencyByAccountId, effectiveCatalog, reportFormat = false) {
+  const leading = leadingColumnDefs(meta, reportFormat);
   const metricKeysAndFields = [...meta.metricKeys, ...meta.customFields];
 
   const header = [...leading.map((c) => c.label)];
@@ -4827,22 +4878,37 @@ function buildCsvTable(rows, meta, adAccounts, currencyByAccountId, effectiveCat
 
   const lines = [header];
   for (const row of rows) {
-    const line = leading.map((c) =>
-      c.key === "accountId" ? adAccounts.find((a) => a.id === row.accountId)?.name || row.accountId : row[c.key] ?? ""
-    );
+    const line = leading.map((c) => {
+      if (c.key === "accountId") return adAccounts.find((a) => a.id === row.accountId)?.name || row.accountId;
+      // Report format: dates as mm/dd/yyyy (the on-screen table keeps its own format).
+      if (reportFormat && c.key === "date") return usDateText(row.date);
+      return row[c.key] ?? "";
+    });
     if (meta.statusAvailable) line.push(humanizeStatus(row.status));
     for (const key of metricKeysAndFields) {
       const metric = effectiveCatalog.find((m) => m.key === key);
       const format = metric?.format || "number";
-      line.push(formatMetricValue(row[key], format, currencyByAccountId.get(row.accountId)));
+      // Report format: the bare number (no currency symbol, no thousand separators, no % sign), so a sheet reads the column as numbers.
+      line.push(reportFormat && format !== "text" ? plainNumberText(row[key]) : formatMetricValue(row[key], format, currencyByAccountId.get(row.accountId)));
       if (meta.compareToPrevious) {
         const delta = row._deltaPct?.[key];
-        line.push(typeof delta === "number" ? `${delta.toFixed(1)}%` : "");
+        line.push(typeof delta === "number" ? (reportFormat ? plainNumberText(delta) : `${delta.toFixed(1)}%`) : "");
       }
     }
     lines.push(line);
   }
   return lines;
+}
+
+// 2026-11-01 -> 11/01/2026 (every ISO date in the text, so a "from – to" week label is converted too); other text is left alone.
+function usDateText(value) {
+  return typeof value === "string" ? value.replace(/(\d{4})-(\d{2})-(\d{2})/g, "$2/$3/$1") : value ?? "";
+}
+
+// A number as plain text for a CSV: up to 2 decimals, never grouped (1103330.78, not 11,03,330.78), never exponent; empty if it is not a number.
+function plainNumberText(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return value == null ? "" : String(value);
+  return String(Math.round(value * 100) / 100);
 }
 
 // Excel version of buildCsvTable: the same columns and rows, but metric values stay numbers (with an Excel number format
@@ -4872,8 +4938,8 @@ function excelFormatFor(format, currency) {
   return undefined;
 }
 
-function buildXlsxSheet(rows, meta, adAccounts, currencyByAccountId, effectiveCatalog, colorScales) {
-  const leading = leadingColumnDefs(meta);
+function buildXlsxSheet(rows, meta, adAccounts, currencyByAccountId, effectiveCatalog, colorScales, reportFormat = false) {
+  const leading = leadingColumnDefs(meta, reportFormat);
   const metricKeysAndFields = [...meta.metricKeys, ...meta.customFields];
   const head = (v) => ({ v, bold: true, fill: EXCEL_HEADER_FILL });
 
