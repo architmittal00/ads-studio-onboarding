@@ -1,3 +1,5 @@
+import { reportIfFacebookSessionError } from "@/lib/sessionExpiry";
+
 // /api/fb/explore-insights always streams newline-delimited JSON once its validation passes: some `{type:"progress"}`
 // lines, then one `{type:"done", rows, meta}` (or `{type:"done", error}`) line — never a single JSON body, so `res.json()`
 // fails on it. This reads the stream and returns the final `{rows, meta}`; a validation failure (plain JSON error before the
@@ -28,6 +30,9 @@ export async function readExploreInsightsStream(res) {
     if (event.type === "done") finalResult = event;
   }
   if (!finalResult) throw new Error("The read ended unexpectedly");
-  if (finalResult.error) throw new Error(finalResult.error);
+  if (finalResult.error) {
+    reportIfFacebookSessionError(finalResult.error); // Facebook ended the session: sign out and say why
+    throw new Error(finalResult.error);
+  }
   return finalResult;
 }

@@ -4,13 +4,10 @@ import { signOut, useSession } from "next-auth/react";
 import { useEffect, useState } from "react";
 import styles from "@/styles/Home.module.css";
 import { getSidebarCollapsed, setSidebarCollapsed, setThemePreference } from "@/lib/clientStorage";
-import { clearCachedEntry } from "@/lib/clientCache";
-import { clearSavedCreativePools } from "@/lib/rules/creativePool";
 import { track } from "@/lib/analytics";
 import { useIsMobile } from "@/lib/useIsMobile";
 import FastrrSentinelLogo from "./FastrrSentinelLogo";
-import { clearLocalViews } from "@/lib/userViews";
-import { ACCOUNT_DATA_CACHE_KEY } from "./AccountProvider";
+import { clearPerUserBrowserData } from "@/lib/sessionExpiry";
 import { mobileNavFor } from "./MobileTabBar";
 import {
   FileTextIcon,
@@ -102,25 +99,9 @@ export default function Sidebar() {
 
   function handleSignOut() {
     track("signed_out");
-    // Reported by the user: a newly-connected Meta ad account didn't
-    // show up even after signing out and back in — AccountProvider's
-    // 30-minute account-data cache (lib/clientCache.js) isn't keyed
-    // to the session at all, so signing out alone never invalidated
-    // it; the next sign-in just kept reading the same stale entry.
-    // Clearing it here means a sign-out/sign-in cycle is guaranteed
-    // to reflect whatever changed on Meta's side, same as the user
-    // would expect.
-    clearCachedEntry(ACCOUNT_DATA_CACHE_KEY);
-    clearSavedCreativePools(); // the saved Recommendations creative lookup is one user's ad data
-    // Same for the saved Recommendations tabs and their last results (flags, ad names, spend, the names of a person's own
-    // custom rules), full and light: another person signing in on this browser must not open them.
-    try {
-      for (const key of Object.keys(localStorage)) {
-        if (key === "recs-tabs:v1" || key.startsWith("fb-dashboard:cache:rules-check:") || key.startsWith("fb-dashboard:cache:rules-attn2:")) localStorage.removeItem(key);
-      }
-    } catch {}
-    // Views (open tabs and settings) stay safe in the person's account; this browser lets go of them.
-    clearLocalViews();
+    // Forgets this person's cached account data, saved Recommendations data and Custom Views tabs in this browser, so the
+    // next sign-in (theirs or someone else's) starts clean (lib/sessionExpiry.js has the why).
+    clearPerUserBrowserData();
     signOut({ callbackUrl: "/" });
   }
 

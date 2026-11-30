@@ -60,6 +60,7 @@ Labels are only taken from short, static-looking text, and never inside tables, 
 | `nav_clicked` | all (sidebar on desktop, bottom bar on mobile) | nav item clicked | `item`, `surface` (`sidebar` / `bottom_bar`) |
 | `theme_toggled` | all (sidebar) | light/dark toggle | `to` |
 | `signed_out` | all (sidebar) | sign out | — |
+| `signed_out_auto` | any screen | Facebook ended the session (error 190 in an answer from the app's API) and the person was signed out automatically | `reason` (`facebook_session`), `screen` |
 | `account_switched` | all (account picker) | ad account changed | `account` |
 | `date_range_applied` | `/explore`, `/pixel`, `/partnership-ads`, `/copy-ads` | date range menu applied | `preset`, `compare` |
 | `explore_query_run` | `/explore`, `/partnership-ads` (Explore tab) | a Custom View query runs | `level`, `metric_count`, `account_count`, `forced` |
