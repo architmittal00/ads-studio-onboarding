@@ -4,6 +4,7 @@ import { CloseIcon } from "@/components/icons";
 import { pauseLabel, stepPctOf } from "@/lib/rules/labels";
 import { WhyChecks } from "@/components/rules/FlagWhy";
 import PushAds from "@/components/rules/PushAds";
+import AdsInAdsetLink from "@/components/rules/AdsInAdsetLink";
 import { useMonitor } from "@/lib/monitorStore";
 import { track } from "@/lib/analytics";
 import styles from "@/styles/Home.module.css";
@@ -88,13 +89,13 @@ function Metric({ label, children, delta: d, lowerIsBetter }) {
   );
 }
 
-function Context({ flag, symbol }) {
+function Context({ flag, symbol, accountId, tz }) {
   const t = flag.budgetTarget;
   const next = t ? Math.max(1, Math.round(t.current * (1 + (flag.action === "INCREASE_BUDGET" ? 1 : -1) * (stepPctOf(flag) / 100)))) : null;
   const share = (v) => (v != null ? `${v.toFixed(1)}%` : "—");
   const rows = [];
   if (flag.adContext) {
-    rows.push(["Active ads in its ad set", flag.adContext.activeAdsInAdset]);
+    rows.push(["Active ads in its ad set", <AdsInAdsetLink key="ads" flag={flag} accountId={accountId} symbol={symbol} timeZone={tz}>{flag.adContext.activeAdsInAdset}</AdsInAdsetLink>]);
     rows.push(["Share of ad set spend, last 3 days", share(flag.adContext.spendShare[3])]);
     rows.push(["Share of ad set spend, last 7 days", share(flag.adContext.spendShare[7])]);
   }
@@ -253,7 +254,7 @@ function RecCard({ flag, section, bench, symbol, thumb, applied, selected, onTog
             <div className={styles.recContextTitle}>Why it was flagged</div>
             <WhyChecks flag={flag} />
           </div>
-          <Context flag={flag} symbol={symbol} />
+          <Context flag={flag} symbol={symbol} accountId={accountId} tz={tz} />
         </div>
       )}
       {pushModal && (dominant || addCreative) && accountId && (
