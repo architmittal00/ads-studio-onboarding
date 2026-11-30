@@ -64,8 +64,8 @@ Labels are only taken from short, static-looking text, and never inside tables, 
 | `account_switched` | all (account picker) | ad account changed | `account` |
 | `date_range_applied` | `/explore`, `/pixel`, `/partnership-ads`, `/copy-ads` | date range menu applied | `preset`, `compare` |
 | `explore_query_run` | `/explore`, `/partnership-ads` (Explore tab) | a Custom View query runs | `level`, `metric_count`, `account_count`, `forced` |
-| `explore_export_csv` | `/explore`, `/partnership-ads` (Explore tab) | CSV export | `row_count` |
-| `explore_export_xlsx` | `/explore` (Export Excel clicked) | the Excel file is downloaded | `row_count`, `color_scales` (how many columns had a colour scale) |
+| `explore_export_csv` | `/explore`, `/partnership-ads` (Explore tab) | CSV export | `row_count`, `report_format` (Report format was on: plain numbers, mm/dd/yyyy dates) |
+| `explore_export_xlsx` | `/explore` (Export Excel clicked) | the Excel file is downloaded | `row_count`, `color_scales` (how many columns had a colour scale), `report_format` |
 | `media_plan_built` | `/media-plan` | a plan is shown for the picked accounts (also when the accounts or the split change) | `accounts`, `budget`, `split` (spend / equal), `method` (trend / current / avg / lastYear), `month` (plan month, e.g. 2026-12) |
 | `media_plan_exported` | `/media-plan` (Download Excel clicked) | the Excel file is downloaded | `accounts`, `method`, `month` |
 | `monitor_added` | `/explore`, `/recommendations` | an item is added to the Monitor list | `screen`, `level` (campaign / adset / ad), `action` (the recommendation, from Recommendations) |
