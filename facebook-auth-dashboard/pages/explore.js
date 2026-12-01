@@ -3031,7 +3031,7 @@ export default function Explore() {
                         <span style={{ fontWeight: 700 }}>Report format</span>
                         <span className={styles.muted} style={{ display: "block", fontWeight: 400, marginTop: 2 }}>
                           Daily campaign report: Account Name, Campaign Name, Date, Spend, Impressions, Link Clicks, Landing Page Views, Add to Cart, Initiate
-                          Checkout, Add Payment Info, Purchases, Purchase Value. Add any other columns you like. The CSV then has plain numbers
+                          Checkout, Add Payment Info, Purchases, Purchase Value. Only the accounts and the date range can be changed while it is on. The CSV then has plain numbers
                           (no ₹, no commas) and dates as mm/dd/yyyy, ready to paste into a sheet; the table here looks the same as ever.
                         </span>
                       </span>
@@ -3055,6 +3055,11 @@ export default function Explore() {
                     />
                   </div>
 
+                  {/* Report format fixes the query: only the accounts and the date range can be changed. */}
+                  <fieldset
+                    disabled={!!activeView.reportFormat}
+                    style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "flex", flexDirection: "column", gap: 20, opacity: activeView.reportFormat ? 0.5 : 1 }}
+                  >
                   <div>
                     <h2 className={styles.h2}>Level</h2>
                     <div className={styles.tabGroup}>
@@ -3339,6 +3344,7 @@ export default function Explore() {
                       )}
                     </div>
                   </div>
+                  </fieldset>
 
                   </div>
 
