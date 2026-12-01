@@ -27,7 +27,7 @@ import BulkPauseAdsModal from "@/components/BulkPauseAdsModal";
 import LowBalanceBadge from "@/components/LowBalanceBadge";
 import { AttentionMark, ChildAttentionMark, AttentionStatus, AttentionPopover } from "@/components/rules/RuleAttention";
 import { useRuleAttention, attentionKey, clearRuleCaches } from "@/lib/rules/useRuleAttention";
-import { CloseIcon, SettingsIcon, ChevronIcon, ChartIcon, RocketIcon, CopyIcon, RefreshIcon, MoreIcon, FilterIcon, PlusIcon, PauseIcon } from "@/components/icons";
+import { CloseIcon, SettingsIcon, ChevronIcon, ChartIcon, RocketIcon, CopyIcon, RefreshIcon, MoreIcon, FilterIcon, PlusIcon, PauseIcon, LockIcon } from "@/components/icons";
 import { useAccounts } from "@/components/AccountProvider";
 import { getCachedEntry, setCachedEntry, clearCachedEntry, formatAge } from "@/lib/clientCache";
 import {
@@ -3055,9 +3055,42 @@ export default function Explore() {
                     />
                   </div>
 
-                  {/* Report format fixes the query: only the accounts and the date range can be changed. */}
+                  {/* Report format fixes the query: only the accounts and the date range can be changed. Say why, and how to unlock. */}
+                  {activeView.reportFormat && (
+                    <div
+                      role="note"
+                      style={{
+                        display: "flex",
+                        gap: 10,
+                        alignItems: "flex-start",
+                        padding: "10px 12px",
+                        borderRadius: 10,
+                        border: "1px solid rgba(var(--amber-rgb), 0.35)",
+                        background: "rgba(var(--amber-rgb), 0.08)",
+                        fontSize: 13,
+                        lineHeight: 1.45,
+                      }}
+                    >
+                      <span style={{ color: "var(--amber)", marginTop: 1, flexShrink: 0 }}>
+                        <LockIcon size={14} />
+                      </span>
+                      <span>
+                        <strong>Locked by Report format.</strong> The level, grouping, columns and filters are fixed so every report has the same
+                        layout. You can still change the accounts and the date range.{" "}
+                        <button
+                          type="button"
+                          onClick={() => setReportFormat(false)}
+                          style={{ background: "none", border: 0, padding: 0, font: "inherit", fontWeight: 700, color: "var(--purple)", cursor: "pointer" }}
+                        >
+                          Turn off Report format
+                        </button>{" "}
+                        to edit them (your query stays as it is).
+                      </span>
+                    </div>
+                  )}
                   <fieldset
                     disabled={!!activeView.reportFormat}
+                    title={activeView.reportFormat ? "Locked by Report format. Turn it off to edit." : undefined}
                     style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "flex", flexDirection: "column", gap: 20, opacity: activeView.reportFormat ? 0.5 : 1 }}
                   >
                   <div>
