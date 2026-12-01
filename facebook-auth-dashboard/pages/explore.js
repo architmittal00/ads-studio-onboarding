@@ -489,7 +489,8 @@ function buildQuerySpecFromView(view, customMetrics, adAccounts) {
 }
 
 function isLazyDatesView(view) {
-  return !!view.timeIncrement && view.breakdownGroup === "none" && view.level !== "account" && view.viewMode !== "chart";
+  // Report format wants flat rows (account, campaign, date), not one row per campaign with dates folded underneath.
+  return !!view.timeIncrement && view.breakdownGroup === "none" && view.level !== "account" && view.viewMode !== "chart" && !view.reportFormat;
 }
 
 // A query's result as the table wants it: when only the totals were asked for, the date grouping is still recorded on the
@@ -1780,7 +1781,7 @@ export default function Explore() {
   }, [result, filteredRows, adAccounts]);
 
   // The chart plots every date, so a date-grouped result that only holds per-entity totals is re-run with all of them.
-  // Report format on: the daily account report preset (account level, daily, the report's columns in order). Off: only the
+  // Report format on: the daily campaign report preset (campaign level, daily, the report's columns in order). Off: only the
   // export / first-column behaviour goes back; the query itself is left as the person has it.
   function setReportFormat(on) {
     if (!on) {
@@ -1790,7 +1791,7 @@ export default function Explore() {
     const known = new Set(effectiveCatalog.map((m) => m.key));
     updateActive({
       reportFormat: true,
-      level: "account",
+      level: "campaign",
       breakdownGroup: "none",
       timeIncrement: "1",
       metricKeys: REPORT_METRIC_KEYS.filter((k) => known.has(k)),
@@ -3029,7 +3030,7 @@ export default function Explore() {
                       <span>
                         <span style={{ fontWeight: 700 }}>Report format</span>
                         <span className={styles.muted} style={{ display: "block", fontWeight: 400, marginTop: 2 }}>
-                          Daily account report: Account Name, Date, Spend, Impressions, Link Clicks, Landing Page Views, Add to Cart, Initiate
+                          Daily campaign report: Account Name, Campaign Name, Date, Spend, Impressions, Link Clicks, Landing Page Views, Add to Cart, Initiate
                           Checkout, Add Payment Info, Purchases, Purchase Value. Add any other columns you like. The CSV then has plain numbers
                           (no ₹, no commas) and dates as mm/dd/yyyy, ready to paste into a sheet; the table here looks the same as ever.
                         </span>
@@ -3536,14 +3537,18 @@ function leadingColumnDefs(meta, reportFormat = false) {
   // instead of listing them as their own column — a separate "Date" column
   // would be blank on every pivoted-parent row and redundant on every date
   // row (which already shows its date in place of the entity name).
-  const pivotMode = !!meta.timeIncrement && meta.breakdownGroup === "none" && meta.level !== "account";
+  const pivotMode = !!meta.timeIncrement && meta.breakdownGroup === "none" && meta.level !== "account" && !reportFormat;
   // Report format always leads with the account's name, even for one account, and always before the date.
   if (reportFormat) defs.push({ key: "accountId", label: "Account Name" });
   else if (meta.accountIds.length > 1) defs.push({ key: "accountId", label: "Account" });
-  if (meta.timeIncrement && !pivotMode) defs.push({ key: "date", label: "Date" });
+  // Report format reads Account Name, Campaign Name, Date; the normal table puts the date before the entity.
+  const dateDef = meta.timeIncrement && !pivotMode ? { key: "date", label: "Date" } : null;
+  if (dateDef && !reportFormat) defs.push(dateDef);
   if (meta.level !== "account") {
-    defs.push({ key: "entityLabel", label: LEVEL_OPTIONS.find((l) => l.value === meta.level)?.label || "Name" });
+    const levelLabel = LEVEL_OPTIONS.find((l) => l.value === meta.level)?.label || "Name";
+    defs.push({ key: "entityLabel", label: reportFormat ? `${levelLabel} Name` : levelLabel });
   }
+  if (dateDef && reportFormat) defs.push(dateDef);
   if (meta.breakdownGroup !== "none") {
     defs.push({ key: "breakdownLabel", label: BREAKDOWN_GROUPS.find((g) => g.value === meta.breakdownGroup)?.label || "Breakdown" });
   }
@@ -3712,7 +3717,7 @@ function ExploreResultsTable({
   // Scoped the same way `drillDownEnabled` is (no breakdown active) plus
   // "there's an actual entity to group by" (not Level: Account, where every
   // row already IS one date with nothing above it to pivot into).
-  const timePivotEnabled = !!meta.timeIncrement && meta.breakdownGroup === "none" && meta.level !== "account";
+  const timePivotEnabled = !!meta.timeIncrement && meta.breakdownGroup === "none" && meta.level !== "account" && !reportFormat;
   const [pivotOpenIds, setPivotOpenIds] = useState(() => new Set());
   // When the query asked only for per-entity totals (`meta.lazyDates`), an entity's date rows are fetched the first time it is
   // opened: `{ [queryKey:entityId]: { status: "loading" | "loaded" | "error", rows, error } }`. The query is part of the key,
@@ -4153,7 +4158,7 @@ function ExploreResultsTable({
         ]
       : []),
     ...leadingColumns,
-    ...(meta.statusAvailable ? [{ key: "status", label: "Status", maxWidth: 110, render: (row) => humanizeStatus(row.status) }] : []),
+    ...(meta.statusAvailable && !reportFormat ? [{ key: "status", label: "Status", maxWidth: 110, render: (row) => humanizeStatus(row.status) }] : []),
     ...allKeys.map((key) => {
       const metric = effectiveCatalog.find((m) => m.key === key);
       const format = metric?.format || "number";
@@ -4869,7 +4874,7 @@ function buildCsvTable(rows, meta, adAccounts, currencyByAccountId, effectiveCat
   const metricKeysAndFields = [...meta.metricKeys, ...meta.customFields];
 
   const header = [...leading.map((c) => c.label)];
-  if (meta.statusAvailable) header.push("Status");
+  if (meta.statusAvailable && !reportFormat) header.push("Status");
   for (const key of metricKeysAndFields) {
     const metric = effectiveCatalog.find((m) => m.key === key);
     header.push(metric?.label || key);
@@ -4884,7 +4889,7 @@ function buildCsvTable(rows, meta, adAccounts, currencyByAccountId, effectiveCat
       if (reportFormat && c.key === "date") return usDateText(row.date);
       return row[c.key] ?? "";
     });
-    if (meta.statusAvailable) line.push(humanizeStatus(row.status));
+    if (meta.statusAvailable && !reportFormat) line.push(humanizeStatus(row.status));
     for (const key of metricKeysAndFields) {
       const metric = effectiveCatalog.find((m) => m.key === key);
       const format = metric?.format || "number";
@@ -4944,7 +4949,7 @@ function buildXlsxSheet(rows, meta, adAccounts, currencyByAccountId, effectiveCa
   const head = (v) => ({ v, bold: true, fill: EXCEL_HEADER_FILL });
 
   const header = leading.map((c) => head(c.label));
-  if (meta.statusAvailable) header.push(head("Status"));
+  if (meta.statusAvailable && !reportFormat) header.push(head("Status"));
   for (const key of metricKeysAndFields) {
     const label = effectiveCatalog.find((m) => m.key === key)?.label || key;
     header.push(head(label));
@@ -4970,7 +4975,7 @@ function buildXlsxSheet(rows, meta, adAccounts, currencyByAccountId, effectiveCa
   const body = rows.map((row) => {
     const currency = currencyByAccountId.get(row.accountId);
     const line = leading.map((c) => (c.key === "accountId" ? adAccounts.find((a) => a.id === row.accountId)?.name || row.accountId : row[c.key] ?? ""));
-    if (meta.statusAvailable) line.push(humanizeStatus(row.status));
+    if (meta.statusAvailable && !reportFormat) line.push(humanizeStatus(row.status));
     for (const key of metricKeysAndFields) {
       const metric = effectiveCatalog.find((m) => m.key === key);
       const format = metric?.format || "number";
