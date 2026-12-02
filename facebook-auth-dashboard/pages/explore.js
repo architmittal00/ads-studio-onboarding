@@ -223,6 +223,9 @@ const METRIC_FILTER_OPERATOR_WORDS = {
   neq: "is not",
 };
 
+// What Report format filters by: nothing.
+const NO_RESULT_FILTERS = { metricConditions: [], statusValues: null, needsAttention: false };
+
 function compareMetricValue(rowValue, operator, threshold) {
   if (typeof rowValue !== "number" || isNaN(rowValue) || typeof threshold !== "number" || isNaN(threshold)) return false;
   switch (operator) {
@@ -459,7 +462,7 @@ function buildQuerySpecFromView(view, customMetrics, adAccounts) {
     // in-progress, not-yet-"+ Exclude"d entry never reaches `nameFilters` in
     // the first place (see addNameFilter below), but this stays defensive
     // against any other path that might someday add one with a blank value.
-    nameFilters: (view.nameFilters || [])
+    nameFilters: (view.reportFormat ? [] : view.nameFilters || [])
       .filter((f) => f.value.trim())
       .map((f) => ({ field: f.field, value: f.value.trim(), mode: f.mode === "include" ? "include" : "exclude" })),
     // Omitted (not `null` — JSON.stringify keeps a `null` key but drops an
@@ -469,7 +472,7 @@ function buildQuerySpecFromView(view, customMetrics, adAccounts) {
     // Omitted when off so existing views keep their cache key.
     // Not offered with date grouping, so a totals-only query for one must not start listing zero-spend entities.
     includeZeroSpend: view.includeZeroSpend && !isLazyDatesView(view) ? true : undefined,
-    idFilter: view.idFilter?.value?.trim() ? { field: view.idFilter.field, value: view.idFilter.value.trim() } : undefined,
+    idFilter: !view.reportFormat && view.idFilter?.value?.trim() ? { field: view.idFilter.field, value: view.idFilter.value.trim() } : undefined,
     since: range?.since,
     until: range?.until,
     // Daily / weekly / monthly grouping on campaigns, ad sets or ads is shown as one row per entity with the dates folded
@@ -1672,13 +1675,15 @@ export default function Explore() {
   const attentionBusy = attention.loading || attention.belowLoading; // the rows below a campaign / ad set are part of its count
   const attentionReady = attention.total > 0 && !attentionBusy && attention.failed < attention.total;
   const attentionNeeds = attention.needs;
-  const showAttention = attention.total > 0 && (result?.rows?.length ?? 0) > 0; // nothing to flag in an empty result
+  // Report format shows every row: no result filters, no name / ID filters.
+  const activeResultFilters = activeView.reportFormat ? NO_RESULT_FILTERS : activeView.resultFilters;
+  const showAttention = !activeView.reportFormat && attention.total > 0 && (result?.rows?.length ?? 0) > 0; // nothing to flag in an empty result
   const filteredRows = useMemo(
     () =>
       result
-        ? applyResultFilters(result.rows, activeView.resultFilters, result.meta.metricKeys, !!result.meta.statusAvailable, attentionReady ? { needs: attentionNeeds, level: result.meta.level } : null)
+        ? applyResultFilters(result.rows, activeResultFilters, result.meta.metricKeys, !!result.meta.statusAvailable, attentionReady ? { needs: attentionNeeds, level: result.meta.level } : null)
         : [],
-    [result, activeView.resultFilters, attentionReady, attentionNeeds]
+    [result, activeResultFilters, attentionReady, attentionNeeds]
   );
 
   // Every distinct status actually present in the *unfiltered* result, so
@@ -1782,7 +1787,8 @@ export default function Explore() {
 
   // The chart plots every date, so a date-grouped result that only holds per-entity totals is re-run with all of them.
   // Report format on: the daily campaign report preset (campaign level, daily, the report's columns in order). Off: only the
-  // export / first-column behaviour goes back; the query itself is left as the person has it.
+  // export / first-column behaviour goes back; the query itself is left as the person has it. Turning it on clears every filter
+  // (name, ID, metric, status, recommendations, table search) and none apply while it is on.
   function setReportFormat(on) {
     if (!on) {
       updateActive({ reportFormat: false });
@@ -1798,7 +1804,12 @@ export default function Explore() {
       compareToPrevious: false,
       viewMode: "table",
       tableColOrder: null,
+      tableSearch: "",
+      nameFilters: [],
+      idFilter: { field: "campaignId", value: "" },
+      resultFilters: NO_RESULT_FILTERS,
     });
+    setDraftConditions([]);
   }
 
   function switchViewMode(mode) {
@@ -1822,7 +1833,7 @@ export default function Explore() {
     if (!result.meta.lazyDates) return { rows: filteredRows, meta: result.meta };
     const spec = buildQuerySpecFromView({ ...activeView, viewMode: "chart" }, customMetrics, adAccounts);
     const full = await fetchExploreInsights(spec);
-    return { rows: applyResultFilters(full.rows, activeView.resultFilters, full.meta.metricKeys, !!full.meta.statusAvailable, null), meta: full.meta };
+    return { rows: applyResultFilters(full.rows, activeResultFilters, full.meta.metricKeys, !!full.meta.statusAvailable, null), meta: full.meta };
   }
 
   async function handleExportCsv() {
@@ -2141,11 +2152,13 @@ export default function Explore() {
               Chart
             </button>
           </div>
-          <button type="button" className={styles.mvChip} onClick={() => setMobileFiltersOpen(true)}>
-            <FilterIcon size={14} />
-            Filters
-            {filterCount > 0 && <span className={styles.mvChipBadge}>{filterCount}</span>}
-          </button>
+          {!activeView.reportFormat && (
+            <button type="button" className={styles.mvChip} onClick={() => setMobileFiltersOpen(true)}>
+              <FilterIcon size={14} />
+              Filters
+              {filterCount > 0 && <span className={styles.mvChipBadge}>{filterCount}</span>}
+            </button>
+          )}
           <button
             type="button"
             className={styles.mvChip}
@@ -2169,7 +2182,7 @@ export default function Explore() {
             </>
           )}
         </div>
-        {renderMobileFilterSheet()}
+        {!activeView.reportFormat && renderMobileFilterSheet()}
         <BottomSheet open={mobileMoreOpen} title="More" onClose={() => setMobileMoreOpen(false)}>
           <div className={styles.sheetList}>
             <button
@@ -2445,7 +2458,7 @@ export default function Explore() {
               Metric conditions are a local draft until "Apply Filters" is clicked, so typing a
               value doesn't re-filter the table on every keystroke; Status checkboxes (below)
               stay instant since a checkbox click has no typing-jank to smooth over. */}
-          {!isMobile && renderFilterCard()}
+          {!isMobile && !activeView.reportFormat && renderFilterCard()}
 
           {activeView.viewMode === "chart" && chartableMetricKeys.length > 0 && (
             <div className={isMobile ? styles.mvChartControls : undefined} style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
@@ -2550,7 +2563,7 @@ export default function Explore() {
               onEnsureAttentionLevel={attention.ensureLevel}
               childPatchRef={childPatchRef}
               customMetrics={customMetrics}
-              resultFilters={activeView.resultFilters}
+              resultFilters={activeResultFilters}
               onOpenChildView={openChildViewFromSelection}
               compareDisplay={activeView.compareDisplay}
               reportFormat={!!activeView.reportFormat}
@@ -3075,8 +3088,8 @@ export default function Explore() {
                         <LockIcon size={14} />
                       </span>
                       <span>
-                        <strong>Locked by Report format.</strong> The level, grouping, columns and filters are fixed so every report has the same
-                        layout. You can still change the accounts and the date range.{" "}
+                        <strong>Locked by Report format.</strong> The level, grouping and columns are fixed and no filters apply, so every report has the same
+                        layout and shows every row. You can still change the accounts and the date range.{" "}
                         <button
                           type="button"
                           onClick={() => setReportFormat(false)}
@@ -3084,7 +3097,7 @@ export default function Explore() {
                         >
                           Turn off Report format
                         </button>{" "}
-                        to edit them (your query stays as it is).
+                        to edit them.
                       </span>
                     </div>
                   )}
@@ -4841,11 +4854,11 @@ function ExploreResultsTable({
           columns={columns}
           defaultSortKey={tableSortKey || meta.metricKeys[0] || "label"}
           defaultSortDir={tableSortDir || "desc"}
-          initialSearch={tableSearch}
+          initialSearch={reportFormat ? "" : tableSearch}
           initialColOrder={tableColOrder}
           initialFirstColFrozen={tableFirstColFrozen}
           maxHeight={480}
-          searchable
+          searchable={!reportFormat}
           searchKeys={leadingColumns.map((c) => c.key)}
           searchMatch={drillDownEnabled ? subtreeMatches : undefined}
           searchVersion={expansions}
