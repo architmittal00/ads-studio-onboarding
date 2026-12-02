@@ -24,6 +24,8 @@ import { getCachedEntry, setCachedEntry, formatAge } from "@/lib/clientCache";
 import { clearRuleCaches } from "@/lib/rules/useRuleAttention";
 import { ownerKey, useRuleCacheOwner } from "@/lib/rules/ruleCacheOwner";
 import { readView, saveView } from "@/lib/userViews";
+import { computeRange } from "@/lib/dateRanges";
+import { readExploreInsightsStream } from "@/lib/exploreStream";
 import { loadCreativePool, prefetchPushData, setCreativePoolUser } from "@/lib/rules/creativePool";
 import styles from "@/styles/Home.module.css";
 
@@ -373,7 +375,61 @@ function RulesContent({ tabId, accountId: selectedAccountId, onAccountChange: se
     [selectedAccountId, result?.currency]
   );
 
-  const visibleFlags = useMemo(() => (result?.flags || []).filter((f) => !(f.action === "ADD_CREATIVE" && hiddenAdsets.has(f.entityId))), [result, hiddenAdsets]);
+  // "Hide ads doing better than the account today": reads today's ROAS for the account and for the flagged ads, and drops the
+  // ad recommendations whose ad is above the account. An ad with no spend today has nothing to compare, so it stays.
+  const [hideAbove, setHideAbove] = useState(false);
+  useEffect(() => {
+    // Remembered in this browser; read after the first render (localStorage is not there during server render).
+    try {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- restores the saved choice once in the browser
+      if (localStorage.getItem("recs-hide-above-account-today") === "1") setHideAbove(true);
+    } catch {}
+  }, []);
+  function chooseHideAbove(on) {
+    setHideAbove(on);
+    try {
+      localStorage.setItem("recs-hide-above-account-today", on ? "1" : "0");
+    } catch {}
+  }
+  const [todayCheck, setTodayCheck] = useState({ status: "idle", above: new Set(), accountRoas: null }); // idle | loading | done | error
+  const adFlagIds = useMemo(() => [...new Set((result?.flags || []).filter((f) => f.entityType === "ad").map((f) => String(f.entityId)))], [result]);
+  useEffect(() => {
+    if (!hideAbove || !result || !selectedAccountId || !tz) return;
+    let cancelled = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- shows the check as running while today's numbers load
+    setTodayCheck({ status: "loading", above: new Set(), accountRoas: null });
+    const today = computeRange("today", null, null, tz);
+    const read = (level, extra) =>
+      fetch("/api/fb/explore-insights", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountIds: [selectedAccountId], level, breakdownGroup: "none", metricKeys: ["spend", "roas"], customFields: [], customMetrics: [], customEvents: [], since: today.since, until: today.until, ...extra }),
+      })
+        .then(readExploreInsightsStream)
+        .then((json) => json.rows || []);
+    Promise.all([read("account"), adFlagIds.length ? read("ad", { idFilter: { field: "adId", value: adFlagIds.join(",") } }) : Promise.resolve([])])
+      .then(([accountRows, adRows]) => {
+        if (cancelled) return;
+        const acc = accountRows[0];
+        const accountRoas = acc && acc.spend > 0 && typeof acc.roas === "number" ? acc.roas : null;
+        const above = new Set();
+        if (accountRoas != null) for (const r of adRows) if (r.entityId && r.spend > 0 && typeof r.roas === "number" && r.roas > accountRoas) above.add(String(r.entityId));
+        setTodayCheck({ status: "done", above, accountRoas });
+      })
+      .catch(() => !cancelled && setTodayCheck({ status: "error", above: new Set(), accountRoas: null }));
+    return () => {
+      cancelled = true;
+    };
+  }, [hideAbove, result, selectedAccountId, tz, adFlagIds]);
+  const hiddenAboveCount = hideAbove && todayCheck.status === "done" ? (result?.flags || []).filter((f) => f.entityType === "ad" && todayCheck.above.has(String(f.entityId))).length : 0;
+
+  const visibleFlags = useMemo(
+    () =>
+      (result?.flags || []).filter(
+        (f) => !(f.action === "ADD_CREATIVE" && hiddenAdsets.has(f.entityId)) && !(hideAbove && todayCheck.status === "done" && f.entityType === "ad" && todayCheck.above.has(String(f.entityId)))
+      ),
+    [result, hiddenAdsets, hideAbove, todayCheck]
+  );
   const counts = useMemo(() => {
     const c = { all: 0, INCREASE_BUDGET: 0, DECREASE_BUDGET: 0, PAUSE_AD: 0, ADD_CREATIVE: 0, NOTE: 0 };
     for (const f of visibleFlags) {
@@ -473,6 +529,27 @@ function RulesContent({ tabId, accountId: selectedAccountId, onAccountChange: se
 
           {isMobile && (
             <MobileChips tabs={FILTERS.map((f) => ({ key: f.key, label: `${f.label} (${counts[f.key]})`, short: `${f.key === "all" ? "All" : f.label.replace(" budget", "").replace(" ads", "")} ${counts[f.key]}` }))} active={filter} onChange={setFilter} label="Filter flags" />
+          )}
+          {adFlagIds.length > 0 && (
+            <div className={styles.recStrip} style={{ justifyContent: "flex-start", gap: 10, flexWrap: "wrap" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 600 }}>
+                <input type="checkbox" checked={hideAbove} onChange={(e) => chooseHideAbove(e.target.checked)} />
+                Hide ads doing better than the account today
+              </label>
+              {hideAbove && todayCheck.status === "loading" && (
+                <span className={styles.muted}>
+                  <span className={`${styles.spinner} ${styles.spinnerSm}`} /> Reading today&apos;s numbers…
+                </span>
+              )}
+              {hideAbove && todayCheck.status === "error" && <span className={styles.muted}>Couldn&apos;t read today&apos;s numbers, so nothing is hidden.</span>}
+              {hideAbove && todayCheck.status === "done" && (
+                <span className={styles.muted}>
+                  {todayCheck.accountRoas == null
+                    ? "The account has no purchase value today yet, so nothing is hidden."
+                    : `Hidden ${hiddenAboveCount} ad recommendation${hiddenAboveCount === 1 ? "" : "s"} with today's ROAS above the account's ${todayCheck.accountRoas.toFixed(2)}. Ads with no spend today stay.`}
+                </span>
+              )}
+            </div>
           )}
           {heldPending && (
             <div className={styles.recStrip} style={{ justifyContent: "flex-start", gap: 8 }}>
