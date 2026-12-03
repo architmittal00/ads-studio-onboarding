@@ -59,6 +59,7 @@ Labels are only taken from short, static-looking text, and never inside tables, 
 | `identity_linked` | any (once per browser session) | Google and Facebook are both connected | `google_email`, `fb_user_id`, `fb_email` |
 | `nav_clicked` | all (sidebar on desktop, bottom bar on mobile) | nav item clicked | `item`, `surface` (`sidebar` / `bottom_bar`) |
 | `bulk_ads_files_added` | `/bulk-launch-ads` | files dropped / picked (computer or Google Drive) | `screen`, `count` |
+| `bulk_ads_apply_to_all` | `/bulk-launch-ads` | "Fill the same details in every ad" applied | `screen`, `ads`, `fields` (how many boxes were filled) |
 | `bulk_ads_ai_write_all` | `/bulk-launch-ads` | "Write text with AI for all" clicked | `screen`, `count` |
 | `bulk_ads_launch_clicked` | `/bulk-launch-ads` | Launch pressed | `screen`, `ads`, `adsets`, `status` (`PAUSED` / `ACTIVE`) |
 | `bulk_ads_launch_finished` | `/bulk-launch-ads` | every ad has finished launching | `screen`, `ok`, `failed` |
@@ -140,6 +141,7 @@ The endpoint lists come from a grep of the code and are a guide, not a guarantee
 
 ## Changelog
 
+- **2026-12-03** — Added `bulk_ads_apply_to_all` (Bulk Launch Ads: fill the same details in every ad).
 - **2026-12-03** — Added `bulk_ads_files_added`, `bulk_ads_ai_write_all`, `bulk_ads_launch_clicked`, `bulk_ads_launch_finished` (new Bulk Launch Ads page).
 - **2026-12-03** — Added `assessments_open_in_tab` and `assessments_needs_tab` (new `/assessments` page showing Fastrr Assessments in an iframe).
 - **2026-11-17** — Added `custom_rule_translated`, `custom_rule_tested`, `custom_rule_saved`, `custom_rule_toggled`, `custom_rule_deleted` (Custom Rules page) and the `custom_rule` property on `recommendation_applied_*`.

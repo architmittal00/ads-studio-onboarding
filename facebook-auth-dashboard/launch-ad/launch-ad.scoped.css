@@ -749,6 +749,8 @@
 .la-root .bulk-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .la-root .bulk-top { display: grid; grid-template-columns: 1fr 96px auto; gap: 8px; align-items: center; }
 .la-root .bulk-two { gap: 8px; }
+.la-root .bulk-link { display: grid; grid-template-columns: 150px 1fr; gap: 8px; }
+.la-root .bulk-all { margin-bottom: 12px; }
 .la-root .bulk-state { margin: 0; }
 .la-root .bulk-bad { color: var(--la-bad); }
 .la-root .bulk-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -758,4 +760,5 @@
   .la-root .bulk-row { flex-direction: column; }
   .la-root .bulk-thumb { flex-basis: auto; width: 100%; height: 140px; }
   .la-root .bulk-top { grid-template-columns: 1fr 84px auto; }
+  .la-root .bulk-link { grid-template-columns: 1fr; }
 }

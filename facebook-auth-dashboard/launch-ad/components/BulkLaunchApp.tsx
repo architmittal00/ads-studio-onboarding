@@ -1,5 +1,5 @@
 'use client';
-import { Check, FolderOpen, RefreshCw, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { Check, Copy as CopyIcon, FolderOpen, RefreshCw, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAiStatus } from '@/launch-ad/lib/ai-client';
 import type { CopyResult } from '@/launch-ad/lib/ai-types';
@@ -18,9 +18,10 @@ import LegalLinks from './LegalLinks';
 import { Field, Loading, SearchSelect, Segmented, Select, TextInput, Toggle } from './ui';
 
 interface Page { id: string; name: string; website?: string; instagram_business_account?: { id: string; username?: string } }
-type Copy = { message: string; headline: string; description: string };
+type Copy = { message: string; headline: string; description: string; link: string; cta: string };
+const EMPTY_ALL = { message: '', headline: '', description: '', link: '', cta: '' };
 
-/** One uploaded file and the ad it becomes. `copy` holds only what was changed for this ad; the rest comes from the shared text. */
+/** One uploaded file and the ad it becomes: its own text, website and button. "Fill every ad" writes the same values into all of them. */
 interface Row {
   id: string;
   file: File;
@@ -30,7 +31,7 @@ interface Row {
   error: string;
   media: UploadedMedia | null;
   ratio: Ratio;
-  copy: Partial<Copy>;
+  copy: Copy;
   ai: 'idle' | 'writing';
   aiNote: string;
   launch: 'idle' | 'launching' | 'done' | 'failed';
@@ -52,6 +53,10 @@ const stem = (name: string) => name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' '
 const kb = (n: number) => (n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const validUrl = (u: string) => /^https?:\/\/\S+\.\S+/.test(u.trim());
 let rowSeq = 0;
+const siteOf = (p?: Page): string => {
+  const first = (p?.website || '').split(/[\s,]+/).find(Boolean) || '';
+  return first ? (/^https?:\/\//i.test(first) ? first : `https://${first}`) : '';
+};
 
 /** Bulk Launch Ads: upload many images and videos, write the text, add each one as an ad to the chosen existing ad sets. */
 export default function BulkLaunchApp() {
@@ -68,19 +73,20 @@ export default function BulkLaunchApp() {
 
   const [pageId, setPageId] = useState('');
   const [useIg, setUseIg] = useState(true);
-  const [link, setLink] = useState('');
-  const [linkEdited, setLinkEdited] = useState(false);
-  const [cta, setCta] = useState('SHOP_NOW');
-  const [shared, setShared] = useState<Copy>({ message: '', headline: '', description: '' });
   const [offer, setOffer] = useState('');
+  // The "fill every ad" panel: closed until asked for; only the boxes filled in are applied.
+  const [allOpen, setAllOpen] = useState(false);
+  const [all, setAll] = useState(EMPTY_ALL);
+  const [appliedNote, setAppliedNote] = useState('');
   const page = pages.data?.find((p) => p.id === pageId);
   const ig = page?.instagram_business_account;
 
+  // Choosing the Page fills the website of every ad that has none with the Page's own.
   useEffect(() => {
-    if (!page || linkEdited) return;
-    const first = (page.website || '').split(/[\s,]+/).find(Boolean) || '';
-    setLink(first ? (/^https?:\/\//i.test(first) ? first : `https://${first}`) : '');
-  }, [page, linkEdited]);
+    const site = siteOf(page);
+    if (!site) return;
+    setRows((all) => all.map((r) => (r.copy.link ? r : { ...r, copy: { ...r.copy, link: site } })));
+  }, [page]);
 
   const [rows, setRows] = useState<Row[]>([]);
   const rowsRef = useRef(rows);
@@ -122,7 +128,7 @@ export default function BulkLaunchApp() {
     for (const f of files) {
       const why = refuseFile(f);
       if (why) { refused.push(`${f.name}: ${why}`); continue; }
-      fresh.push({ id: `r${++rowSeq}`, file: f, name: stem(f.name), phase: 'uploading', progress: 0, error: '', media: null, ratio: '1:1', copy: {}, ai: 'idle', aiNote: '', launch: 'idle', launchNote: '' });
+      fresh.push({ id: `r${++rowSeq}`, file: f, name: stem(f.name), phase: 'uploading', progress: 0, error: '', media: null, ratio: '1:1', copy: { ...EMPTY_ALL, cta: 'SHOP_NOW', link: siteOf(page) }, ai: 'idle', aiNote: '', launch: 'idle', launchNote: '' });
     }
     setNotes(refused);
     setSummary(null);
@@ -171,9 +177,17 @@ export default function BulkLaunchApp() {
   }, [processingKey]);
 
   // ── Text ──
-  const copyOf = (r: Row): Copy => ({ message: r.copy.message ?? shared.message, headline: r.copy.headline ?? shared.headline, description: r.copy.description ?? shared.description });
-  const setCopy = (id: string, k: keyof Copy, v: string) => setRows((all) => all.map((r) => (r.id === id ? { ...r, copy: { ...r.copy, [k]: v } } : r)));
-  const resetCopy = (id: string) => patch(id, { copy: {}, aiNote: '' });
+  const setCopy = (id: string, k: keyof Copy, v: string) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, copy: { ...r.copy, [k]: v } } : r)));
+  // Writes the filled-in boxes into every ad that is not already launched.
+  const applyToAll = () => {
+    const fields = (Object.keys(all) as (keyof Copy)[]).filter((k) => all[k].trim());
+    if (!fields.length) return;
+    const targetsOf = rowsRef.current.filter((r) => r.launch !== 'done');
+    setRows((rs) => rs.map((r) => (r.launch === 'done' ? r : { ...r, copy: { ...r.copy, ...Object.fromEntries(fields.map((k) => [k, all[k]])) } })));
+    setAppliedNote(`Applied to ${targetsOf.length} ${targetsOf.length === 1 ? 'ad' : 'ads'}.`);
+    track('bulk_ads_apply_to_all', { ads: targetsOf.length, fields: fields.length });
+    setAll(EMPTY_ALL); setAllOpen(false);
+  };
 
   const writeWithAi = async (row: Row) => {
     const m = row.media;
@@ -182,9 +196,10 @@ export default function BulkLaunchApp() {
     try {
       const r = await apiPost<CopyResult>('ai-copy', {
         accountId: account.id, kind: m.videoId ? 'VIDEO' : 'IMAGE', imageHash: m.imageHash, videoId: m.videoId,
-        pageName: page?.name || '', link: link.trim(), cta: CTAS.find((c) => c.key === cta)?.label || '', language: 'EN', offer, draft: copyOf(row),
+        pageName: page?.name || '', link: row.copy.link.trim(), cta: CTAS.find((c) => c.key === row.copy.cta)?.label || '', language: 'EN', offer,
+        draft: { message: row.copy.message, headline: row.copy.headline, description: row.copy.description },
       });
-      patch(row.id, { ai: 'idle', copy: { message: r.copy.primary_text, headline: r.copy.headline, description: r.copy.description }, aiNote: r.copy.warnings?.length ? r.copy.warnings.join(' ') : '' });
+      patch(row.id, { ai: 'idle', copy: { ...row.copy, message: r.copy.primary_text, headline: r.copy.headline, description: r.copy.description }, aiNote: r.copy.warnings?.length ? r.copy.warnings.join(' ') : '' });
     } catch (e) {
       patch(row.id, { ai: 'idle', aiNote: errorText(e) });
     }
@@ -199,13 +214,13 @@ export default function BulkLaunchApp() {
   const formFor = (r: Row): FormState => {
     const f = adFirstForm();
     const m = r.media!;
-    const c = copyOf(r);
+    const c = r.copy;
     return {
       ...f,
       ad: {
         ...f.ad, kind: 'UPLOAD', name: r.name.trim(), pageId, instagramUserId: useIg && ig ? ig.id : '',
         imageHash: m.imageHash, imageName: m.imageName, videoId: m.videoId, videoStatus: m.videoId ? 'ready' : '',
-        ratio: r.ratio, message: c.message, headline: c.headline, description: c.description, cta, link: link.trim(),
+        ratio: r.ratio, message: c.message, headline: c.headline, description: c.description, cta: c.cta, link: c.link.trim(),
       },
     };
   };
@@ -214,16 +229,17 @@ export default function BulkLaunchApp() {
   const waiting = rows.filter((r) => r.phase === 'uploading' || r.phase === 'processing').length;
   const failedUploads = rows.filter((r) => r.phase === 'error').length;
   const problems: string[] = [];
-  if (!pageId) problems.push('Choose the Facebook Page the ads run as.');
-  if (!validUrl(link)) problems.push('Enter a website URL that starts with https://');
   if (!rows.length) problems.push('Add some images or videos.');
   else if (waiting) problems.push(`${waiting} ${waiting === 1 ? 'file is' : 'files are'} still uploading or processing.`);
   else if (!launchable.length) problems.push(rows.some((r) => r.launch === 'done') ? 'Every ad has been launched. Add more files to continue.' : 'No file is ready to launch.');
-  const noText = launchable.filter((r) => !copyOf(r).message.trim());
+  const noText = launchable.filter((r) => !r.copy.message.trim());
   if (noText.length) problems.push(`${noText.length} ${noText.length === 1 ? 'ad has' : 'ads have'} no primary text (${noText.slice(0, 3).map((r) => r.name || r.file.name).join(', ')}${noText.length > 3 ? '…' : ''}).`);
+  const badLink = launchable.filter((r) => !validUrl(r.copy.link));
+  if (badLink.length) problems.push(`${badLink.length} ${badLink.length === 1 ? 'ad needs' : 'ads need'} a website URL that starts with https:// (${badLink.slice(0, 3).map((r) => r.name || r.file.name).join(', ')}${badLink.length > 3 ? '…' : ''}).`);
   const noName = launchable.filter((r) => !r.name.trim());
   if (noName.length) problems.push(`${noName.length} ${noName.length === 1 ? 'ad has' : 'ads have'} no name.`);
   if (!targets.length) problems.push('Pick at least one ad set.');
+  if (!pageId) problems.push('Choose the Facebook Page the ads run as.');
 
   const launchOne = async (r: Row): Promise<{ ok: boolean }> => {
     patch(r.id, { launch: 'launching', launchNote: '' });
@@ -271,51 +287,7 @@ export default function BulkLaunchApp() {
 
       {!account ? null : (
         <>
-          <h2 className="section-title">1 · The same for every ad</h2>
-          <div className="card">
-            <Field label="Facebook Page">
-              {pages.loading ? <Loading /> : pages.error ? <div className="notice bad">{pages.error}</div> : (
-                <SearchSelect
-                  value={pageId}
-                  onChange={(v) => { setPageId(v); setLinkEdited(false); }}
-                  ariaLabel="Facebook Page"
-                  noun="Pages"
-                  placeholder="Select a Page..."
-                  searchPlaceholder={`Search ${(pages.data || []).length.toLocaleString('en-IN')} Pages by name or ID`}
-                  options={(pages.data || []).map((p) => ({ key: p.id, label: p.name, meta: [p.id, p.instagram_business_account?.username ? `@${p.instagram_business_account.username}` : ''].filter(Boolean).join(' · ') }))}
-                />
-              )}
-            </Field>
-            {page ? (
-              <Field>
-                {ig ? (
-                  <Toggle checked={useIg} onChange={setUseIg} label={<>Run on Instagram as <span className="strong">@{ig.username || ig.id}</span></>} />
-                ) : (
-                  <p className="hint" style={{ margin: 0 }}>This Page has no connected Instagram account, so Instagram placements use the Page name.</p>
-                )}
-              </Field>
-            ) : null}
-            <div className="row field">
-              <Field label="Call to action"><Select value={cta} onChange={setCta} options={CTAS} /></Field>
-              <Field label="Website URL" hint={page && !linkEdited ? (link ? 'From the Page’s website.' : 'This Page has no website listed; enter one.') : undefined}>
-                <TextInput value={link} onChange={(e) => { setLinkEdited(true); setLink(e.target.value); }} placeholder="https://yourstore.com" />
-              </Field>
-            </div>
-            <Field label="Primary text" hint="Used by every ad that doesn’t have its own text. You can change any single ad below.">
-              <textarea className="input" rows={3} maxLength={COPY_LIMITS.primary * 2} value={shared.message} onChange={(e) => setShared({ ...shared, message: e.target.value })} placeholder="The text above the image or video" />
-            </Field>
-            <div className="row field">
-              <Field label="Headline"><TextInput value={shared.headline} onChange={(e) => setShared({ ...shared, headline: e.target.value })} placeholder="Short and clear" /></Field>
-              <Field label="Description"><TextInput value={shared.description} onChange={(e) => setShared({ ...shared, description: e.target.value })} placeholder="Optional" /></Field>
-            </div>
-            {aiOn ? (
-              <Field label="Offer or details for the AI (optional)" hint="The AI writes each ad’s text from its image or video. It only mentions an offer if you write it here.">
-                <TextInput value={offer} onChange={(e) => setOffer(e.target.value)} placeholder="e.g. Free shipping on prepaid orders" />
-              </Field>
-            ) : null}
-          </div>
-
-          <h2 className="section-title">2 · Images and videos</h2>
+          <h2 className="section-title">1 · Images and videos</h2>
           <input ref={input} type="file" multiple accept="image/jpeg,image/png,video/mp4,video/quicktime" style={{ display: 'none' }} onChange={(e) => { addFiles(Array.from(e.target.files || [])); e.target.value = ''; }} />
           <div
             className={`bulk-drop ${over ? 'over' : ''}`}
@@ -326,7 +298,7 @@ export default function BulkLaunchApp() {
             <span className="drop-icon"><Upload size={20} strokeWidth={1.8} /></span>
             <div className="drop-text">
               <b>Drag in as many files as you like</b>
-              <span className="hint" style={{ margin: 0 }}>Each file becomes one ad, named after the file. Images: JPG or PNG (bigger ones are made smaller automatically). Videos: MP4 or MOV up to 1 GB.</span>
+              <span className="hint" style={{ margin: 0 }}>Each file becomes one ad, named after the file, with its own text, button and website. Images: JPG or PNG (bigger ones are made smaller automatically). Videos: MP4 or MOV up to 1 GB.</span>
             </div>
             <div className="drop-actions">
               <button type="button" className="btn-ghost" disabled={busy} onClick={() => input.current?.click()}><Upload size={14} /> From your computer</button>
@@ -348,16 +320,43 @@ export default function BulkLaunchApp() {
             <div className="bulk-head">
               <span><b>{rows.length}</b> {rows.length === 1 ? 'file' : 'files'}{waiting ? ` · ${waiting} still working` : ''}{failedUploads ? ` · ${failedUploads} failed` : ''}</span>
               <span className="bulk-head-actions">
+                <button type="button" className="btn-ghost sm" disabled={busy} aria-expanded={allOpen} onClick={() => { setAllOpen(!allOpen); setAppliedNote(''); }}><CopyIcon size={13} /> Fill the same details in every ad</button>
                 {aiOn ? <button type="button" className="btn-ghost sm" disabled={busy || !launchable.length || launchable.some((r) => r.ai === 'writing')} onClick={writeAll}><Sparkles size={13} /> Write text with AI for all {launchable.length}</button> : null}
                 <button type="button" className="btn-ghost sm" disabled={busy} onClick={clearAll}><X size={13} /> Clear all</button>
               </span>
             </div>
           ) : null}
 
+          {appliedNote ? <div className="notice ok" style={{ marginBottom: 10 }}>{appliedNote} You can still change any single ad.</div> : null}
+          {allOpen && rows.length ? (
+            <div className="card bulk-all">
+              <p className="note">Only the boxes you fill in are written, and they replace what each ad has now. Leave a box empty to keep each ad&apos;s own.</p>
+              <Field label="Primary text">
+                <textarea className="input" rows={3} maxLength={COPY_LIMITS.primary * 2} value={all.message} onChange={(e) => setAll({ ...all, message: e.target.value })} placeholder="The text above the image or video" />
+              </Field>
+              <div className="row field">
+                <Field label="Headline"><TextInput value={all.headline} onChange={(e) => setAll({ ...all, headline: e.target.value })} placeholder="Short and clear" /></Field>
+                <Field label="Description"><TextInput value={all.description} onChange={(e) => setAll({ ...all, description: e.target.value })} placeholder="Optional" /></Field>
+              </div>
+              <div className="row field">
+                <Field label="Call to action"><Select value={all.cta} onChange={(v) => setAll({ ...all, cta: v })} options={CTAS} placeholder="Leave each ad's own" /></Field>
+                <Field label="Website URL"><TextInput value={all.link} onChange={(e) => setAll({ ...all, link: e.target.value })} placeholder="https://yourstore.com" /></Field>
+              </div>
+              <div className="bulk-actions">
+                <button type="button" className="btn-primary sm" disabled={!Object.values(all).some((v) => v.trim())} onClick={applyToAll}>Apply to {rows.filter((r) => r.launch !== 'done').length} ads</button>
+                <button type="button" className="btn-link" onClick={() => { setAllOpen(false); setAll(EMPTY_ALL); }}>Cancel</button>
+              </div>
+            </div>
+          ) : null}
+          {aiOn && rows.length ? (
+            <Field label="Offer or details for the AI (optional)" hint="The AI writes each ad’s text from its image or video. It only mentions an offer if you write it here.">
+              <TextInput value={offer} onChange={(e) => setOffer(e.target.value)} placeholder="e.g. Free shipping on prepaid orders" />
+            </Field>
+          ) : null}
+
           <div className="bulk-list">
             {rows.map((r) => {
-              const c = copyOf(r);
-              const custom = Object.keys(r.copy).length > 0;
+              const c = r.copy;
               const m = r.media;
               const locked = busy || r.launch === 'launching' || r.launch === 'done';
               return (
@@ -387,9 +386,12 @@ export default function BulkLaunchApp() {
                           <TextInput value={c.headline} disabled={locked} onChange={(e) => setCopy(r.id, 'headline', e.target.value)} placeholder="Headline" aria-label="Headline" />
                           <TextInput value={c.description} disabled={locked} onChange={(e) => setCopy(r.id, 'description', e.target.value)} placeholder="Description" aria-label="Description" />
                         </div>
+                        <div className="bulk-link">
+                          <Select value={c.cta} disabled={locked} onChange={(v) => setCopy(r.id, 'cta', v)} ariaLabel="Call to action" options={CTAS} />
+                          <TextInput value={c.link} disabled={locked} onChange={(e) => setCopy(r.id, 'link', e.target.value)} placeholder="https://yourstore.com" aria-label="Website URL" />
+                        </div>
                         <div className="bulk-actions">
                           {aiOn ? <button type="button" className="btn-ghost sm" disabled={locked || r.phase !== 'ready' || r.ai === 'writing'} onClick={() => writeWithAi(r)}>{r.ai === 'writing' ? <><span className="spinner" /> Writing…</> : <><Sparkles size={13} /> Write with AI</>}</button> : null}
-                          {custom ? <><span className="badge coral">Own text</span><button type="button" className="btn-link" disabled={locked} onClick={() => resetCopy(r.id)}>Use the shared text</button></> : <span className="hint" style={{ margin: 0 }}>Uses the shared text</span>}
                         </div>
                         {r.aiNote ? <div className="hint bulk-ai-note">{r.aiNote}</div> : null}
                       </>
@@ -403,12 +405,34 @@ export default function BulkLaunchApp() {
             })}
           </div>
 
-          <h2 className="section-title">3 · Ad sets</h2>
+          <h2 className="section-title">2 · Ad sets</h2>
           <p className="note">Every ad above is added to each ad set you tick. Ads are created in existing ad sets only; nothing new is created above them.</p>
           <DestinationTree account={account} fit={{ isCatalog: false, catalogId: '' }} value={dest} onChange={setDest} adsetsOnly />
 
-          <h2 className="section-title">4 · Launch</h2>
+          <h2 className="section-title">3 · Launch</h2>
           <div className="card">
+            <Field label="Run the ads as (Facebook Page)">
+              {pages.loading ? <Loading /> : pages.error ? <div className="notice bad">{pages.error}</div> : (
+                <SearchSelect
+                  value={pageId}
+                  onChange={setPageId}
+                  ariaLabel="Facebook Page"
+                  noun="Pages"
+                  placeholder="Select a Page..."
+                  searchPlaceholder={`Search ${(pages.data || []).length.toLocaleString('en-IN')} Pages by name or ID`}
+                  options={(pages.data || []).map((p) => ({ key: p.id, label: p.name, meta: [p.id, p.instagram_business_account?.username ? `@${p.instagram_business_account.username}` : ''].filter(Boolean).join(' · ') }))}
+                />
+              )}
+            </Field>
+            {page ? (
+              <Field>
+                {ig ? (
+                  <Toggle checked={useIg} onChange={setUseIg} label={<>Run on Instagram as <span className="strong">@{ig.username || ig.id}</span></>} />
+                ) : (
+                  <p className="hint" style={{ margin: 0 }}>This Page has no connected Instagram account, so Instagram placements use the Page name.</p>
+                )}
+              </Field>
+            ) : null}
             <div className="field">
               <span className="label">Start as</span>
               <Segmented value={status} onChange={(v) => { setStatus(v); setUnderstood(false); }} options={[{ key: 'PAUSED', label: 'Paused' }, { key: 'ACTIVE', label: 'Active' }]} />
