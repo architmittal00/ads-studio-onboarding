@@ -4,6 +4,7 @@ import Loader from "./Loader";
 import { CloseIcon } from "./icons";
 import { toMajorUnits } from "@/lib/reportShared";
 import styles from "@/styles/Home.module.css";
+import AdLaunchStatusPicker from "./AdLaunchStatusPicker";
 import { cachedGet, invalidateCachedGets } from "@/lib/cachedGet";
 import { objectivesConflict, objectiveLabel } from "@/lib/campaignLaunch";
 
@@ -33,7 +34,7 @@ function budgetLabel(entity, currency) {
 // Reuses the exact same backend this app already had for duplication:
 // pages/api/fb/adsets-list.js (?adsetId=, already resolving the ad set's own
 // settings + its ads' creative ids) + pages/api/fb/launch-campaign.js for an
-// ad set and all of its ads. Everything is created paused, same safety
+// ad set and all of its ads. Created paused, and switched on at the end only as asked (as is / all active), same safety
 // pattern as every object this app creates.
 //
 // Ad duplication lives in components/BulkDuplicateAdsModal.js (multiple ad
@@ -51,6 +52,8 @@ export default function DuplicateEntityModal({ row, currency, onClose }) {
   const [progressMessage, setProgressMessage] = useState(null);
   // Ads created so far in the destination being copied into ({ done, total }), and which destination that is (1-based).
   const [adProgress, setAdProgress] = useState(null);
+  // Status of the copies: "AS_IS" (each keeps the status of what it was copied from), "PAUSED" or "ACTIVE".
+  const [launchStatus, setLaunchStatus] = useState("AS_IS");
   const [destIndex, setDestIndex] = useState(0);
   const [results, setResults] = useState([]);
 
@@ -130,7 +133,8 @@ export default function DuplicateEntityModal({ row, currency, onClose }) {
         budgetAmount: abo ? budgetAmount : undefined,
         adset: { ...adsetSource.fields, budgetType: "DAILY", name: copyName.trim() || adsetSource.name },
         duplicateAds: adsetSource.ads,
-        status: "PAUSED",
+        status: launchStatus,
+        adsetSourceStatus: adsetSource.status,
       }),
     });
     if (!res.ok || !res.body) throw await responseError(res);
@@ -182,6 +186,13 @@ export default function DuplicateEntityModal({ row, currency, onClose }) {
   }
 
   const adCount = adsetSource?.ads?.length || 0;
+  const activeAdCount = (adsetSource?.ads || []).filter((a) => a.status === "ACTIVE").length;
+  const adsetActive = adsetSource?.status === "ACTIVE";
+  const asIsHint = adsetSource
+    ? `The ad set will be ${adsetActive ? "active" : "paused"}${adCount > 0 ? `, ${activeAdCount} of ${adCount} ad${adCount === 1 ? "" : "s"} active and ${adCount - activeAdCount} paused` : ""}, like the original.${
+        adsetActive || activeAdCount > 0 ? " Active ones go live as soon as Meta approves them and can start spending right away." : ""
+      }`
+    : null;
   const failed = results.filter((r) => !r.success);
   const busy = step === "submitting";
 
@@ -273,12 +284,13 @@ export default function DuplicateEntityModal({ row, currency, onClose }) {
             <p className={styles.sub}>
               This creates a copy of <strong style={{ color: "var(--t1)" }}>{adsetSource.name}</strong>
               {adCount > 0 && ` and its ${adCount} ad${adCount === 1 ? "" : "s"} (same creative, reused by id)`} in each of the{" "}
-              {selected.length} selected campaign{selected.length === 1 ? "" : "s"} — same targeting, created paused.
+              {selected.length} selected campaign{selected.length === 1 ? "" : "s"} — same targeting.
             </p>
             <p className={styles.muted} style={{ margin: "14px 0 6px" }}>
               Name of the new ad set
             </p>
             <input type="text" className={styles.select} style={{ width: "100%" }} value={copyName} onChange={(e) => setNameEdit(e.target.value)} />
+            <AdLaunchStatusPicker value={launchStatus} onChange={setLaunchStatus} plural allowAsIs asIsHint={asIsHint} asIsWarn={adsetActive || activeAdCount > 0} />
             <p className={styles.muted} style={{ margin: "14px 0 6px" }}>
               Destination campaigns
             </p>
@@ -344,7 +356,13 @@ export default function DuplicateEntityModal({ row, currency, onClose }) {
             <p style={{ fontWeight: 600, marginBottom: 4 }}>
               {failed.length === 0 ? `Duplicated into ${results.length} campaign${results.length === 1 ? "" : "s"}.` : `${results.length - failed.length} of ${results.length} duplicated.`}
             </p>
-            <p className={styles.sub}>Everything was created paused — review in Ads Manager before activating.</p>
+            <p className={styles.sub}>
+              {launchStatus === "ACTIVE"
+                ? "The ad set and its ads were set to active. They go live as soon as Meta approves them."
+                : launchStatus === "AS_IS"
+                ? `Created with the same status as the original: the ad set ${adsetActive ? "active" : "paused"}${adCount > 0 ? `, ${activeAdCount} ad${activeAdCount === 1 ? "" : "s"} active and ${adCount - activeAdCount} paused` : ""}.`
+                : "Everything was created paused — review in Ads Manager before activating."}
+            </p>
             {failed.length > 0 && (
               <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6, maxHeight: 200, overflowY: "auto" }}>
                 {failed.map((r, i) => (
