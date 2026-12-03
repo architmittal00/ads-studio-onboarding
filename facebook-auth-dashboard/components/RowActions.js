@@ -67,15 +67,30 @@ function determineActions(row, level, canInvestigate, canShowHistory, monitor) {
 // Explore's results table — one action shown directly as a button, several
 // shown behind a small "Take Action" menu, nothing shown at all when this
 // row has no single entity to act on or nothing about it is actionable.
+// Rough height of one menu item (padding + text) and the menu's own border, for deciding which side of the button has room.
+const MENU_ITEM_HEIGHT = 38;
+const MENU_PADDING = 4;
+const MENU_GAP = 4;
+const menuStyle = (pos) => ({
+  position: "fixed",
+  top: pos.top,
+  bottom: pos.bottom,
+  right: pos.right,
+  maxHeight: pos.maxHeight,
+  overflowY: "auto",
+  zIndex: 900,
+});
+
 // `variant="sheet"` (phone cards): a ⋯ button that lists every action in a
 // bottom sheet instead of the anchored desktop dropdown — same actions, same
 // confirm/duplicate modals underneath.
 export default function RowActions({ row, level, currency, onActionApplied, onViewDetails, onInvestigate, onHistory, monitor, variant }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  // Viewport-relative {top, right} for the open menu, computed from the
+  // Viewport-relative {top | bottom, right, maxHeight} for the open menu, computed from the
   // trigger button's own getBoundingClientRect() at open time — see the
   // .rowActionMenu comment in styles/Home.module.css for why this can't just
-  // be `position: absolute` anchored to the button.
+  // be `position: absolute` anchored to the button. It opens below the button, or above it when
+  // there is not room below (a row near the bottom of the screen), and scrolls if neither fits.
   const [menuPos, setMenuPos] = useState(null);
   const [pendingAction, setPendingAction] = useState(null);
   const [duplicating, setDuplicating] = useState(false);
@@ -129,7 +144,15 @@ export default function RowActions({ row, level, currency, onActionApplied, onVi
   function toggleMenu() {
     if (!menuOpen && triggerRef.current) {
       const rect = triggerRef.current.getBoundingClientRect();
-      setMenuPos({ top: rect.bottom + 4, right: window.innerWidth - rect.right });
+      const right = window.innerWidth - rect.right;
+      const need = actions.length * MENU_ITEM_HEIGHT + MENU_PADDING;
+      const below = window.innerHeight - rect.bottom - MENU_GAP * 2;
+      const above = rect.top - MENU_GAP * 2;
+      setMenuPos(
+        need <= below || below >= above
+          ? { top: rect.bottom + MENU_GAP, right, maxHeight: Math.max(below, 120) }
+          : { bottom: window.innerHeight - rect.top + MENU_GAP, right, maxHeight: Math.max(above, 120) }
+      );
     }
     setMenuOpen((o) => !o);
   }
@@ -189,7 +212,7 @@ export default function RowActions({ row, level, currency, onActionApplied, onVi
           {menuOpen &&
             menuPos &&
             createPortal(
-              <div className={styles.rowActionMenu} role="menu" style={{ position: "fixed", top: menuPos.top, right: menuPos.right, zIndex: 900 }}>
+              <div className={styles.rowActionMenu} role="menu" style={menuStyle(menuPos)}>
                 {actions.map((action) => (
                   <button key={action.key} type="button" role="menuitem" className={styles.rowActionMenuItem} onMouseDown={() => openAction(action)}>
                     {action.label}
@@ -216,7 +239,7 @@ export default function RowActions({ row, level, currency, onActionApplied, onVi
           {menuOpen &&
             menuPos &&
             createPortal(
-              <div className={styles.rowActionMenu} style={{ position: "fixed", top: menuPos.top, right: menuPos.right, zIndex: 900 }}>
+              <div className={styles.rowActionMenu} style={menuStyle(menuPos)}>
                 {actions.map((action) => (
                   <button key={action.key} type="button" className={styles.rowActionMenuItem} onMouseDown={() => openAction(action)}>
                     {action.label}
