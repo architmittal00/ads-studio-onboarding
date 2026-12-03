@@ -733,3 +733,29 @@
 .la-root .imp-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .la-root .imp-name { font-size: 12.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .la-root .imp-snip { font-size: 12px; color: var(--la-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ── Bulk Launch Ads ── */
+.la-root .bulk-drop { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 22px 20px; border: 1.5px dashed var(--la-input-line); border-radius: 14px; background: var(--la-card); transition: border-color .15s, background .15s; }
+.la-root .bulk-drop.over { border-color: var(--la-coral); background: var(--la-seg-on); }
+.la-root .bulk-drop .drop-text { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 4px; }
+.la-root .bulk-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 16px 0 8px; font-size: 12.5px; color: var(--la-label); }
+.la-root .bulk-head-actions { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.la-root .bulk-list { display: flex; flex-direction: column; gap: 10px; }
+.la-root .bulk-row { display: flex; gap: 14px; padding: 12px; border: 1px solid var(--la-card-line); border-radius: 12px; background: var(--la-card); }
+.la-root .bulk-row.done { border-color: var(--la-ok); }
+.la-root .bulk-row.failed { border-color: var(--la-bad); }
+.la-root .bulk-thumb { position: relative; flex: 0 0 96px; height: 96px; border-radius: 9px; background: var(--la-seg) center / cover no-repeat; display: grid; place-items: center; }
+.la-root .bulk-vid { position: absolute; left: 6px; bottom: 6px; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: rgba(0, 0, 0, .65); color: #fff; }
+.la-root .bulk-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.la-root .bulk-top { display: grid; grid-template-columns: 1fr 96px auto; gap: 8px; align-items: center; }
+.la-root .bulk-two { gap: 8px; }
+.la-root .bulk-state { margin: 0; }
+.la-root .bulk-bad { color: var(--la-bad); }
+.la-root .bulk-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.la-root .bulk-ai-note { margin: 0; color: var(--la-warn); }
+.la-root .bulk-result { padding: 8px 11px; }
+@media (max-width: 720px) {
+  .la-root .bulk-row { flex-direction: column; }
+  .la-root .bulk-thumb { flex-basis: auto; width: 100%; height: 140px; }
+  .la-root .bulk-top { grid-template-columns: 1fr 84px auto; }
+}

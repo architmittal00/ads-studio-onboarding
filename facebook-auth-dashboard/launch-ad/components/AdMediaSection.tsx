@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { apiGet, apiPost, apiPostBytes, errorText } from '@/launch-ad/lib/client-api';
 import { driveConfigured, pickFromDrive } from '@/launch-ad/lib/google-drive';
 import type { FormState } from '@/launch-ad/lib/types';
+import { frameOf, measure } from '@/launch-ad/lib/media-upload';
 import { startProxy } from '@/launch-ad/lib/video-proxy';
 import { Field } from './ui';
 
@@ -11,23 +12,6 @@ const MAX_BYTES = 3 * 1024 * 1024;
 const MAX_VIDEO = 1_000_000_000;
 // Each piece goes through this app's server, which accepts up to 4.5 MB per request.
 const CHUNK = 3_500_000;
-
-/** A JPEG frame from about a third of the way into the video (Meta needs a thumbnail for video ads). */
-function frameOf(url: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const v = document.createElement('video');
-    v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
-    v.onloadeddata = () => { v.currentTime = Math.min(1, (v.duration || 3) / 3); };
-    v.onseeked = () => {
-      const scale = Math.min(1, 1280 / Math.max(v.videoWidth || 1, v.videoHeight || 1));
-      const c = document.createElement('canvas');
-      c.width = Math.round((v.videoWidth || 640) * scale); c.height = Math.round((v.videoHeight || 640) * scale);
-      c.getContext('2d')?.drawImage(v, 0, 0, c.width, c.height);
-      resolve(c.toDataURL('image/jpeg', 0.85));
-    };
-    v.onerror = () => reject(new Error('This video can’t be read in the browser. Use an MP4 (H.264) or MOV file.'));
-  });
-}
 
 type Slot = 'main' | 'story';
 type Ad = FormState['ad'];
@@ -172,26 +156,6 @@ export function useMediaUpload(slot: Slot, ad: Ad, setAd: (p: Partial<Ad>) => vo
   return { m, uploading, uploadError, progress, procPct, drivePct, dims, checkNow, onFile, onDrive, clear };
 }
 
-
-/** Width and height of an image or video file (null if the browser can't read it). */
-async function measure(file: File): Promise<{ w: number; h: number } | null> {
-  try {
-    if (file.type.startsWith('video/')) {
-      const url = URL.createObjectURL(file);
-      return await new Promise((res) => {
-        const v = document.createElement('video');
-        v.preload = 'metadata';
-        v.onloadedmetadata = () => { res({ w: v.videoWidth, h: v.videoHeight }); URL.revokeObjectURL(url); };
-        v.onerror = () => { res(null); URL.revokeObjectURL(url); };
-        v.src = url;
-      });
-    }
-    const bmp = await createImageBitmap(file);
-    const r = { w: bmp.width, h: bmp.height };
-    bmp.close();
-    return r;
-  } catch { return null; }
-}
 
 type Upload = ReturnType<typeof useMediaUpload>;
 

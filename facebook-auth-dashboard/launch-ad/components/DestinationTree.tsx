@@ -74,9 +74,9 @@ function AdsetRow({ a, why, selected, onPick, currency }: { a: AdsetLite; why: s
 }
 
 /** A campaign's ad sets, fetched only when the campaign is expanded. */
-function CampaignChildren({ account, c, blocked, fit, isSel, onChange, onToggle, fitsOnly }: {
+function CampaignChildren({ account, c, blocked, fit, isSel, onChange, onToggle, fitsOnly, adsetsOnly }: {
   account: AdAccount; c: CampaignLite; blocked: string; fit: AdFit;
-  isSel: (d: Destination) => boolean; onChange: (d: Destination) => void; onToggle: (a: AdsetLite) => void; fitsOnly: boolean;
+  isSel: (d: Destination) => boolean; onChange: (d: Destination) => void; onToggle: (a: AdsetLite) => void; fitsOnly: boolean; adsetsOnly: boolean;
 }) {
   const res = useAsync<AdsetLite[]>(`adsets-c-${c.id}`, () => apiGet('adsets', { account: account.id, campaign: c.id }));
   const all = [...(res.data || [])].sort(byActivity);
@@ -91,11 +91,13 @@ function CampaignChildren({ account, c, blocked, fit, isSel, onChange, onToggle,
       ) : shown.map((a) => (
         <AdsetRow key={a.id} a={a} why={blocked || adsetFit(a, fit)} selected={isSel({ kind: 'ADSET', adsets: [a] })} onPick={() => onToggle(a)} currency={account.currency} />
       ))}
-      <button type="button" className={`tree-row new ${isSel({ kind: 'NEW_ADSET', campaign: c }) ? 'on' : ''}`} disabled={!!blocked} title={blocked || undefined} onClick={() => onChange({ kind: 'NEW_ADSET', campaign: c })}>
-        <span className="radio" aria-hidden />
-        <Plus size={14} />
-        <span className="t-name">New ad set in this campaign</span>
-      </button>
+      {adsetsOnly ? null : (
+        <button type="button" className={`tree-row new ${isSel({ kind: 'NEW_ADSET', campaign: c }) ? 'on' : ''}`} disabled={!!blocked} title={blocked || undefined} onClick={() => onChange({ kind: 'NEW_ADSET', campaign: c })}>
+          <span className="radio" aria-hidden />
+          <Plus size={14} />
+          <span className="t-name">New ad set in this campaign</span>
+        </button>
+      )}
       {hidden && shown.length ? <div className="hint" style={{ padding: '2px 11px' }}>{hidden} {hidden === 1 ? 'ad set doesn’t' : 'ad sets don’t'} fit this ad and {hidden === 1 ? 'is' : 'are'} hidden.</div> : null}
     </div>
   );
@@ -106,11 +108,13 @@ function CampaignChildren({ account, c, blocked, fit, isSel, onChange, onToggle,
  * is expanded; search looks up campaigns locally and ad sets by name on Meta's side.
  * Once a destination is picked the list folds into a one-line summary with a Change link.
  */
-export default function DestinationTree({ account, fit, value, onChange }: {
+export default function DestinationTree({ account, fit, value, onChange, adsetsOnly = false }: {
   account: AdAccount;
   fit: AdFit;
   value: Destination | null;
   onChange: (d: Destination | null) => void;
+  /** Only existing ad sets can be picked: no "New campaign" row, no "New ad set" inside a campaign (Bulk Launch Ads) */
+  adsetsOnly?: boolean;
 }) {
   const campaigns = useAsync<CampaignLite[]>(`campaigns-${account.id}`, () => apiGet('campaigns', { account: account.id }));
   const [q, setQ] = useState('');
@@ -179,12 +183,14 @@ export default function DestinationTree({ account, fit, value, onChange }: {
     <div className="card tree">
       <div className="tree-head">
         <input className="input" placeholder="Search campaigns and ad sets by name…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button type="button" className={`tree-row new top ${isSel({ kind: 'NEW_CAMPAIGN' }) ? 'on' : ''}`} onClick={() => pick({ kind: 'NEW_CAMPAIGN' })} aria-pressed={isSel({ kind: 'NEW_CAMPAIGN' })}>
-          <span className="radio" aria-hidden />
-          <Plus size={14} />
-          <span className="t-name">New campaign</span>
-          <span className="t-meta">Create a campaign and ad set for this ad{fit.isCatalog ? ' (with your catalog)' : ''}</span>
-        </button>
+        {adsetsOnly ? null : (
+          <button type="button" className={`tree-row new top ${isSel({ kind: 'NEW_CAMPAIGN' }) ? 'on' : ''}`} onClick={() => pick({ kind: 'NEW_CAMPAIGN' })} aria-pressed={isSel({ kind: 'NEW_CAMPAIGN' })}>
+            <span className="radio" aria-hidden />
+            <Plus size={14} />
+            <span className="t-name">New campaign</span>
+            <span className="t-meta">Create a campaign and ad set for this ad{fit.isCatalog ? ' (with your catalog)' : ''}</span>
+          </button>
+        )}
         <div className="tree-filter">
           <span>{campaigns.data ? `${rows.length} ${rows.length === 1 ? 'campaign' : 'campaigns'}${fitsOnly ? ' this ad can go into' : ''} · running first, then by 7-day spend` : ''}</span>
           {hiddenCampaigns || !fitsOnly ? (
@@ -213,7 +219,7 @@ export default function DestinationTree({ account, fit, value, onChange }: {
                 <span className="t-meta" title={[objectiveLabel(c.objective), budgetText(c, account.currency), statusLabel(c.effective_status || c.status), perfText(perf(c.insights), account.currency, false), count != null ? `${count} ${count === 1 ? 'ad set' : 'ad sets'}` : '', blocked].filter(Boolean).join(' · ')}>{[objectiveLabel(c.objective), budgetText(c, account.currency), statusLabel(c.effective_status || c.status), perfText(perf(c.insights), account.currency, false), count != null ? `${count} ${count === 1 ? 'ad set' : 'ad sets'}` : '', blocked].filter(Boolean).join(' · ')}</span>
               </button>
               {expanded ? (
-                <CampaignChildren account={account} c={c} blocked={blocked} fit={fit} isSel={isSel} onChange={pick} onToggle={toggle} fitsOnly={fitsOnly} />
+                <CampaignChildren account={account} c={c} blocked={blocked} fit={fit} isSel={isSel} onChange={pick} onToggle={toggle} fitsOnly={fitsOnly} adsetsOnly={adsetsOnly} />
               ) : hits.length ? (
                 <div className="tree-children">
                   {hits.map((a) => <AdsetRow key={a.id} a={a} why={blocked || adsetFit(a, fit)} selected={isSel({ kind: 'ADSET', adsets: [a] })} onPick={() => toggle(a)} currency={account.currency} />)}

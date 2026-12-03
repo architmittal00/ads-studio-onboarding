@@ -58,6 +58,10 @@ Labels are only taken from short, static-looking text, and never inside tables, 
 | `login_facebook_clicked` | `/` | Two-step sign-in: Continue with Facebook (step 2) | `screen` |
 | `identity_linked` | any (once per browser session) | Google and Facebook are both connected | `google_email`, `fb_user_id`, `fb_email` |
 | `nav_clicked` | all (sidebar on desktop, bottom bar on mobile) | nav item clicked | `item`, `surface` (`sidebar` / `bottom_bar`) |
+| `bulk_ads_files_added` | `/bulk-launch-ads` | files dropped / picked (computer or Google Drive) | `screen`, `count` |
+| `bulk_ads_ai_write_all` | `/bulk-launch-ads` | "Write text with AI for all" clicked | `screen`, `count` |
+| `bulk_ads_launch_clicked` | `/bulk-launch-ads` | Launch pressed | `screen`, `ads`, `adsets`, `status` (`PAUSED` / `ACTIVE`) |
+| `bulk_ads_launch_finished` | `/bulk-launch-ads` | every ad has finished launching | `screen`, `ok`, `failed` |
 | `assessments_open_in_tab` | `/assessments` | "Open in new tab" clicked (Fastrr Assessments) | `screen` |
 | `assessments_needs_tab` | `/assessments` | the framed Assessments app reports the browser blocked its sign-in cookie, so the panel offers the full-tab version | `screen` |
 | `theme_toggled` | all (sidebar) | light/dark toggle | `to` |
@@ -136,6 +140,7 @@ The endpoint lists come from a grep of the code and are a guide, not a guarantee
 
 ## Changelog
 
+- **2026-12-03** — Added `bulk_ads_files_added`, `bulk_ads_ai_write_all`, `bulk_ads_launch_clicked`, `bulk_ads_launch_finished` (new Bulk Launch Ads page).
 - **2026-12-03** — Added `assessments_open_in_tab` and `assessments_needs_tab` (new `/assessments` page showing Fastrr Assessments in an iframe).
 - **2026-11-17** — Added `custom_rule_translated`, `custom_rule_tested`, `custom_rule_saved`, `custom_rule_toggled`, `custom_rule_deleted` (Custom Rules page) and the `custom_rule` property on `recommendation_applied_*`.
 - **2026-11-12** — Added `recommendation_applied_ad_added` (per ad pushed into an ad set) and per-ad `recommendation_applied_ad_paused` for the starved-ads list, alongside the existing summary events `recommendation_ads_pushed` / `recommendation_starved_ads_paused`.
