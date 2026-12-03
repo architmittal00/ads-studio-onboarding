@@ -362,11 +362,13 @@ export function buildGenericAdsetPayload(fields) {
     targeting: buildTargeting(fields),
     bid_strategy: fields.bidStrategy || BID_STRATEGY,
   };
-  if (fields.customConversionId && fields.optimizationGoal === "OFFSITE_CONVERSIONS") {
+  // "Highest value" (VALUE) needs the same promoted_object as conversions: without one Meta refuses the ad set.
+  const conversionGoal = fields.optimizationGoal === "OFFSITE_CONVERSIONS" || fields.optimizationGoal === "VALUE";
+  if (fields.customConversionId && conversionGoal) {
     // Optimizing for a saved custom conversion: it carries its own event, so no custom_event_type. The pixel is kept when
     // the source ad set had one, and left out when it didn't (a custom conversion alone is a valid promoted_object).
     payload.promoted_object = { custom_conversion_id: fields.customConversionId, ...(fields.pixelId ? { pixel_id: fields.pixelId } : {}) };
-  } else if (fields.pixelId && (fields.optimizationGoal === "OFFSITE_CONVERSIONS" || fields.optimizationGoal === "LANDING_PAGE_VIEWS")) {
+  } else if (fields.pixelId && (conversionGoal || fields.optimizationGoal === "LANDING_PAGE_VIEWS")) {
     payload.promoted_object =
       fields.optimizationGoal === "LANDING_PAGE_VIEWS"
         ? { pixel_id: fields.pixelId }
@@ -390,6 +392,16 @@ export function buildGenericAdsetPayload(fields) {
     else payload.daily_budget = fields.budgetAmountMinorUnits;
   }
   return payload;
+}
+
+// Meta sometimes refuses a promoted_object that has both a pixel and a custom conversion ("Promoted Object Invalid",
+// code 100, subcode 1885014): the custom conversion already belongs to a pixel. Returns the same payload with the pixel
+// left out, or null when there is nothing to retry (no custom conversion, or no pixel to drop).
+export function adsetPayloadWithoutPixel(payload) {
+  const po = payload?.promoted_object;
+  if (!po?.custom_conversion_id || !po.pixel_id) return null;
+  const { pixel_id, ...rest } = po;
+  return { ...payload, promoted_object: rest };
 }
 
 // Older campaigns keep their pre-2022 objective names; Meta maps each to one of the current "outcome"

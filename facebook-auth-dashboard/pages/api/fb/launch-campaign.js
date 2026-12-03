@@ -1,7 +1,7 @@
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
 import { graphPost } from "@/lib/facebookGraph";
-import { buildGenericCampaignPayload, buildGenericAdsetPayload, toMinorUnits } from "@/lib/campaignLaunch";
+import { buildGenericCampaignPayload, buildGenericAdsetPayload, adsetPayloadWithoutPixel, toMinorUnits } from "@/lib/campaignLaunch";
 
 // General-purpose campaign/ad-set creation for the Launch tab — separate
 // from pages/api/fb/launch-strategy.js (which stays hardwired to the fixed
@@ -110,7 +110,20 @@ export default async function handler(req, res) {
   progress(`Creating ad set: ${adsetPayload.name}…`);
   let adsetId = null;
   try {
-    const json = await graphPost(`/${accountId}/adsets`, token, adsetPayload);
+    let json;
+    try {
+      json = await graphPost(`/${accountId}/adsets`, token, adsetPayload);
+    } catch (firstErr) {
+      // A custom-conversion ad set is sometimes refused with its pixel on it (subcode 1885014): try once without the pixel.
+      const retry = /subcode 1885014|Promoted Object Invalid/i.test(firstErr.message || "") ? adsetPayloadWithoutPixel(adsetPayload) : null;
+      if (!retry) throw firstErr;
+      progress("Meta refused the pixel with the custom conversion; trying again without the pixel…");
+      try {
+        json = await graphPost(`/${accountId}/adsets`, token, retry);
+      } catch (secondErr) {
+        throw new Error(`${firstErr.message} (retried without the pixel: ${secondErr.message})`);
+      }
+    }
     adsetId = json.id;
     steps.push({ type: "adset", label: "Ad set", name: adsetPayload.name, campaignId, success: true, id: adsetId });
   } catch (err) {
