@@ -49,6 +49,9 @@ export default function DuplicateEntityModal({ row, currency, onClose }) {
   const [nameEdit, setNameEdit] = useState(null);
   const [budgetAmount, setBudgetAmount] = useState("");
   const [progressMessage, setProgressMessage] = useState(null);
+  // Ads created so far in the destination being copied into ({ done, total }), and which destination that is (1-based).
+  const [adProgress, setAdProgress] = useState(null);
+  const [destIndex, setDestIndex] = useState(0);
   const [results, setResults] = useState([]);
 
   useEffect(() => {
@@ -144,7 +147,10 @@ export default function DuplicateEntityModal({ row, currency, onClose }) {
       for (const line of lines) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
-        if (event.type === "progress") setProgressMessage(`${campaign.name}: ${event.message}`);
+        if (event.type === "progress") {
+          if (typeof event.total === "number") setAdProgress({ done: event.done, total: event.total });
+          else setProgressMessage(event.message);
+        }
         else if (event.type === "done") finalResult = event;
       }
     }
@@ -156,7 +162,10 @@ export default function DuplicateEntityModal({ row, currency, onClose }) {
     setStep("submitting");
     const collected = [];
     // One destination at a time — each creates an ad set plus all of its ads.
-    for (const campaign of selected) {
+    for (const [i, campaign] of selected.entries()) {
+      setDestIndex(i + 1);
+      setAdProgress(null);
+      setProgressMessage(null);
       try {
         const r = await duplicateInto(campaign);
         const failed = (r?.steps || []).find((st) => !st.success);
@@ -168,6 +177,7 @@ export default function DuplicateEntityModal({ row, currency, onClose }) {
     setResults(collected);
     invalidateCachedGets();
     setProgressMessage(null);
+    setAdProgress(null);
     setStep("done");
   }
 
@@ -302,7 +312,30 @@ export default function DuplicateEntityModal({ row, currency, onClose }) {
 
         {step === "submitting" && (
           <div style={{ marginTop: 16 }}>
-            <Loader label={progressMessage || "Duplicating…"} />
+            <Loader
+              label={adProgress && adProgress.total > 0 ? `Creating ads: ${adProgress.done} of ${adProgress.total}` : progressMessage || "Duplicating…"}
+              timer
+            />
+            {adProgress && adProgress.total > 0 && (
+              <div
+                className={styles.dupProgressTrack}
+                role="progressbar"
+                aria-label="Ads created"
+                aria-valuemin={0}
+                aria-valuemax={adProgress.total}
+                aria-valuenow={adProgress.done}
+              >
+                <div className={styles.dupProgressFill} style={{ width: `${Math.round((adProgress.done / adProgress.total) * 100)}%` }} />
+              </div>
+            )}
+            {selected.length > 1 && (
+              <p className={styles.sub} style={{ textAlign: "center", marginTop: 10 }}>
+                Destination {destIndex} of {selected.length}: {selected[destIndex - 1]?.name}
+              </p>
+            )}
+            <p className={styles.sub} style={{ textAlign: "center", marginTop: 6 }}>
+              Keep this window open until it finishes.
+            </p>
           </div>
         )}
 
