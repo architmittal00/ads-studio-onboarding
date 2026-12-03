@@ -34,7 +34,7 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: "Not authenticated" });
   }
 
-  const { accountId, campaign, existingCampaignId, budgetStrategy, budgetType, budgetAmount, adset, duplicateAds, status } = req.body || {};
+  const { accountId, campaign, existingCampaignId, budgetStrategy, budgetType, budgetAmount, adset, duplicateAds, status, adsetSourceStatus } = req.body || {};
   const adsToCreate = Array.isArray(duplicateAds) ? duplicateAds.filter((a) => a?.creativeId) : [];
 
   if (!accountId || !adset?.name || !adset?.optimizationGoal) {
@@ -62,6 +62,9 @@ export default async function handler(req, res) {
   }
   const budgetAmountMinorUnits = budget > 0 ? toMinorUnits(budget) : undefined;
   const finalStatus = status === "ACTIVE" ? "ACTIVE" : "PAUSED";
+  // "AS_IS" (duplicating an ad set): the copy keeps the original's status. The ad set goes live only if the original was
+  // active, and so does each ad that was active. Everything is still created paused first and switched on at the end.
+  const asIs = status === "AS_IS";
 
   res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-cache" });
   // `counts` ({ done, total }) is optional: the ad-creation loop sends it so the screen can show "12 of 37 ads".
@@ -138,6 +141,7 @@ export default async function handler(req, res) {
   // re-creating it; see that file's comment for why. Can't run without a
   // real ad set id, so skipped entirely if the ad set itself failed above.
   const createdAdIds = [];
+  const adIdsToActivate = [];
   if (adsetId && adsToCreate.length > 0) {
     // A few at a time instead of strictly one after another — ads are independent of each
     // other. Results are applied in the original order so the steps list reads the same.
@@ -160,6 +164,7 @@ export default async function handler(req, res) {
         const ad = batch[k];
         if (r.status === "fulfilled") {
           createdAdIds.push(r.value.id);
+          if (finalStatus === "ACTIVE" || (asIs && ad.status === "ACTIVE")) adIdsToActivate.push(r.value.id);
           steps.push({ type: "ad", label: "Ad", name: ad.name, success: true, id: r.value.id });
         } else {
           overallSuccess = false;
@@ -171,14 +176,15 @@ export default async function handler(req, res) {
     }
   }
 
-  if (finalStatus === "ACTIVE" && overallSuccess) {
+  const activateAdset = finalStatus === "ACTIVE" || (asIs && adsetSourceStatus === "ACTIVE");
+  if ((activateAdset || adIdsToActivate.length > 0) && overallSuccess) {
     progress("Activating…");
     try {
       // Never flips a pre-existing campaign the user attached to — only
       // what this request itself created.
-      if (weCreatedCampaign) await graphPost(`/${campaignId}`, token, { status: "ACTIVE" });
-      await graphPost(`/${adsetId}`, token, { status: "ACTIVE" });
-      await Promise.all(createdAdIds.map((id) => graphPost(`/${id}`, token, { status: "ACTIVE" })));
+      if (weCreatedCampaign && finalStatus === "ACTIVE") await graphPost(`/${campaignId}`, token, { status: "ACTIVE" });
+      if (activateAdset) await graphPost(`/${adsetId}`, token, { status: "ACTIVE" });
+      await Promise.all(adIdsToActivate.map((id) => graphPost(`/${id}`, token, { status: "ACTIVE" })));
       steps.push({ type: "activation", label: "Activated", success: true });
     } catch (err) {
       overallSuccess = false;

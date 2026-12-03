@@ -114,7 +114,7 @@ export default async function handler(req, res) {
       ]);
       const ads = (adsResult.data || [])
         .filter((a) => a.creative?.id)
-        .map((a) => ({ name: `${a.name} - Copy`, creativeId: a.creative.id }));
+        .map((a) => ({ name: `${a.name} - Copy`, creativeId: a.creative.id, status: a.status || null }));
       res.status(200).json({
         // The ad set's own raw name, campaign id, and campaign name — kept
         // separate from `fields.name` (which already has " - Copy" appended
@@ -127,6 +127,8 @@ export default async function handler(req, res) {
         campaignId: adset.campaign_id || null,
         campaignName: adset.campaign?.name || null,
         campaignObjective: adset.campaign?.objective || null,
+        // The ad set's own setting (ACTIVE / PAUSED), for "launch as is" when duplicating; each ad's is on `ads[].status`.
+        status: adset.status || null,
         fields: toFormFields(adset),
         // The parent campaign's own settings, pre-converted the same way
         // campaigns-list.js?campaignId= would — used by Copy Ads'
