@@ -214,7 +214,6 @@ export default function BulkLaunchApp() {
   const waiting = rows.filter((r) => r.phase === 'uploading' || r.phase === 'processing').length;
   const failedUploads = rows.filter((r) => r.phase === 'error').length;
   const problems: string[] = [];
-  if (!targets.length) problems.push('Pick at least one ad set.');
   if (!pageId) problems.push('Choose the Facebook Page the ads run as.');
   if (!validUrl(link)) problems.push('Enter a website URL that starts with https://');
   if (!rows.length) problems.push('Add some images or videos.');
@@ -224,6 +223,7 @@ export default function BulkLaunchApp() {
   if (noText.length) problems.push(`${noText.length} ${noText.length === 1 ? 'ad has' : 'ads have'} no primary text (${noText.slice(0, 3).map((r) => r.name || r.file.name).join(', ')}${noText.length > 3 ? '…' : ''}).`);
   const noName = launchable.filter((r) => !r.name.trim());
   if (noName.length) problems.push(`${noName.length} ${noName.length === 1 ? 'ad has' : 'ads have'} no name.`);
+  if (!targets.length) problems.push('Pick at least one ad set.');
 
   const launchOne = async (r: Row): Promise<{ ok: boolean }> => {
     patch(r.id, { launch: 'launching', launchNote: '' });
@@ -271,11 +271,7 @@ export default function BulkLaunchApp() {
 
       {!account ? null : (
         <>
-          <h2 className="section-title">1 · Ad sets</h2>
-          <p className="note">Every ad below is added to each ad set you tick. Ads are created in existing ad sets only; nothing new is created above them.</p>
-          <DestinationTree account={account} fit={{ isCatalog: false, catalogId: '' }} value={dest} onChange={setDest} adsetsOnly />
-
-          <h2 className="section-title">2 · The same for every ad</h2>
+          <h2 className="section-title">1 · The same for every ad</h2>
           <div className="card">
             <Field label="Facebook Page">
               {pages.loading ? <Loading /> : pages.error ? <div className="notice bad">{pages.error}</div> : (
@@ -319,7 +315,7 @@ export default function BulkLaunchApp() {
             ) : null}
           </div>
 
-          <h2 className="section-title">3 · Images and videos</h2>
+          <h2 className="section-title">2 · Images and videos</h2>
           <input ref={input} type="file" multiple accept="image/jpeg,image/png,video/mp4,video/quicktime" style={{ display: 'none' }} onChange={(e) => { addFiles(Array.from(e.target.files || [])); e.target.value = ''; }} />
           <div
             className={`bulk-drop ${over ? 'over' : ''}`}
@@ -406,6 +402,10 @@ export default function BulkLaunchApp() {
               );
             })}
           </div>
+
+          <h2 className="section-title">3 · Ad sets</h2>
+          <p className="note">Every ad above is added to each ad set you tick. Ads are created in existing ad sets only; nothing new is created above them.</p>
+          <DestinationTree account={account} fit={{ isCatalog: false, catalogId: '' }} value={dest} onChange={setDest} adsetsOnly />
 
           <h2 className="section-title">4 · Launch</h2>
           <div className="card">
