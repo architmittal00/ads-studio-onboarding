@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Duplicate ad set: custom-conversion and "Highest value" ad sets (2026-12-03)
+Duplicating an ad set optimized for a custom conversion failed with Meta's "Promoted Object Invalid" (code 100, subcode 1885014). Two fixes in `lib/campaignLaunch.js` / `pages/api/fb/launch-campaign.js`: (1) `buildGenericAdsetPayload` built a `promoted_object` only for conversions and landing page views, so an ad set on the **Highest value (`VALUE`)** goal was created with none at all; `VALUE` now gets the same one as conversions (pixel + event, or the custom conversion). (2) If Meta still refuses a copy whose `promoted_object` has both a custom conversion and a pixel (subcode 1885014), `launch-campaign` retries once **without the pixel** (`adsetPayloadWithoutPixel`; the error shown mentions the retry). Checked: the payload builder for each goal/custom-conversion combination and the retry helper (node, no Meta call); lint. **Not run against a real Meta account**: if it still fails, the failing call's request is in API Logs (`/logs`), which shows the real `promoted_object` of the source ad set.
+
 ### Row actions menu (⋯) no longer runs off the bottom of the screen (2026-12-03)
 `components/RowActions.js`: the ⋯ / "Take Action" dropdown (a fixed-position popup in the page body) always opened downward, so for a row near the bottom of the window the last options (Investigate, Add to monitor, Change history, Pause, …) were cut off. It now measures the room below and above the button when it opens and goes **above** the button when below is too small (and above has more), and gets a `max-height` with its own scrollbar when neither side fits. Checked in a browser at a short window (row near the bottom: opens upward, all 5 options visible) and a tall one (opens downward as before). Phone cards use a bottom sheet and are unchanged.
 
