@@ -30,6 +30,7 @@ import {
   PixelIcon,
   SlidersIcon,
   CalendarIcon,
+  ClipboardCheckIcon,
 } from "./icons";
 
 const LINKS = [
@@ -47,6 +48,7 @@ const LINKS = [
   { href: "/launch-ad", label: "Launch Ad", icon: PlayIcon },
   { href: "/pixel", label: "Check your pixel", icon: PixelIcon },
   { href: "/strategy", label: "Quick Launch", icon: TargetIcon },
+  { href: "/assessments", label: "Assessments", icon: ClipboardCheckIcon },
   { href: "/dashboard", label: "Your Accounts", icon: DatabaseIcon },
   { href: "/logs", label: "API Logs", icon: ListIcon },
 ];
