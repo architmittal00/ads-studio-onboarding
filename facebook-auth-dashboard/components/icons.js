@@ -408,3 +408,13 @@ export function ExternalLinkIcon(props) {
     </Svg>
   );
 }
+
+export function UploadCloudIcon(props) {
+  return (
+    <Svg {...props}>
+      <path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2" />
+      <path d="M12 12v9" />
+      <path d="m16 16-4-4-4 4" />
+    </Svg>
+  );
+}

@@ -31,6 +31,7 @@ import {
   SlidersIcon,
   CalendarIcon,
   ClipboardCheckIcon,
+  UploadCloudIcon,
 } from "./icons";
 
 const LINKS = [
@@ -46,6 +47,7 @@ const LINKS = [
   { href: "/catalog-ads", label: "Catalog Ads", icon: TagIcon },
   { href: "/launch", label: "Launch Campaign", icon: RocketIcon },
   { href: "/launch-ad", label: "Launch Ad", icon: PlayIcon },
+  { href: "/bulk-launch-ads", label: "Bulk Launch Ads", icon: UploadCloudIcon },
   { href: "/pixel", label: "Check your pixel", icon: PixelIcon },
   { href: "/strategy", label: "Quick Launch", icon: TargetIcon },
   { href: "/assessments", label: "Assessments", icon: ClipboardCheckIcon },

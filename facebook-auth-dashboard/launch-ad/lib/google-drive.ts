@@ -50,7 +50,7 @@ function accessToken(): Promise<string> {
   });
 }
 
-function pick(token: string, mimeTypes: string): Promise<DriveDoc | null> {
+function pickDocs(token: string, mimeTypes: string, multi: boolean): Promise<DriveDoc[]> {
   const w = window as any;
   return new Promise((resolve) => {
     const view = new w.google.picker.DocsView(w.google.picker.ViewId.DOCS).setMimeTypes(mimeTypes).setIncludeFolders(true).setSelectFolderEnabled(false);
@@ -58,31 +58,20 @@ function pick(token: string, mimeTypes: string): Promise<DriveDoc | null> {
       .addView(view)
       .setOAuthToken(token)
       .setDeveloperKey(API_KEY)
-      .setTitle('Choose an image or video')
+      .setTitle(multi ? 'Choose images and videos' : 'Choose an image or video')
       .setCallback((data: any) => {
         if (data.action === w.google.picker.Action.PICKED) {
-          const d = data.docs[0];
-          resolve({ id: d.id, name: d.name, mimeType: d.mimeType, sizeBytes: Number(d.sizeBytes) || 0 });
-        } else if (data.action === w.google.picker.Action.CANCEL) resolve(null);
+          resolve((data.docs as any[]).map((d) => ({ id: d.id, name: d.name, mimeType: d.mimeType, sizeBytes: Number(d.sizeBytes) || 0 })));
+        } else if (data.action === w.google.picker.Action.CANCEL) resolve([]);
       });
+    if (multi) builder.enableFeature(w.google.picker.Feature.MULTISELECT_ENABLED);
     if (APP_ID) builder.setAppId(APP_ID);
     builder.build().setVisible(true);
   });
 }
 
-/**
- * Opens Google Drive, lets the person pick one image or video, and returns it as a File (null if they close the picker).
- * `check` can refuse a pick before anything is downloaded (return the message to show); `onProgress` gets 0..1.
- */
-export async function pickFromDrive(mimeTypes: string, check: (doc: DriveDoc) => string | null, onProgress: (fraction: number) => void): Promise<File | null> {
-  await ensurePicker();
-  let token: string;
-  try { token = await accessToken(); } catch (e: any) { if (e?.message === 'cancelled') return null; throw e; }
-  const doc = await pick(token, mimeTypes);
-  if (!doc) return null;
-  const refused = check(doc);
-  if (refused) throw new Error(refused);
-
+/** Downloads one picked file with the short-lived token. `onProgress` gets 0..1. */
+async function download(token: string, doc: DriveDoc, onProgress: (fraction: number) => void): Promise<File> {
   const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(doc.id)}?alt=media&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok || !res.body) throw new Error(res.status === 403 || res.status === 404 ? 'Google Drive would not share that file. Try picking it again.' : `Google Drive returned an error (${res.status}).`);
   const total = doc.sizeBytes || Number(res.headers.get('content-length')) || 0;
@@ -96,4 +85,45 @@ export async function pickFromDrive(mimeTypes: string, check: (doc: DriveDoc) =>
     if (total) onProgress(Math.min(1, got / total));
   }
   return new File(parts as BlobPart[], doc.name, { type: doc.mimeType });
+}
+
+/**
+ * Opens Google Drive, lets the person pick one image or video, and returns it as a File (null if they close the picker).
+ * `check` can refuse a pick before anything is downloaded (return the message to show); `onProgress` gets 0..1.
+ */
+export async function pickFromDrive(mimeTypes: string, check: (doc: DriveDoc) => string | null, onProgress: (fraction: number) => void): Promise<File | null> {
+  await ensurePicker();
+  let token: string;
+  try { token = await accessToken(); } catch (e: any) { if (e?.message === 'cancelled') return null; throw e; }
+  const [doc] = await pickDocs(token, mimeTypes, false);
+  if (!doc) return null;
+  const refused = check(doc);
+  if (refused) throw new Error(refused);
+  return download(token, doc, onProgress);
+}
+
+/**
+ * Same, for several files at once (Bulk Launch Ads). Each picked file is downloaded in turn and handed to `onFile` as soon as
+ * it is ready, so uploads start while the rest download; files `check` refuses are returned with the reason instead.
+ * `onProgress` gets (fraction of the current file, its name, its number, how many in all).
+ */
+export async function pickManyFromDrive(
+  mimeTypes: string,
+  check: (doc: DriveDoc) => string | null,
+  onFile: (file: File) => void,
+  onProgress: (fraction: number, name: string, index: number, total: number) => void,
+): Promise<{ picked: number; refused: { name: string; reason: string }[] }> {
+  await ensurePicker();
+  let token: string;
+  try { token = await accessToken(); } catch (e: any) { if (e?.message === 'cancelled') return { picked: 0, refused: [] }; throw e; }
+  const docs = await pickDocs(token, mimeTypes, true);
+  const refused: { name: string; reason: string }[] = [];
+  let index = 0;
+  for (const doc of docs) {
+    index += 1;
+    const reason = check(doc);
+    if (reason) { refused.push({ name: doc.name, reason }); continue; }
+    try { onFile(await download(token, doc, (f) => onProgress(f, doc.name, index, docs.length))); } catch (e: any) { refused.push({ name: doc.name, reason: e?.message || 'Could not download it.' }); }
+  }
+  return { picked: docs.length, refused };
 }
