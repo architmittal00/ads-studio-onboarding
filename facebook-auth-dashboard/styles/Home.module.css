@@ -3770,3 +3770,55 @@ button.stat:hover {
   flex-direction: column;
   gap: 6px;
 }
+
+/* ── Assessments (iframe of the separate Fastrr Assessments app) ── */
+.assessPage {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: 20px 24px 24px;
+  gap: 12px;
+  box-sizing: border-box;
+}
+
+.assessHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.assessHead h1 {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--t1);
+  margin-right: auto;
+}
+
+.assessBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+
+.assessFrame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.assessNotice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--t1);
+  border: 1px solid var(--amber);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
