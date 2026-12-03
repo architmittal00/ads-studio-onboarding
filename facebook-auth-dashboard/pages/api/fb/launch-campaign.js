@@ -64,8 +64,9 @@ export default async function handler(req, res) {
   const finalStatus = status === "ACTIVE" ? "ACTIVE" : "PAUSED";
 
   res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-cache" });
-  function progress(message) {
-    res.write(`${JSON.stringify({ type: "progress", message })}\n`);
+  // `counts` ({ done, total }) is optional: the ad-creation loop sends it so the screen can show "12 of 37 ads".
+  function progress(message, counts) {
+    res.write(`${JSON.stringify({ type: "progress", message, ...(counts || {}) })}\n`);
   }
   function finish(body) {
     res.write(`${JSON.stringify({ type: "done", ...body })}\n`);
@@ -141,7 +142,8 @@ export default async function handler(req, res) {
     // A few at a time instead of strictly one after another — ads are independent of each
     // other. Results are applied in the original order so the steps list reads the same.
     const AD_CREATE_CONCURRENCY = 5;
-    progress(`Creating ${adsToCreate.length} ad${adsToCreate.length === 1 ? "" : "s"}…`);
+    let adsDone = 0;
+    progress(`Creating ${adsToCreate.length} ad${adsToCreate.length === 1 ? "" : "s"}…`, { done: 0, total: adsToCreate.length });
     for (let start = 0; start < adsToCreate.length; start += AD_CREATE_CONCURRENCY) {
       const batch = adsToCreate.slice(start, start + AD_CREATE_CONCURRENCY);
       const results = await Promise.allSettled(
@@ -164,6 +166,8 @@ export default async function handler(req, res) {
           steps.push({ type: "ad", label: "Ad", name: ad.name, success: false, error: r.reason?.message || "Request failed" });
         }
       });
+      adsDone += batch.length;
+      progress(`Creating ads: ${adsDone} of ${adsToCreate.length}`, { done: adsDone, total: adsToCreate.length });
     }
   }
 
