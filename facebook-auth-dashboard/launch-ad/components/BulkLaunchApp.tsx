@@ -228,18 +228,22 @@ export default function BulkLaunchApp() {
   const launchable = rows.filter((r) => r.phase === 'ready' && r.launch !== 'done');
   const waiting = rows.filter((r) => r.phase === 'uploading' || r.phase === 'processing').length;
   const failedUploads = rows.filter((r) => r.phase === 'error').length;
-  const problems: string[] = [];
-  if (!rows.length) problems.push('Add some images or videos.');
-  else if (waiting) problems.push(`${waiting} ${waiting === 1 ? 'file is' : 'files are'} still uploading or processing.`);
-  else if (!launchable.length) problems.push(rows.some((r) => r.launch === 'done') ? 'Every ad has been launched. Add more files to continue.' : 'No file is ready to launch.');
+  // What the ads themselves still need. The ad sets (and Page) are only asked for once this is empty.
+  const adProblems: string[] = [];
+  if (!rows.length) adProblems.push('Add some images or videos.');
+  else if (waiting) adProblems.push(`${waiting} ${waiting === 1 ? 'file is' : 'files are'} still uploading or processing.`);
+  else if (!launchable.length) adProblems.push(rows.some((r) => r.launch === 'done') ? 'Every ad has been launched. Add more files to continue.' : 'No file is ready to launch.');
   const noText = launchable.filter((r) => !r.copy.message.trim());
-  if (noText.length) problems.push(`${noText.length} ${noText.length === 1 ? 'ad has' : 'ads have'} no primary text (${noText.slice(0, 3).map((r) => r.name || r.file.name).join(', ')}${noText.length > 3 ? '…' : ''}).`);
+  if (noText.length) adProblems.push(`${noText.length} ${noText.length === 1 ? 'ad has' : 'ads have'} no primary text (${noText.slice(0, 3).map((r) => r.name || r.file.name).join(', ')}${noText.length > 3 ? '…' : ''}).`);
   const badLink = launchable.filter((r) => !validUrl(r.copy.link));
-  if (badLink.length) problems.push(`${badLink.length} ${badLink.length === 1 ? 'ad needs' : 'ads need'} a website URL that starts with https:// (${badLink.slice(0, 3).map((r) => r.name || r.file.name).join(', ')}${badLink.length > 3 ? '…' : ''}).`);
+  if (badLink.length) adProblems.push(`${badLink.length} ${badLink.length === 1 ? 'ad needs' : 'ads need'} a website URL that starts with https:// (${badLink.slice(0, 3).map((r) => r.name || r.file.name).join(', ')}${badLink.length > 3 ? '…' : ''}).`);
   const noName = launchable.filter((r) => !r.name.trim());
-  if (noName.length) problems.push(`${noName.length} ${noName.length === 1 ? 'ad has' : 'ads have'} no name.`);
+  if (noName.length) adProblems.push(`${noName.length} ${noName.length === 1 ? 'ad has' : 'ads have'} no name.`);
+  const problems: string[] = [...adProblems];
   if (!targets.length) problems.push('Pick at least one ad set.');
   if (!pageId) problems.push('Choose the Facebook Page the ads run as.');
+  // The ad sets and the launch button show up once every ad is ready (and stay once an ad set is picked or a launch has started).
+  const showLaunch = adProblems.length === 0 || targets.length > 0 || launching || rows.some((r) => r.launch !== 'idle');
 
   const launchOne = async (r: Row): Promise<{ ok: boolean }> => {
     patch(r.id, { launch: 'launching', launchNote: '' });
@@ -405,59 +409,69 @@ export default function BulkLaunchApp() {
             })}
           </div>
 
-          <h2 className="section-title">2 · Ad sets</h2>
-          <p className="note">Every ad above is added to each ad set you tick. Ads are created in existing ad sets only; nothing new is created above them.</p>
-          <DestinationTree account={account} fit={{ isCatalog: false, catalogId: '' }} value={dest} onChange={setDest} adsetsOnly />
+          {rows.length && !showLaunch ? (
+            <div className="notice info" style={{ marginTop: 16 }}>
+              <b>Next you&apos;ll choose the ad sets.</b> That step appears once every ad is ready:
+              {adProblems.map((p) => <div key={p}>{p}</div>)}
+            </div>
+          ) : null}
+          {showLaunch ? (
+            <>
+            <h2 className="section-title">2 · Ad sets</h2>
+            <p className="note">Every ad above is added to each ad set you tick. Ads are created in existing ad sets only; nothing new is created above them.</p>
+            <DestinationTree account={account} fit={{ isCatalog: false, catalogId: '' }} value={dest} onChange={setDest} adsetsOnly />
 
-          <h2 className="section-title">3 · Launch</h2>
-          <div className="card">
-            <Field label="Run the ads as (Facebook Page)">
-              {pages.loading ? <Loading /> : pages.error ? <div className="notice bad">{pages.error}</div> : (
-                <SearchSelect
-                  value={pageId}
-                  onChange={setPageId}
-                  ariaLabel="Facebook Page"
-                  noun="Pages"
-                  placeholder="Select a Page..."
-                  searchPlaceholder={`Search ${(pages.data || []).length.toLocaleString('en-IN')} Pages by name or ID`}
-                  options={(pages.data || []).map((p) => ({ key: p.id, label: p.name, meta: [p.id, p.instagram_business_account?.username ? `@${p.instagram_business_account.username}` : ''].filter(Boolean).join(' · ') }))}
-                />
-              )}
-            </Field>
-            {page ? (
-              <Field>
-                {ig ? (
-                  <Toggle checked={useIg} onChange={setUseIg} label={<>Run on Instagram as <span className="strong">@{ig.username || ig.id}</span></>} />
-                ) : (
-                  <p className="hint" style={{ margin: 0 }}>This Page has no connected Instagram account, so Instagram placements use the Page name.</p>
+            <h2 className="section-title">3 · Launch</h2>
+            <div className="card">
+              <Field label="Run the ads as (Facebook Page)">
+                {pages.loading ? <Loading /> : pages.error ? <div className="notice bad">{pages.error}</div> : (
+                  <SearchSelect
+                    value={pageId}
+                    onChange={setPageId}
+                    ariaLabel="Facebook Page"
+                    noun="Pages"
+                    placeholder="Select a Page..."
+                    searchPlaceholder={`Search ${(pages.data || []).length.toLocaleString('en-IN')} Pages by name or ID`}
+                    options={(pages.data || []).map((p) => ({ key: p.id, label: p.name, meta: [p.id, p.instagram_business_account?.username ? `@${p.instagram_business_account.username}` : ''].filter(Boolean).join(' · ') }))}
+                  />
                 )}
               </Field>
-            ) : null}
-            <div className="field">
-              <span className="label">Start as</span>
-              <Segmented value={status} onChange={(v) => { setStatus(v); setUnderstood(false); }} options={[{ key: 'PAUSED', label: 'Paused' }, { key: 'ACTIVE', label: 'Active' }]} />
-              <div className="hint">{status === 'PAUSED' ? 'The ads are created paused, so you can check them in Ads Manager first.' : 'The ads deliver once Meta approves them, if their ad set and campaign are active.'}</div>
-              {status === 'ACTIVE' ? (
-                <label className="confirm-active"><input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} /> I understand these ads can start spending as soon as Meta approves them.</label>
+              {page ? (
+                <Field>
+                  {ig ? (
+                    <Toggle checked={useIg} onChange={setUseIg} label={<>Run on Instagram as <span className="strong">@{ig.username || ig.id}</span></>} />
+                  ) : (
+                    <p className="hint" style={{ margin: 0 }}>This Page has no connected Instagram account, so Instagram placements use the Page name.</p>
+                  )}
+                </Field>
               ) : null}
-            </div>
-            {problems.length ? <div className="notice info" style={{ marginTop: 12 }}>{problems.map((p) => <div key={p}>{p}</div>)}</div> : (
-              <div className="hint" style={{ marginTop: 12 }}>
-                {launchable.length} {launchable.length === 1 ? 'ad' : 'ads'} × {targets.length} ad {targets.length === 1 ? 'set' : 'sets'} = <b>{launchable.length * targets.length}</b> ads will be created{failedUploads ? ` (${failedUploads} failed ${failedUploads === 1 ? 'upload is' : 'uploads are'} skipped)` : ''}.
+              <div className="field">
+                <span className="label">Start as</span>
+                <Segmented value={status} onChange={(v) => { setStatus(v); setUnderstood(false); }} options={[{ key: 'PAUSED', label: 'Paused' }, { key: 'ACTIVE', label: 'Active' }]} />
+                <div className="hint">{status === 'PAUSED' ? 'The ads are created paused, so you can check them in Ads Manager first.' : 'The ads deliver once Meta approves them, if their ad set and campaign are active.'}</div>
+                {status === 'ACTIVE' ? (
+                  <label className="confirm-active"><input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} /> I understand these ads can start spending as soon as Meta approves them.</label>
+                ) : null}
               </div>
-            )}
-            {summary ? (
-              <div className={`notice ${summary.failed ? 'warn' : 'ok'}`} style={{ marginTop: 12 }}>
-                <b>{summary.ads} {summary.ads === 1 ? 'ad' : 'ads'} launched{summary.failed ? `, ${summary.failed} not launched` : ''}.</b>
-                {summary.failed ? ' The ones that failed show why above; fix them and press the button again to launch only those.' : ' Check them in Ads Manager.'}
+              {problems.length ? <div className="notice info" style={{ marginTop: 12 }}>{problems.map((p) => <div key={p}>{p}</div>)}</div> : (
+                <div className="hint" style={{ marginTop: 12 }}>
+                  {launchable.length} {launchable.length === 1 ? 'ad' : 'ads'} × {targets.length} ad {targets.length === 1 ? 'set' : 'sets'} = <b>{launchable.length * targets.length}</b> ads will be created{failedUploads ? ` (${failedUploads} failed ${failedUploads === 1 ? 'upload is' : 'uploads are'} skipped)` : ''}.
+                </div>
+              )}
+              {summary ? (
+                <div className={`notice ${summary.failed ? 'warn' : 'ok'}`} style={{ marginTop: 12 }}>
+                  <b>{summary.ads} {summary.ads === 1 ? 'ad' : 'ads'} launched{summary.failed ? `, ${summary.failed} not launched` : ''}.</b>
+                  {summary.failed ? ' The ones that failed show why above; fix them and press the button again to launch only those.' : ' Check them in Ads Manager.'}
+                </div>
+              ) : null}
+              <div className="modal-actions">
+                <button type="button" className="btn-primary" onClick={launchAll} disabled={busy || problems.length > 0 || (status === 'ACTIVE' && !understood)}>
+                  {busy ? <><span className="spinner" style={{ borderTopColor: '#fff' }} /> Launching…</> : status === 'ACTIVE' ? `Launch ${launchable.length} ${launchable.length === 1 ? 'ad' : 'ads'} and start spending` : `Launch ${launchable.length} ${launchable.length === 1 ? 'ad' : 'ads'} paused`}
+                </button>
               </div>
-            ) : null}
-            <div className="modal-actions">
-              <button type="button" className="btn-primary" onClick={launchAll} disabled={busy || problems.length > 0 || (status === 'ACTIVE' && !understood)}>
-                {busy ? <><span className="spinner" style={{ borderTopColor: '#fff' }} /> Launching…</> : status === 'ACTIVE' ? `Launch ${launchable.length} ${launchable.length === 1 ? 'ad' : 'ads'} and start spending` : `Launch ${launchable.length} ${launchable.length === 1 ? 'ad' : 'ads'} paused`}
-              </button>
             </div>
-          </div>
+            </>
+          ) : null}
         </>
       )}
       <LegalLinks style={{ marginTop: 48 }} />
