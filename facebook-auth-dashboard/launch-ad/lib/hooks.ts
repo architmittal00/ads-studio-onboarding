@@ -31,6 +31,18 @@ export function useAsync<T>(key: string | null, loader: () => Promise<T>) {
 }
 
 /**
+ * The ad account chosen on the Launch Ad, Bulk Launch Ads and Catalog Ads screens. It is the app's one shared selection
+ * (remembered on this device, the same one the dashboard and reports use), so every screen opens on the account last
+ * picked in any of them; before the list loads, or if that account is gone, it is the first one.
+ */
+export function useLaunchAccountId(accounts: { data?: AdAccount[] }): [string, (id: string) => void] {
+  const shared = useAccounts() as unknown as { selectedAccountId: string | null; setSelectedAccountId: (id: string) => void };
+  const list = accounts.data;
+  const chosen = shared.selectedAccountId && list?.some((a) => a.id === shared.selectedAccountId) ? shared.selectedAccountId : list?.[0]?.id || '';
+  return [chosen, shared.setSelectedAccountId];
+}
+
+/**
  * The user's ad accounts for the Launch / Catalog Ads screens. The app already loads them
  * once for every page (AccountProvider), so use that — no second Facebook round trip before
  * anything else on the screen can start. Falls back to this app's own endpoint only if the

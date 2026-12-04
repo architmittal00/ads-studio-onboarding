@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { apiGet } from '@/launch-ad/lib/client-api';
 import { currencySymbol } from '@/launch-ad/lib/constants';
 import { adFirstForm, clearAccountBound, repeatForm } from '@/launch-ad/lib/form';
-import { useAsync, useLaunchAccounts } from '@/launch-ad/lib/hooks';
+import { useAsync, useLaunchAccountId, useLaunchAccounts } from '@/launch-ad/lib/hooks';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { totals, rowMetrics, STATUS_TONE, type Row, type Catalog } from '@/launch-ad/lib/catalog-perf';
 import type { AdAccount, FormState, LaunchResult } from '@/launch-ad/lib/types';
@@ -36,7 +36,7 @@ const TABS: { key: Tab; label: string }[] = [
 export default function CatalogAdsApp({ declined }: { declined: string[] }) {
   const isMobile = useIsMobile();
   const accounts = useLaunchAccounts();
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useLaunchAccountId(accounts);
   // The picked preset/custom window; a preset is re-resolved in the selected ad
   // account's own time zone below (Meta's "today" is the account's, not ours).
   const [rangeSel, setRange] = useState<Range>(() => presetRange('last_30d'));
@@ -56,7 +56,6 @@ export default function CatalogAdsApp({ declined }: { declined: string[] }) {
     const t = new URLSearchParams(window.location.search).get('tab') as Tab | null;
     if (t && TABS.some((x) => x.key === t)) setTabState(t);
   }, []);
-  useEffect(() => { if (accounts.data?.length && !accountId) setAccountId(accounts.data[0].id); }, [accounts.data, accountId]);
 
   const setTab = (t: Tab) => {
     setTabState(t);

@@ -7,7 +7,7 @@ import { type BulkAd, type Copy, type Version, EMPTY_COPY, MAX_VERSIONS, adNeeds
 import { apiGet, errorText } from '@/launch-ad/lib/client-api';
 import { CTAS } from '@/launch-ad/lib/constants';
 import { driveConfigured, pickManyFromDrive } from '@/launch-ad/lib/google-drive';
-import { useAsync, useLaunchAccounts } from '@/launch-ad/lib/hooks';
+import { useAsync, useLaunchAccountId, useLaunchAccounts } from '@/launch-ad/lib/hooks';
 import { MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } from '@/launch-ad/lib/media-upload';
 import { track } from '@/lib/analytics';
 import BulkAdPreview from './BulkAdPreview';
@@ -42,9 +42,8 @@ function Thumb({ item, label }: { item: BulkAd['main']; label?: string }) {
 /** Bulk Launch Ads: upload many images and videos, finish the text, pick the ads that are ready, then choose ad sets in a pop-up and launch. */
 export default function BulkLaunchApp() {
   const accounts = useLaunchAccounts();
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useLaunchAccountId(accounts);
   const account = useMemo(() => accounts.data?.find((a) => a.id === accountId), [accounts.data, accountId]);
-  useEffect(() => { if (accounts.data?.length && !accountId) setAccountId(accounts.data[0].id); }, [accounts.data, accountId]);
   useEffect(() => { if (accountId) void loadDraft(accountId); }, [accountId]);
   // Start loading what the ad set pop-up needs as soon as the account is known, so it opens with the list ready.
   useEffect(() => {
