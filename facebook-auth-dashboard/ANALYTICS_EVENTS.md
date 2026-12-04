@@ -60,6 +60,7 @@ Labels are only taken from short, static-looking text, and never inside tables, 
 | `nav_clicked` | all (sidebar on desktop, bottom bar on mobile) | nav item clicked | `item`, `surface` (`sidebar` / `bottom_bar`) |
 | `bulk_ads_files_added` | `/bulk-launch-ads` | files dropped / picked (computer or Google Drive) | `screen`, `count` (files), `ads` (ads made, pairs count once) |
 | `bulk_ads_launch_opened` | `/bulk-launch-ads` | "Choose ad sets and launch" opened the pop-up | `screen`, `ads` (selected) |
+| `duplicate_ads_new_creative_confirmed` | Explore (Duplicate ads) | the person agreed to a new creative after Meta refused to reuse the original for the campaign | `screen`, `ads` (source ads), `copies` (ads to add) |
 | `bulk_ads_apply_to_all` | `/bulk-launch-ads` | "Fill the same details in every ad" applied | `screen`, `ads`, `fields` (how many boxes were filled) |
 | `bulk_ads_ai_write_all` | `/bulk-launch-ads` | "Write text with AI for all" clicked | `screen`, `count` |
 | `bulk_ads_launch_clicked` | `/bulk-launch-ads` | Launch pressed | `screen`, `ads`, `adsets`, `status` (`PAUSED` / `ACTIVE`) |
@@ -142,6 +143,7 @@ The endpoint lists come from a grep of the code and are a guide, not a guarantee
 
 ## Changelog
 
+- **2026-12-04** — Added `duplicate_ads_new_creative_confirmed` (Duplicate ads: new creative after a campaign-objective refusal).
 - **2026-12-04** — Added `bulk_ads_launch_opened`; `bulk_ads_files_added` gained `ads`; `bulk_ads_launch_finished` no longer sends `ok` / `failed` (Bulk Launch Ads pop-up).
 - **2026-12-03** — Added `bulk_ads_apply_to_all` (Bulk Launch Ads: fill the same details in every ad).
 - **2026-12-03** — Added `bulk_ads_files_added`, `bulk_ads_ai_write_all`, `bulk_ads_launch_clicked`, `bulk_ads_launch_finished` (new Bulk Launch Ads page).

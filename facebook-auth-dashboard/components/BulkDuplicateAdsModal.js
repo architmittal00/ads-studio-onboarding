@@ -49,6 +49,9 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
   const [query, setQuery] = useState("");
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [results, setResults] = useState([]);
+  // When Meta refuses to reuse an ad's creative for a campaign (its type doesn't suit the objective), the person is asked
+  // before a new, simpler creative is made: none | ask | running | declined | done.
+  const [fixAsk, setFixAsk] = useState("none");
   // Per-ad name for the copies, keyed by source ad id. Unset = "<original> - Copy".
   const [nameEdits, setNameEdits] = useState({});
   const copyName = (ad) => nameEdits[ad.id] ?? `${ad.name} - Copy`;
@@ -119,7 +122,15 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
             body: JSON.stringify({ accountId, sourceAdId: ad.id, destinationAdsetId: adset.id, name: copyName(ad).trim() || `${ad.name} - Copy`, status: launchStatus }),
           });
           const json = await parseJsonResponse(res).catch((e) => ({ error: e.message }));
-          collected[i] = { adName: ad.name, adsetName: adset.name, success: res.ok && !!json.success, error: res.ok ? null : json.error || `Request failed (${res.status})` };
+          if (res.status === 409 && json.needsNewCreative) {
+            collected[i] = {
+              adName: ad.name, adsetName: adset.name, success: false, error: json.error,
+              needsNew: true, canRebuild: !!json.canRebuild, reason: json.reason, plan: json.plan,
+              adId: ad.id, adsetId: adset.id, copyName: copyName(ad).trim() || `${ad.name} - Copy`,
+            };
+          } else {
+            collected[i] = { adName: ad.name, adsetName: adset.name, success: res.ok && !!json.success, error: res.ok ? null : json.error || `Request failed (${res.status})` };
+          }
         } catch (err) {
           collected[i] = { adName: ad.name, adsetName: adset.name, success: false, error: err.message };
         }
@@ -128,8 +139,52 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
     }
     await Promise.all(Array.from({ length: Math.min(DUPLICATE_CONCURRENCY, pairs.length) }, worker));
     setResults(collected);
+    setFixAsk(collected.some((r) => r?.needsNew && r.canRebuild) ? "ask" : "none");
     invalidateCachedGets();
       setStep("done");
+  }
+
+  // The person said yes: make one new creative per ad that Meta refused and add the copies with it (an ad copied to several
+  // ad sets shares the one new creative).
+  async function applyNewCreatives() {
+    setFixAsk("running");
+    const todo = results.map((r, i) => ({ r, i })).filter(({ r }) => r.needsNew && r.canRebuild);
+    track("duplicate_ads_new_creative_confirmed", { ads: new Set(todo.map((t) => t.r.adId)).size, copies: todo.length });
+    const byAd = new Map();
+    for (const t of todo) byAd.set(t.r.adId, [...(byAd.get(t.r.adId) || []), t]);
+    const groups = Array.from(byAd.values());
+    const next = results.slice();
+    setProgress({ done: 0, total: todo.length });
+    let g = 0;
+    async function worker() {
+      while (g < groups.length) {
+        const group = groups[g++];
+        let newId = null;
+        for (const { r, i } of group) {
+          try {
+            const res = await fetch("/api/fb/duplicate-ad", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ accountId, sourceAdId: r.adId, destinationAdsetId: r.adsetId, name: r.copyName, status: launchStatus, ...(newId ? { reuseCreativeId: newId } : { newCreative: true }) }),
+            });
+            const json = await parseJsonResponse(res).catch((e) => ({ error: e.message }));
+            if (res.ok && json.success) {
+              newId = newId || json.newCreativeId || null;
+              next[i] = { adName: r.adName, adsetName: r.adsetName, success: true, error: null, newCreative: true };
+            } else {
+              next[i] = { ...r, needsNew: false, canRebuild: false, error: json.error || `Request failed (${res.status})` };
+            }
+          } catch (err) {
+            next[i] = { ...r, needsNew: false, canRebuild: false, error: err.message };
+          }
+          setProgress((p) => ({ ...p, done: p.done + 1 }));
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(3, groups.length) }, worker));
+    setResults(next);
+    invalidateCachedGets();
+    setFixAsk("done");
   }
 
   const failedResults = results.filter((r) => !r.success);
@@ -290,10 +345,39 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
               {launchStatus === "ACTIVE"
                 ? "Every new ad was created active and can start delivering once Meta approves it."
                 : "Every new ad was created paused — review them in Ads Manager before activating."}
+              {results.some((r) => r.newCreative) ? ` ${results.filter((r) => r.newCreative).length} of them use a new creative made for the campaign.` : ""}
             </p>
+            {fixAsk === "ask" && (
+              <div className={styles.card} style={{ marginTop: 12, border: "1px solid var(--border)" }}>
+                <p style={{ fontWeight: 600, marginBottom: 6 }}>
+                  {results.filter((r) => r.needsNew && r.canRebuild).length} ad{results.filter((r) => r.needsNew && r.canRebuild).length === 1 ? "" : "s"} can&apos;t be added as they are
+                </p>
+                <ul style={{ margin: "0 0 8px 16px", padding: 0, fontSize: 12.5 }}>
+                  {[...new Set(results.filter((r) => r.needsNew && r.canRebuild).map((r) => r.reason))].slice(0, 3).map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
+                </ul>
+                <p className={styles.sub} style={{ marginBottom: 10 }}>
+                  I can create a new creative for {results.filter((r) => r.needsNew && r.canRebuild).length === 1 ? "it" : "them"}: {results.find((r) => r.needsNew && r.canRebuild)?.plan}. The original ad is not changed. Should I create the new creative and add the ad{results.filter((r) => r.needsNew && r.canRebuild).length === 1 ? "" : "s"}?
+                </p>
+                <div style={{ display: "flex", gap: 10 }}>
+                  <button type="button" className={styles.btnPrimary} onClick={applyNewCreatives}>
+                    Yes, create a new creative
+                  </button>
+                  <button type="button" className={styles.btnSecondary} onClick={() => setFixAsk("declined")}>
+                    No, leave them
+                  </button>
+                </div>
+              </div>
+            )}
+            {fixAsk === "running" && (
+              <div style={{ marginTop: 12 }}>
+                <Loader label={`Creating new creatives and adding the ads… ${progress.done} of ${progress.total}`} />
+              </div>
+            )}
             {failedResults.length > 0 && (
               <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6, maxHeight: 200, overflowY: "auto" }}>
-                {failedResults.map((r, i) => (
+                {failedResults.filter((r) => !(fixAsk === "ask" && r.needsNew && r.canRebuild)).map((r, i) => (
                   <div key={i} className={styles.error} style={{ fontSize: 12.5 }}>
                     {r.adName} → {r.adsetName}: {r.error}
                   </div>
