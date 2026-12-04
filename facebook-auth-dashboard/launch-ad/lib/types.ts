@@ -125,6 +125,8 @@ export interface FormState {
     copyVersions: Partial<Record<'EN' | 'HI' | 'TE' | 'TA' | 'ML' | 'KN' | 'HINGLISH', { message: string; headline: string; description: string }>>;
     /** The English text the person confirmed as final before it was translated (asked again only if the English changes) */
     copyConfirmed: { message: string; headline: string; description: string } | null;
+    /** More text versions (besides message / headline / description) sent to Meta together, so it can test them (Bulk Launch Ads) */
+    extraTexts?: { message: string; headline: string; description: string }[];
     copyFrom: Partial<Record<'HI' | 'TE' | 'TA' | 'ML' | 'KN' | 'HINGLISH', { message: string; headline: string; description: string }>>;
     storyImageHash: string;
     storyImageUrl: string;

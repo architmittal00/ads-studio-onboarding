@@ -120,7 +120,7 @@ const LANGUAGE: Record<CopyLanguage, string> = {
 };
 
 // The team's own prompt, word for word. Only its last line is extended, to say the answer must be JSON so it can be read.
-const SYSTEM = `You are an expert performance marketing copywriter specializing in Meta (Facebook & Instagram) ads.
+const PROMPT = `You are an expert performance marketing copywriter specializing in Meta (Facebook & Instagram) ads.
 You will be given:
 
 1. A creative asset (image or video) — analyze the visual content, identify the product, its category, visual style, and tone.
@@ -139,7 +139,10 @@ Generate the following fields:
 * Headline: Max 40 characters. Short, punchy, benefit-driven.
 * Description: 1-2 sentences. Supporting context or secondary benefit.
 
-Return only the three fields, as JSON in exactly this form: {"primary_text": "", "headline": "", "description": ""}. No explanations.`;
+`;
+const ONE = `Return only the three fields, as JSON in exactly this form: {"primary_text": "", "headline": "", "description": ""}. No explanations.`;
+const MANY = (n: number) => `Write ${n} clearly different versions of the three fields: each takes a different angle (for example a different hook, benefit or tone), so they can be tested against each other. Do not repeat the same sentences. Return only JSON in exactly this form: {"options": [{"primary_text": "", "headline": "", "description": ""}]} with ${n} items. No explanations.`;
+const system = (n: number) => `${PROMPT}${n > 1 ? MANY(n) : ONE}`;
 
 function userText(req: CopyRequest, page: PageContext | null, seeing: 'video' | 'image'): string {
   const host = (() => { try { return new URL(/^https?:\/\//i.test(req.link) ? req.link : `https://${req.link}`).hostname; } catch { return ''; } })();
@@ -194,20 +197,31 @@ function warningsFor(o: { primary_text: string; headline: string; description: s
   return out;
 }
 
-/** The three fields from the model's answer (it is also fine if it wraps them in an "options" list). */
-export function parseCopy(raw: string, offerGiven: boolean): CopyOption {
-  let s = (raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+/** Every version in the model's answer (one object, or an "options" list), each checked on its own. */
+export function parseCopies(raw: string, offerGiven: boolean): CopyOption[] {
+  const s = (raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
   const a = s.indexOf('{'); const b = s.lastIndexOf('}');
   if (a < 0 || b < a) throw new Error('no JSON');
   const json = JSON.parse(s.slice(a, b + 1));
-  const o = Array.isArray(json?.options) ? json.options[0] : json;
-  const base = {
-    primary_text: clamp(o?.primary_text ?? o?.primaryText ?? o?.['Primary Text'], COPY_LIMITS.primary, true),
-    headline: clamp(o?.headline ?? o?.Headline, COPY_LIMITS.headline, false),
-    description: clamp(o?.description ?? o?.Description, COPY_LIMITS.description, false),
-  };
-  if (!base.primary_text || !base.headline) throw new Error('missing fields');
-  return { ...base, warnings: warningsFor(base, offerGiven) };
+  const list: any[] = Array.isArray(json?.options) ? json.options : [json];
+  const out: CopyOption[] = [];
+  for (const o of list) {
+    const base = {
+      primary_text: clamp(o?.primary_text ?? o?.primaryText ?? o?.['Primary Text'], COPY_LIMITS.primary, true),
+      headline: clamp(o?.headline ?? o?.Headline, COPY_LIMITS.headline, false),
+      description: clamp(o?.description ?? o?.Description, COPY_LIMITS.description, false),
+    };
+    if (!base.primary_text || !base.headline) continue;
+    if (out.some((x) => x.primary_text === base.primary_text)) continue;
+    out.push({ ...base, warnings: warningsFor(base, offerGiven) });
+  }
+  if (!out.length) throw new Error('missing fields');
+  return out;
+}
+
+/** The first version in the model's answer. */
+export function parseCopy(raw: string, offerGiven: boolean): CopyOption {
+  return parseCopies(raw, offerGiven)[0];
 }
 
 /* ── The call ── */
@@ -216,7 +230,7 @@ export class Upstream extends Error {
   constructor(message: string, public status: number, public timedOut = false) { super(message); }
 }
 
-async function ask(content: any[], ms: number): Promise<string> {
+async function ask(content: any[], ms: number, versions = 1): Promise<string> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
   let res: Response;
@@ -232,9 +246,9 @@ async function ask(content: any[], ms: number): Promise<string> {
       },
       body: JSON.stringify({
         model: model(),
-        messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content }],
+        messages: [{ role: 'system', content: system(versions) }, { role: 'user', content }],
         temperature: 0.8,
-        max_tokens: 2000,
+        max_tokens: versions > 1 ? 3000 : 2000,
         response_format: { type: 'json_object' },
         // Plain copywriting doesn't need the model's long thinking mode: it only adds wait.
         reasoning: { enabled: false },
@@ -318,21 +332,22 @@ export async function generateCopy(req: CopyRequest, token: string): Promise<Cop
   };
   const [page, image] = await Promise.all([pageContext(input.link), imageUrl()]);
   const offerGiven = !!input.offer.trim();
+  const versions = Math.min(3, Math.max(1, Math.floor(Number(req.versions) || 1)));
   const finish = (text: string, saw: CopyResult['saw'], via?: CopyResult['via'], note?: string): CopyResult => {
-    try { return { copy: parseCopy(text, offerGiven), saw, via, note, model: model() }; }
+    try { const copies = parseCopies(text, offerGiven); return { copy: copies[0], ...(versions > 1 ? { copies } : {}), saw, via, note, model: model() }; }
     catch { throw new GraphError({ message: 'The AI’s answer couldn’t be read. Try again.' }, 502); }
   };
 
   try {
     if (input.kind === 'IMAGE') {
       if (!image) throw new GraphError({ message: 'Couldn’t find this image on Meta. Upload it again.' }, 400);
-      const text = await ask([{ type: 'text', text: userText(input, page, 'image') }, { type: 'image_url', image_url: { url: image } }], left());
+      const text = await ask([{ type: 'text', text: userText(input, page, 'image') }, { type: 'image_url', image_url: { url: image } }], left(), versions);
       return finish(text, 'IMAGE');
     }
 
     // Video, best way first: the browser's low-resolution copy, then the video on Meta by link, then the cover image.
     const watch = async (url: string, via: 'copy' | 'link') =>
-      finish(await ask([{ type: 'text', text: userText(input, page, 'video') }, { type: 'video_url', video_url: { url } }], Math.min(left(), 42_000)), 'VIDEO', via);
+      finish(await ask([{ type: 'text', text: userText(input, page, 'video') }, { type: 'video_url', video_url: { url } }], Math.min(left(), 42_000), versions), 'VIDEO', via);
     const why: string[] = [];
 
     if (input.proxy) {
@@ -357,7 +372,7 @@ export async function generateCopy(req: CopyRequest, token: string): Promise<Cop
       }
     }
     if (!image) throw new GraphError({ message: 'The AI couldn’t open the video, and there is no cover image to fall back on.' }, 502);
-    const text = await ask([{ type: 'text', text: userText(input, page, 'image') + '\nThis is only the video’s cover image.' }, { type: 'image_url', image_url: { url: image } }], left());
+    const text = await ask([{ type: 'text', text: userText(input, page, 'image') + '\nThis is only the video’s cover image.' }, { type: 'image_url', image_url: { url: image } }], left(), versions);
     return finish(text, 'COVER', undefined, `${why.join(' ')} This text is based on the video’s cover image only.`.trim());
   } catch (e) {
     return failure(e);

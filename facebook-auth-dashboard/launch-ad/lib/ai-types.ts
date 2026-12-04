@@ -19,6 +19,8 @@ export interface CopyRequest {
   offer: string;
   /** What is already written; the AI improves on it instead of ignoring it */
   draft: { message: string; headline: string; description: string };
+  /** How many different versions to write (1 to 3, default 1) */
+  versions?: number;
 }
 
 export interface CopyOption {
@@ -31,6 +33,8 @@ export interface CopyOption {
 
 export interface CopyResult {
   copy: CopyOption;
+  /** Every version written, the first being `copy` (only when more than one was asked for) */
+  copies?: CopyOption[];
   /** What the AI actually looked at */
   saw: 'VIDEO' | 'IMAGE' | 'COVER';
   /** Video only: the browser's low-resolution copy (silent), or the link to the video on Meta */
