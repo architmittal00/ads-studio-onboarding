@@ -1,433 +1,417 @@
 'use client';
-import { Check, Copy as CopyIcon, FolderOpen, RefreshCw, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { Check, ChevronLeft, Copy as CopyIcon, Eye, FolderOpen, RefreshCw, Rocket, Smartphone, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAiStatus } from '@/launch-ad/lib/ai-client';
 import type { CopyResult } from '@/launch-ad/lib/ai-types';
 import { COPY_LIMITS } from '@/launch-ad/lib/ai-types';
+import { type BulkAd, type Copy, EMPTY_COPY, adNeeds, adReady, addFiles, clearDraft, launchAds, loadDraft, patchAd, patchDraft, rememberSite, removeAds, removeStory, setCopy, setStoryFile, uploadItem, useDraft } from '@/launch-ad/lib/bulk-store';
 import { apiGet, apiPost, errorText } from '@/launch-ad/lib/client-api';
 import { CTAS } from '@/launch-ad/lib/constants';
-import { adFirstForm } from '@/launch-ad/lib/form';
 import { driveConfigured, pickManyFromDrive } from '@/launch-ad/lib/google-drive';
 import { useAsync, useLaunchAccounts } from '@/launch-ad/lib/hooks';
-import { MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, type Ratio, type UploadedMedia, closestRatio, refuseFile, uploadMedia } from '@/launch-ad/lib/media-upload';
-import type { AdsetLite, FormState, LaunchResult } from '@/launch-ad/lib/types';
+import { MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } from '@/launch-ad/lib/media-upload';
+import type { AdsetLite } from '@/launch-ad/lib/types';
 import { track } from '@/lib/analytics';
+import BulkAdPreview from './BulkAdPreview';
 import DestinationTree, { type Destination } from './DestinationTree';
 import PageHeader, { AccountNotices, AdAccountPill } from './PageHeader';
 import LegalLinks from './LegalLinks';
 import { Field, Loading, SearchSelect, Segmented, Select, TextInput, Toggle } from './ui';
 
 interface Page { id: string; name: string; website?: string; instagram_business_account?: { id: string; username?: string } }
-type Copy = { message: string; headline: string; description: string; link: string; cta: string };
-const EMPTY_ALL = { message: '', headline: '', description: '', link: '', cta: '' };
-
-/** One uploaded file and the ad it becomes: its own text, website and button. "Fill every ad" writes the same values into all of them. */
-interface Row {
-  id: string;
-  file: File;
-  name: string;
-  phase: 'uploading' | 'processing' | 'ready' | 'error';
-  progress: number;
-  error: string;
-  media: UploadedMedia | null;
-  ratio: Ratio;
-  copy: Copy;
-  ai: 'idle' | 'writing';
-  aiNote: string;
-  launch: 'idle' | 'launching' | 'done' | 'failed';
-  launchNote: string;
-}
 
 const DRIVE_TYPES = 'image/jpeg,image/png,video/mp4,video/quicktime';
-const ADSETS_PER_CALL = 8; // one launch call adds an ad to each ad set one after another; a call has about a minute
-
-/** Runs `fn` over `items`, `size` at a time. */
-async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>) {
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
-    while (next < items.length) { const item = items[next++]; await fn(item); }
-  }));
-}
-
-const stem = (name: string) => name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
+const ACCEPT = 'image/jpeg,image/png,video/mp4,video/quicktime';
 const kb = (n: number) => (n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
-const validUrl = (u: string) => /^https?:\/\/\S+\.\S+/.test(u.trim());
-let rowSeq = 0;
 const siteOf = (p?: Page): string => {
   const first = (p?.website || '').split(/[\s,]+/).find(Boolean) || '';
   return first ? (/^https?:\/\//i.test(first) ? first : `https://${first}`) : '';
 };
 
-/** Bulk Launch Ads: upload many images and videos, write the text, add each one as an ad to the chosen existing ad sets. */
+/** A small picture of the file with its size and kind. */
+function Thumb({ item, label }: { item: BulkAd['main']; label?: string }) {
+  const url = item.media?.imageUrl;
+  return (
+    <div className="bulk-thumb" style={url ? { backgroundImage: `url("${url}")` } : undefined}>
+      {!url && item.phase !== 'error' ? <span className="spinner" /> : null}
+      {item.phase === 'uploading' || item.phase === 'processing' ? <span className="bulk-thumb-bar"><i style={{ width: `${Math.round((item.phase === 'processing' ? 1 : item.progress) * 100)}%` }} /></span> : null}
+      <span className="bulk-vid">{label ? `${label} · ` : ''}{item.isVideo ? 'Video' : 'Image'} · {item.ratio}</span>
+    </div>
+  );
+}
+
+/** Bulk Launch Ads: upload many images and videos, finish the text, pick the ads that are ready, then choose ad sets in a pop-up and launch. */
 export default function BulkLaunchApp() {
   const accounts = useLaunchAccounts();
   const [accountId, setAccountId] = useState('');
   const account = useMemo(() => accounts.data?.find((a) => a.id === accountId), [accounts.data, accountId]);
   useEffect(() => { if (accounts.data?.length && !accountId) setAccountId(accounts.data[0].id); }, [accounts.data, accountId]);
+  useEffect(() => { if (accountId) void loadDraft(accountId); }, [accountId]);
 
+  const draft = useDraft(accountId);
+  const { ads, notes, offer, pageId, useIg, run } = draft;
   const ai = useAiStatus();
+  const aiOn = !!ai?.enabled;
   const pages = useAsync<Page[]>('pages', () => apiGet('pages'));
-
-  const [dest, setDest] = useState<Destination | null>(null);
-  const targets: AdsetLite[] = dest?.kind === 'ADSET' ? dest.adsets : [];
-
-  const [pageId, setPageId] = useState('');
-  const [useIg, setUseIg] = useState(true);
-  const [offer, setOffer] = useState('');
-  // The "fill every ad" panel: closed until asked for; only the boxes filled in are applied.
-  const [allOpen, setAllOpen] = useState(false);
-  const [all, setAll] = useState(EMPTY_ALL);
-  const [appliedNote, setAppliedNote] = useState('');
   const page = pages.data?.find((p) => p.id === pageId);
   const ig = page?.instagram_business_account;
 
-  // Choosing the Page fills the website of every ad that has none with the Page's own.
-  useEffect(() => {
-    const site = siteOf(page);
-    if (!site) return;
-    setRows((all) => all.map((r) => (r.copy.link ? r : { ...r, copy: { ...r.copy, link: site } })));
-  }, [page]);
-
-  const [rows, setRows] = useState<Row[]>([]);
-  const rowsRef = useRef(rows);
-  rowsRef.current = rows;
-  const patch = (id: string, p: Partial<Row>) => setRows((all) => all.map((r) => (r.id === id ? { ...r, ...p } : r)));
-  const [notes, setNotes] = useState<string[]>([]);
   const [over, setOver] = useState(false);
-  const [drive, setDrive] = useState<string | null>(null);
+  const [driveNote, setDriveNote] = useState<string | null>(null);
+  const [allOpen, setAllOpen] = useState(false);
+  const [all, setAll] = useState<Copy>(EMPTY_COPY);
+  const [applied, setApplied] = useState('');
+  const [preview, setPreview] = useState<string | null>(null);
+  const [launchOpen, setLaunchOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const storyInput = useRef<HTMLInputElement>(null);
+  const storyFor = useRef('');
 
-  const [status, setStatus] = useState<'PAUSED' | 'ACTIVE'>('PAUSED');
-  const [understood, setUnderstood] = useState(false);
-  const [launching, setLaunching] = useState(false);
-  const [summary, setSummary] = useState<{ ads: number; failed: number } | null>(null);
+  const ready = ads.filter(adReady);
+  const selected = ads.filter((a) => a.selected && adReady(a));
+  const working = ads.filter((a) => a.main.phase === 'uploading' || a.main.phase === 'processing' || a.story?.phase === 'uploading' || a.story?.phase === 'processing').length;
+  const failed = ads.filter((a) => a.main.phase === 'error' || a.story?.phase === 'error').length;
+  const launched = ads.filter((a) => a.launch === 'done').length;
+  const busy = !!run?.active;
 
-  // What was uploaded belongs to one ad account (image hashes and video ids do), so switching clears the list.
-  const changeAccount = (id: string) => {
-    if (id === accountId) return;
-    setAccountId(id); setDest(null); setSummary(null);
-    if (rowsRef.current.length) setNotes(['Switched ad account: the files were cleared, because uploads belong to one ad account.']);
-    setRows([]);
-  };
+  const select = (id: string, on: boolean) => patchAd(accountId, id, { selected: on });
+  const selectAllReady = (on: boolean) => ads.forEach((a) => { if (adReady(a) && a.selected !== on) patchAd(accountId, a.id, { selected: on }); });
 
-  // ── Uploading ──
-  const uploadRow = async (row: Row, acct: string) => {
-    patch(row.id, { phase: 'uploading', progress: 0, error: '' });
-    try {
-      const m = await uploadMedia(row.file, acct, (p) => patch(row.id, { progress: p }));
-      patch(row.id, { media: m, ratio: closestRatio(m.w, m.h), phase: m.videoStatus === 'processing' ? 'processing' : 'ready', progress: 1 });
-    } catch (e) {
-      patch(row.id, { phase: 'error', error: errorText(e) });
-    }
-  };
-
-  const addFiles = (files: File[]) => {
+  const add = async (files: File[]) => {
     if (!account || !files.length) return;
-    const fresh: Row[] = [];
-    const refused: string[] = [];
-    for (const f of files) {
-      const why = refuseFile(f);
-      if (why) { refused.push(`${f.name}: ${why}`); continue; }
-      fresh.push({ id: `r${++rowSeq}`, file: f, name: stem(f.name), phase: 'uploading', progress: 0, error: '', media: null, ratio: '1:1', copy: { ...EMPTY_ALL, cta: 'SHOP_NOW', link: siteOf(page) }, ai: 'idle', aiNote: '', launch: 'idle', launchNote: '' });
-    }
-    setNotes(refused);
-    setSummary(null);
-    if (!fresh.length) return;
-    setRows((all) => [...all, ...fresh]);
-    track('bulk_ads_files_added', { count: fresh.length });
-    void pool(fresh, 3, (r) => uploadRow(r, account.id));
+    const n = await addFiles(accountId, files, siteOf(page));
+    if (n) track('bulk_ads_files_added', { count: files.length, ads: n });
   };
-
   const fromDrive = async () => {
     if (!account) return;
-    setDrive('Opening Google Drive…');
+    setDriveNote('Opening Google Drive…');
     try {
+      const picked: File[] = [];
       const { refused } = await pickManyFromDrive(
         DRIVE_TYPES,
         (d) => (/^video\//.test(d.mimeType) ? (d.sizeBytes > MAX_VIDEO_BYTES ? 'Video must be under 1 GB.' : null) : d.sizeBytes > MAX_IMAGE_BYTES * 4 ? 'Image is too large.' : null),
-        (f) => addFiles([f]),
-        (frac, name, i, n) => setDrive(`Fetching ${i} of ${n}: ${name} ${Math.round(frac * 100)}%`),
+        (f) => { picked.push(f); },
+        (frac, name, i, n) => setDriveNote(`Fetching ${i} of ${n}: ${name} ${Math.round(frac * 100)}%`),
       );
-      setNotes(refused.map((r) => `${r.name}: ${r.reason}`));
+      if (picked.length) await add(picked);
+      if (refused.length) patchDraft(accountId, { notes: refused.map((r) => `${r.name}: ${r.reason}`) });
     } catch (e) {
-      setNotes([errorText(e)]);
+      patchDraft(accountId, { notes: [errorText(e)] });
     } finally {
-      setDrive(null);
+      setDriveNote(null);
     }
   };
 
-  // Meta processes each uploaded video before an ad can use it: check every few seconds until each is ready.
-  const processingKey = rows.filter((r) => r.phase === 'processing').map((r) => `${r.id}:${r.media?.videoId}`).join(',');
-  useEffect(() => {
-    if (!processingKey) return;
-    let stop = false;
-    const tick = async () => {
-      for (const r of rowsRef.current.filter((x) => x.phase === 'processing' && x.media?.videoId)) {
-        try {
-          const s = await apiGet<{ status: string }>('video-status', { video: r.media!.videoId });
-          if (stop) return;
-          if (s.status === 'ready') patch(r.id, { phase: 'ready' });
-          else if (s.status === 'error') patch(r.id, { phase: 'error', error: 'Meta couldn’t process this video. Remove it and upload a different file.' });
-        } catch { /* try again on the next round */ }
-      }
-    };
-    const t = setInterval(tick, 4000);
-    tick();
-    return () => { stop = true; clearInterval(t); };
-  }, [processingKey]);
-
-  // ── Text ──
-  const setCopy = (id: string, k: keyof Copy, v: string) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, copy: { ...r.copy, [k]: v } } : r)));
-  // Writes the filled-in boxes into every ad that is not already launched.
   const applyToAll = () => {
     const fields = (Object.keys(all) as (keyof Copy)[]).filter((k) => all[k].trim());
     if (!fields.length) return;
-    const targetsOf = rowsRef.current.filter((r) => r.launch !== 'done');
-    setRows((rs) => rs.map((r) => (r.launch === 'done' ? r : { ...r, copy: { ...r.copy, ...Object.fromEntries(fields.map((k) => [k, all[k]])) } })));
-    setAppliedNote(`Applied to ${targetsOf.length} ${targetsOf.length === 1 ? 'ad' : 'ads'}.`);
-    track('bulk_ads_apply_to_all', { ads: targetsOf.length, fields: fields.length });
-    setAll(EMPTY_ALL); setAllOpen(false);
+    const targets = ads.filter((a) => a.launch !== 'done');
+    targets.forEach((a) => setCopy(accountId, a.id, Object.fromEntries(fields.map((k) => [k, all[k]]))));
+    if (all.link.trim()) rememberSite(accountId, all.link.trim());
+    setApplied(`Applied to ${targets.length} ${targets.length === 1 ? 'ad' : 'ads'}.`);
+    track('bulk_ads_apply_to_all', { ads: targets.length, fields: fields.length });
+    setAll(EMPTY_COPY); setAllOpen(false);
   };
 
-  const writeWithAi = async (row: Row) => {
-    const m = row.media;
+  const writeWithAi = async (a: BulkAd) => {
+    const m = a.main.media;
     if (!m || !account) return;
-    patch(row.id, { ai: 'writing', aiNote: '' });
+    patchAd(accountId, a.id, { aiBusy: true, aiNote: '' });
     try {
       const r = await apiPost<CopyResult>('ai-copy', {
         accountId: account.id, kind: m.videoId ? 'VIDEO' : 'IMAGE', imageHash: m.imageHash, videoId: m.videoId,
-        pageName: page?.name || '', link: row.copy.link.trim(), cta: CTAS.find((c) => c.key === row.copy.cta)?.label || '', language: 'EN', offer,
-        draft: { message: row.copy.message, headline: row.copy.headline, description: row.copy.description },
+        pageName: page?.name || '', link: a.copy.link.trim(), cta: CTAS.find((c) => c.key === a.copy.cta)?.label || '', language: 'EN', offer,
+        draft: { message: a.copy.message, headline: a.copy.headline, description: a.copy.description },
       });
-      patch(row.id, { ai: 'idle', copy: { ...row.copy, message: r.copy.primary_text, headline: r.copy.headline, description: r.copy.description }, aiNote: r.copy.warnings?.length ? r.copy.warnings.join(' ') : '' });
+      setCopy(accountId, a.id, { message: r.copy.primary_text, headline: r.copy.headline, description: r.copy.description });
+      patchAd(accountId, a.id, { aiBusy: false, aiNote: r.copy.warnings?.length ? r.copy.warnings.join(' ') : '' });
     } catch (e) {
-      patch(row.id, { ai: 'idle', aiNote: errorText(e) });
+      patchAd(accountId, a.id, { aiBusy: false, aiNote: errorText(e) });
     }
   };
-  const writeAll = () => {
-    const ready = rowsRef.current.filter((r) => r.phase === 'ready' && r.launch !== 'done');
-    track('bulk_ads_ai_write_all', { count: ready.length });
-    void pool(ready, 2, writeWithAi);
+  const writeAll = async () => {
+    const todo = ads.filter((a) => a.main.phase === 'ready' && a.launch !== 'done');
+    track('bulk_ads_ai_write_all', { count: todo.length });
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(2, todo.length) }, async () => { while (next < todo.length) await writeWithAi(todo[next++]); }));
   };
-
-  // ── Launching ──
-  const formFor = (r: Row): FormState => {
-    const f = adFirstForm();
-    const m = r.media!;
-    const c = r.copy;
-    return {
-      ...f,
-      ad: {
-        ...f.ad, kind: 'UPLOAD', name: r.name.trim(), pageId, instagramUserId: useIg && ig ? ig.id : '',
-        imageHash: m.imageHash, imageName: m.imageName, videoId: m.videoId, videoStatus: m.videoId ? 'ready' : '',
-        ratio: r.ratio, message: c.message, headline: c.headline, description: c.description, cta: c.cta, link: c.link.trim(),
-      },
-    };
-  };
-
-  const launchable = rows.filter((r) => r.phase === 'ready' && r.launch !== 'done');
-  const waiting = rows.filter((r) => r.phase === 'uploading' || r.phase === 'processing').length;
-  const failedUploads = rows.filter((r) => r.phase === 'error').length;
-  // What the ads themselves still need. The ad sets (and Page) are only asked for once this is empty.
-  const adProblems: string[] = [];
-  if (!rows.length) adProblems.push('Add some images or videos.');
-  else if (waiting) adProblems.push(`${waiting} ${waiting === 1 ? 'file is' : 'files are'} still uploading or processing.`);
-  else if (!launchable.length) adProblems.push(rows.some((r) => r.launch === 'done') ? 'Every ad has been launched. Add more files to continue.' : 'No file is ready to launch.');
-  const noText = launchable.filter((r) => !r.copy.message.trim());
-  if (noText.length) adProblems.push(`${noText.length} ${noText.length === 1 ? 'ad has' : 'ads have'} no primary text (${noText.slice(0, 3).map((r) => r.name || r.file.name).join(', ')}${noText.length > 3 ? '…' : ''}).`);
-  const badLink = launchable.filter((r) => !validUrl(r.copy.link));
-  if (badLink.length) adProblems.push(`${badLink.length} ${badLink.length === 1 ? 'ad needs' : 'ads need'} a website URL that starts with https:// (${badLink.slice(0, 3).map((r) => r.name || r.file.name).join(', ')}${badLink.length > 3 ? '…' : ''}).`);
-  const noName = launchable.filter((r) => !r.name.trim());
-  if (noName.length) adProblems.push(`${noName.length} ${noName.length === 1 ? 'ad has' : 'ads have'} no name.`);
-  const problems: string[] = [...adProblems];
-  if (!targets.length) problems.push('Pick at least one ad set.');
-  if (!pageId) problems.push('Choose the Facebook Page the ads run as.');
-  // The ad sets and the launch button show up once every ad is ready (and stay once an ad set is picked or a launch has started).
-  const showLaunch = adProblems.length === 0 || targets.length > 0 || launching || rows.some((r) => r.launch !== 'idle');
-
-  const launchOne = async (r: Row): Promise<{ ok: boolean }> => {
-    patch(r.id, { launch: 'launching', launchNote: '' });
-    const chunks: AdsetLite[][] = [];
-    for (let i = 0; i < targets.length; i += ADSETS_PER_CALL) chunks.push(targets.slice(i, i + ADSETS_PER_CALL));
-    let added = 0;
-    const issues: string[] = [];
-    for (const chunk of chunks) {
-      try {
-        const res = await apiPost<LaunchResult>('launch', { accountId: account!.id, currency: account!.currency, mode: 'AD_ONLY', status, form: formFor(r), targetAdset: chunk[0], targetAdsets: chunk });
-        added += res.created.ads.length;
-        for (const f of res.failures || []) issues.push(`${f.adset}: ${f.error.userMessage || f.error.message}`);
-        if (!res.ok && res.error) issues.push(res.error.userMessage || res.error.message);
-      } catch (e) {
-        issues.push(errorText(e));
-      }
-    }
-    const ok = added > 0;
-    patch(r.id, { launch: ok ? 'done' : 'failed', launchNote: issues.length ? issues.join(' · ') : `Added to ${targets.length} ad ${targets.length === 1 ? 'set' : 'sets'}` });
-    return { ok };
-  };
-
-  const launchAll = async () => {
-    if (!account || problems.length || launching) return;
-    setLaunching(true); setSummary(null);
-    const batch = launchable;
-    track('bulk_ads_launch_clicked', { ads: batch.length, adsets: targets.length, status });
-    let ok = 0;
-    await pool(batch, 2, async (r) => { if ((await launchOne(r)).ok) ok += 1; });
-    setSummary({ ads: ok, failed: batch.length - ok });
-    track('bulk_ads_launch_finished', { ok, failed: batch.length - ok });
-    setLaunching(false);
-  };
-
-  const clearAll = () => { setRows([]); setSummary(null); setNotes([]); };
-  const aiOn = !!ai?.enabled;
-  const busy = launching;
 
   return (
     <div className="content wide">
-      <PageHeader title="Bulk Launch Ads" sub="Upload many images and videos, write the text, and add each one as an ad to your existing ad sets.">
-        <AdAccountPill accounts={accounts} value={accountId} onChange={changeAccount} />
+      <PageHeader title="Bulk Launch Ads" sub="Upload your creatives, finish the text, pick the ads that are ready, then choose where they run.">
+        <AdAccountPill accounts={accounts} value={accountId} onChange={(id) => { setAccountId(id); setLaunchOpen(false); setPreview(null); }} />
       </PageHeader>
       <AccountNotices accounts={accounts} />
 
       {!account ? null : (
         <>
-          <h2 className="section-title">1 · Images and videos</h2>
-          <input ref={input} type="file" multiple accept="image/jpeg,image/png,video/mp4,video/quicktime" style={{ display: 'none' }} onChange={(e) => { addFiles(Array.from(e.target.files || [])); e.target.value = ''; }} />
+          <input ref={input} type="file" multiple accept={ACCEPT} style={{ display: 'none' }} onChange={(e) => { void add(Array.from(e.target.files || [])); e.target.value = ''; }} />
+          <input ref={storyInput} type="file" accept={ACCEPT} style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f && storyFor.current) void setStoryFile(accountId, storyFor.current, f); e.target.value = ''; }} />
+
           <div
-            className={`bulk-drop ${over ? 'over' : ''}`}
+            className={`bulk-drop ${over ? 'over' : ''} ${ads.length ? 'compact' : ''}`}
             onDragOver={(e) => { e.preventDefault(); setOver(true); }}
             onDragLeave={() => setOver(false)}
-            onDrop={(e) => { e.preventDefault(); setOver(false); addFiles(Array.from(e.dataTransfer.files || [])); }}
+            onDrop={(e) => { e.preventDefault(); setOver(false); void add(Array.from(e.dataTransfer.files || [])); }}
           >
             <span className="drop-icon"><Upload size={20} strokeWidth={1.8} /></span>
             <div className="drop-text">
-              <b>Drag in as many files as you like</b>
-              <span className="hint" style={{ margin: 0 }}>Each file becomes one ad, named after the file, with its own text, button and website. Images: JPG or PNG (bigger ones are made smaller automatically). Videos: MP4 or MOV up to 1 GB.</span>
+              <b>{ads.length ? 'Add more creatives' : 'Drag in your images and videos'}</b>
+              <span className="hint" style={{ margin: 0 }}>Any mix of square, 4:5, 9:16 and 16:9, images and videos. Name a vertical file like its square one (<i>sale_1x1.jpg</i> and <i>sale_9x16.mp4</i>) and they become one ad with a Stories and Reels version.</span>
             </div>
             <div className="drop-actions">
-              <button type="button" className="btn-ghost" disabled={busy} onClick={() => input.current?.click()}><Upload size={14} /> From your computer</button>
-              {driveConfigured() ? (
-                <button type="button" className="btn-ghost" disabled={busy || drive !== null} onClick={fromDrive}>
-                  <FolderOpen size={14} /> {drive ?? 'From Google Drive'}
-                </button>
-              ) : null}
+              <button type="button" className="btn-ghost" onClick={() => input.current?.click()}><Upload size={14} /> From your computer</button>
+              {driveConfigured() ? <button type="button" className="btn-ghost" disabled={driveNote !== null} onClick={fromDrive}><FolderOpen size={14} /> {driveNote ?? 'From Google Drive'}</button> : null}
             </div>
           </div>
           {notes.length ? (
             <div className="notice warn" style={{ marginTop: 10 }}>
               {notes.map((n) => <div key={n}>{n}</div>)}
-              <button type="button" className="btn-link" onClick={() => setNotes([])}>Dismiss</button>
+              <button type="button" className="btn-link" onClick={() => patchDraft(accountId, { notes: [] })}>Dismiss</button>
             </div>
           ) : null}
 
-          {rows.length ? (
-            <div className="bulk-head">
-              <span><b>{rows.length}</b> {rows.length === 1 ? 'file' : 'files'}{waiting ? ` · ${waiting} still working` : ''}{failedUploads ? ` · ${failedUploads} failed` : ''}</span>
-              <span className="bulk-head-actions">
-                <button type="button" className="btn-ghost sm" disabled={busy} aria-expanded={allOpen} onClick={() => { setAllOpen(!allOpen); setAppliedNote(''); }}><CopyIcon size={13} /> Fill the same details in every ad</button>
-                {aiOn ? <button type="button" className="btn-ghost sm" disabled={busy || !launchable.length || launchable.some((r) => r.ai === 'writing')} onClick={writeAll}><Sparkles size={13} /> Write text with AI for all {launchable.length}</button> : null}
-                <button type="button" className="btn-ghost sm" disabled={busy} onClick={clearAll}><X size={13} /> Clear all</button>
-              </span>
-            </div>
-          ) : null}
+          {ads.length ? (
+            <>
+              <div className="bulk-head">
+                <label className="bulk-all-check">
+                  <input type="checkbox" disabled={!ready.length || busy} checked={ready.length > 0 && selected.length === ready.length} onChange={(e) => selectAllReady(e.target.checked)} />
+                  <span><b>{selected.length}</b> of {ready.length} ready {ready.length === 1 ? 'ad' : 'ads'} selected</span>
+                </label>
+                <span className="hint bulk-counts">{ads.length} {ads.length === 1 ? 'ad' : 'ads'}{working ? ` · ${working} uploading` : ''}{failed ? ` · ${failed} failed` : ''}{launched ? ` · ${launched} launched` : ''}</span>
+                <span className="bulk-head-actions">
+                  <button type="button" className="btn-ghost sm" aria-expanded={allOpen} onClick={() => { setAllOpen(!allOpen); setApplied(''); }}><CopyIcon size={13} /> Fill the same details in every ad</button>
+                  {aiOn ? <button type="button" className="btn-ghost sm" disabled={!ads.some((a) => a.main.phase === 'ready') || ads.some((a) => a.aiBusy)} onClick={() => void writeAll()}><Sparkles size={13} /> Write text with AI for all</button> : null}
+                  <button type="button" className="btn-ghost sm" disabled={busy} onClick={() => { if (confirmClear()) clearDraft(accountId); }}><X size={13} /> Clear all</button>
+                </span>
+              </div>
 
-          {appliedNote ? <div className="notice ok" style={{ marginBottom: 10 }}>{appliedNote} You can still change any single ad.</div> : null}
-          {allOpen && rows.length ? (
-            <div className="card bulk-all">
-              <p className="note">Only the boxes you fill in are written, and they replace what each ad has now. Leave a box empty to keep each ad&apos;s own.</p>
-              <Field label="Primary text">
-                <textarea className="input" rows={3} maxLength={COPY_LIMITS.primary * 2} value={all.message} onChange={(e) => setAll({ ...all, message: e.target.value })} placeholder="The text above the image or video" />
-              </Field>
-              <div className="row field">
-                <Field label="Headline"><TextInput value={all.headline} onChange={(e) => setAll({ ...all, headline: e.target.value })} placeholder="Short and clear" /></Field>
-                <Field label="Description"><TextInput value={all.description} onChange={(e) => setAll({ ...all, description: e.target.value })} placeholder="Optional" /></Field>
-              </div>
-              <div className="row field">
-                <Field label="Call to action"><Select value={all.cta} onChange={(v) => setAll({ ...all, cta: v })} options={CTAS} placeholder="Leave each ad's own" /></Field>
-                <Field label="Website URL"><TextInput value={all.link} onChange={(e) => setAll({ ...all, link: e.target.value })} placeholder="https://yourstore.com" /></Field>
-              </div>
-              <div className="bulk-actions">
-                <button type="button" className="btn-primary sm" disabled={!Object.values(all).some((v) => v.trim())} onClick={applyToAll}>Apply to {rows.filter((r) => r.launch !== 'done').length} ads</button>
-                <button type="button" className="btn-link" onClick={() => { setAllOpen(false); setAll(EMPTY_ALL); }}>Cancel</button>
-              </div>
-            </div>
-          ) : null}
-          {aiOn && rows.length ? (
-            <Field label="Offer or details for the AI (optional)" hint="The AI writes each ad’s text from its image or video. It only mentions an offer if you write it here.">
-              <TextInput value={offer} onChange={(e) => setOffer(e.target.value)} placeholder="e.g. Free shipping on prepaid orders" />
-            </Field>
-          ) : null}
-
-          <div className="bulk-list">
-            {rows.map((r) => {
-              const c = r.copy;
-              const m = r.media;
-              const locked = busy || r.launch === 'launching' || r.launch === 'done';
-              return (
-                <div key={r.id} className={`bulk-row ${r.launch}`}>
-                  <div className="bulk-thumb" style={m?.imageUrl ? { backgroundImage: `url("${m.imageUrl}")` } : undefined}>
-                    {!m ? <span className="spinner" /> : null}
-                    {m?.videoId ? <span className="bulk-vid">Video</span> : null}
+              {applied ? <div className="notice ok" style={{ marginBottom: 10 }}>{applied} You can still change any single ad.</div> : null}
+              {allOpen ? (
+                <div className="card bulk-all">
+                  <p className="note">Only the boxes you fill in are written, and they replace what each ad has now. Leave a box empty to keep each ad&apos;s own.</p>
+                  <Field label="Primary text"><textarea className="input" rows={3} maxLength={COPY_LIMITS.primary * 2} value={all.message} onChange={(e) => setAll({ ...all, message: e.target.value })} placeholder="The text above the image or video" /></Field>
+                  <div className="row field">
+                    <Field label="Headline"><TextInput value={all.headline} onChange={(e) => setAll({ ...all, headline: e.target.value })} placeholder="Short and clear" /></Field>
+                    <Field label="Description"><TextInput value={all.description} onChange={(e) => setAll({ ...all, description: e.target.value })} placeholder="Optional" /></Field>
                   </div>
-                  <div className="bulk-body">
-                    <div className="bulk-top">
-                      <TextInput value={r.name} disabled={locked} onChange={(e) => patch(r.id, { name: e.target.value })} aria-label="Ad name" placeholder="Ad name" />
-                      <Select value={r.ratio} disabled={locked || !m} onChange={(v) => patch(r.id, { ratio: v as Ratio })} ariaLabel="Size" options={(['1:1', '4:5', '9:16', '16:9'] as Ratio[]).map((x) => ({ key: x, label: x }))} />
-                      <button type="button" className="icon-btn bordered" disabled={locked} onClick={() => setRows((all) => all.filter((x) => x.id !== r.id))} title="Remove" aria-label={`Remove ${r.name}`}><Trash2 size={14} /></button>
-                    </div>
-                    <div className="hint bulk-state">
-                      {r.phase === 'uploading' ? <>Uploading to Meta…{r.file.type.startsWith('video/') ? ` ${Math.round(r.progress * 100)}%` : ''}</>
-                        : r.phase === 'processing' ? <>Meta is processing the video…</>
-                        : r.phase === 'error' ? <span className="bulk-bad">{r.error}</span>
-                        : <span className="ok-line"><Check size={12} /> Ready · {kb(r.file.size)}{m && m.w ? ` · ${m.w} × ${m.h}` : ''}{m?.resized ? ' · made smaller to fit' : ''}</span>}
-                      {r.phase === 'error' ? <> <button type="button" className="btn-link" disabled={busy} onClick={() => uploadRow(r, account.id)}><RefreshCw size={11} /> Try again</button></> : null}
-                    </div>
-                    {r.phase === 'uploading' && r.file.type.startsWith('video/') ? <div className="progress"><i style={{ width: `${Math.round(r.progress * 100)}%` }} /></div> : null}
-                    {r.phase === 'ready' || r.phase === 'processing' ? (
-                      <>
-                        <textarea className="input" rows={2} disabled={locked} value={c.message} onChange={(e) => setCopy(r.id, 'message', e.target.value)} placeholder="Primary text" aria-label="Primary text" />
-                        <div className="row bulk-two">
-                          <TextInput value={c.headline} disabled={locked} onChange={(e) => setCopy(r.id, 'headline', e.target.value)} placeholder="Headline" aria-label="Headline" />
-                          <TextInput value={c.description} disabled={locked} onChange={(e) => setCopy(r.id, 'description', e.target.value)} placeholder="Description" aria-label="Description" />
-                        </div>
-                        <div className="bulk-link">
-                          <Select value={c.cta} disabled={locked} onChange={(v) => setCopy(r.id, 'cta', v)} ariaLabel="Call to action" options={CTAS} />
-                          <TextInput value={c.link} disabled={locked} onChange={(e) => setCopy(r.id, 'link', e.target.value)} placeholder="https://yourstore.com" aria-label="Website URL" />
-                        </div>
-                        <div className="bulk-actions">
-                          {aiOn ? <button type="button" className="btn-ghost sm" disabled={locked || r.phase !== 'ready' || r.ai === 'writing'} onClick={() => writeWithAi(r)}>{r.ai === 'writing' ? <><span className="spinner" /> Writing…</> : <><Sparkles size={13} /> Write with AI</>}</button> : null}
-                        </div>
-                        {r.aiNote ? <div className="hint bulk-ai-note">{r.aiNote}</div> : null}
-                      </>
-                    ) : null}
-                    {r.launch === 'launching' ? <div className="hint"><span className="spinner" /> Adding to your ad sets…</div> : null}
-                    {r.launch === 'done' ? <div className="notice ok bulk-result"><b>Launched.</b> {r.launchNote}</div> : null}
-                    {r.launch === 'failed' ? <div className="notice bad bulk-result"><b>Not launched:</b> {r.launchNote}</div> : null}
+                  <div className="row field">
+                    <Field label="Call to action"><Select value={all.cta} onChange={(v) => setAll({ ...all, cta: v })} options={CTAS} placeholder="Leave each ad's own" /></Field>
+                    <Field label="Website URL"><TextInput value={all.link} onChange={(e) => setAll({ ...all, link: e.target.value })} placeholder="https://yourstore.com" /></Field>
+                  </div>
+                  <div className="bulk-actions">
+                    <button type="button" className="btn-primary sm" disabled={!Object.values(all).some((v) => v.trim())} onClick={applyToAll}>Apply to {ads.filter((a) => a.launch !== 'done').length} ads</button>
+                    <button type="button" className="btn-link" onClick={() => { setAllOpen(false); setAll(EMPTY_COPY); }}>Cancel</button>
                   </div>
                 </div>
-              );
-            })}
-          </div>
+              ) : null}
+              {aiOn ? (
+                <Field label="Offer or details for the AI (optional)" hint="The AI writes each ad’s text from its image or video. It only mentions an offer if you write it here.">
+                  <TextInput value={offer} onChange={(e) => patchDraft(accountId, { offer: e.target.value })} placeholder="e.g. Free shipping on prepaid orders" />
+                </Field>
+              ) : null}
 
-          {rows.length && !showLaunch ? (
-            <div className="notice info" style={{ marginTop: 16 }}>
-              <b>Next you&apos;ll choose the ad sets.</b> That step appears once every ad is ready:
-              {adProblems.map((p) => <div key={p}>{p}</div>)}
+              <div className="bulk-list">
+                {ads.map((a) => {
+                  const c = a.copy;
+                  const needs = adNeeds(a);
+                  const locked = busy || a.launch === 'launching' || a.launch === 'done';
+                  const editable = (a.main.phase === 'ready' || a.main.phase === 'processing') && !a.story?.error;
+                  return (
+                    <div key={a.id} className={`bulk-row ${a.launch} ${a.selected && adReady(a) ? 'picked' : ''}`}>
+                      <div className="bulk-pick">
+                        <input type="checkbox" aria-label={`Select ${a.name || 'ad'}`} disabled={locked || needs.length > 0} checked={a.selected && needs.length === 0} onChange={(e) => select(a.id, e.target.checked)} title={needs.length ? `Needs ${needs.join(', ')}` : 'Select this ad'} />
+                      </div>
+                      <div className="bulk-media">
+                        <Thumb item={a.main} label={a.story ? 'Feed' : undefined} />
+                        {a.story ? <Thumb item={a.story} label="Stories" /> : null}
+                      </div>
+                      <div className="bulk-body">
+                        <div className="bulk-top">
+                          <TextInput value={a.name} disabled={locked} onChange={(e) => patchAd(accountId, a.id, { name: e.target.value })} aria-label="Ad name" placeholder="Ad name" />
+                          <button type="button" className="icon-btn bordered" disabled={locked} onClick={() => removeAds(accountId, [a.id])} title="Remove" aria-label={`Remove ${a.name}`}><Trash2 size={14} /></button>
+                        </div>
+                        <div className="hint bulk-state">
+                          {[a.main, a.story].map((it, idx) => it ? (
+                            <span key={it.id} className="bulk-file-state">
+                              {a.story ? <b>{idx === 0 ? 'Feed' : 'Stories'}: </b> : null}
+                              {it.phase === 'uploading' ? <>Uploading to Meta… {it.isVideo ? `${Math.round(it.progress * 100)}%` : ''}</>
+                                : it.phase === 'processing' ? <>Meta is processing the video…</>
+                                : it.phase === 'error' ? <><span className="bulk-bad">{it.error}</span>{it.file ? <> <button type="button" className="btn-link" disabled={busy} onClick={() => void uploadItem(accountId, it.id)}><RefreshCw size={11} /> Try again</button></> : null}</>
+                                : <span className="ok-line"><Check size={12} /> Ready · {kb(it.size)}{it.w ? ` · ${it.w} × ${it.h}` : ''}{it.media?.resized ? ' · made smaller to fit' : ''}</span>}
+                            </span>
+                          ) : null)}
+                        </div>
+                        {editable ? (
+                          <>
+                            <textarea className="input" rows={2} disabled={locked} value={c.message} onChange={(e) => setCopy(accountId, a.id, { message: e.target.value })} placeholder="Primary text" aria-label="Primary text" />
+                            <div className="row bulk-two">
+                              <TextInput value={c.headline} disabled={locked} onChange={(e) => setCopy(accountId, a.id, { headline: e.target.value })} placeholder="Headline" aria-label="Headline" />
+                              <TextInput value={c.description} disabled={locked} onChange={(e) => setCopy(accountId, a.id, { description: e.target.value })} placeholder="Description" aria-label="Description" />
+                            </div>
+                            <div className="bulk-link">
+                              <Select value={c.cta} disabled={locked} onChange={(v) => setCopy(accountId, a.id, { cta: v })} ariaLabel="Call to action" options={CTAS} />
+                              <TextInput value={c.link} disabled={locked} onChange={(e) => setCopy(accountId, a.id, { link: e.target.value })} placeholder="https://yourstore.com" aria-label="Website URL" />
+                            </div>
+                            <div className="bulk-actions">
+                              <button type="button" className="btn-ghost sm" onClick={() => setPreview(a.id)}><Eye size={13} /> Preview</button>
+                              {aiOn ? <button type="button" className="btn-ghost sm" disabled={locked || a.main.phase !== 'ready' || a.aiBusy} onClick={() => void writeWithAi(a)}>{a.aiBusy ? <><span className="spinner" /> Writing…</> : <><Sparkles size={13} /> Write with AI</>}</button> : null}
+                              {a.story ? (
+                                <button type="button" className="btn-link" disabled={locked} onClick={() => removeStory(accountId, a.id)}>Remove Stories version</button>
+                              ) : (
+                                <button type="button" className="btn-ghost sm" disabled={locked} onClick={() => { storyFor.current = a.id; storyInput.current?.click(); }} title="A vertical 9:16 image or video shown in Stories and Reels"><Smartphone size={13} /> Add Stories / Reels version</button>
+                              )}
+                              {needs.length && a.launch === 'idle' ? <span className="bulk-needs">Needs {needs.join(', ')}</span> : null}
+                            </div>
+                            {a.aiNote ? <div className="hint bulk-ai-note">{a.aiNote}</div> : null}
+                          </>
+                        ) : null}
+                        {a.launch === 'launching' ? <div className="hint"><span className="spinner" /> Adding to your ad sets…</div> : null}
+                        {a.launch === 'done' ? <div className="notice ok bulk-result"><b>Launched.</b> {a.launchNote}</div> : null}
+                        {a.launch === 'failed' ? <div className="notice bad bulk-result"><b>Not launched:</b> {a.launchNote}</div> : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : null}
+
+          {ads.length ? (
+            <div className="bulk-bar" role="region" aria-label="Launch">
+              <div className="bulk-bar-text">
+                {busy
+                  ? <><span className="spinner" /> Launching: {run!.finished} of {run!.total} ads processed</>
+                  : selected.length
+                  ? <><b>{selected.length}</b> {selected.length === 1 ? 'ad' : 'ads'} selected</>
+                  : ready.length ? 'Select the ads you want to launch.' : working ? 'Waiting for uploads to finish…' : 'Fill in the text and website of each ad. It can then be selected.'}
+              </div>
+              <button type="button" className="btn-primary" disabled={!selected.length && !busy} onClick={() => { setLaunchOpen(true); if (!busy) track('bulk_ads_launch_opened', { ads: selected.length }); }}>
+                <Rocket size={14} /> {busy ? 'View progress' : 'Choose ad sets and launch'}
+              </button>
             </div>
           ) : null}
-          {showLaunch ? (
-            <>
-            <h2 className="section-title">2 · Ad sets</h2>
-            <p className="note">Every ad above is added to each ad set you tick. Ads are created in existing ad sets only; nothing new is created above them.</p>
-            <DestinationTree account={account} fit={{ isCatalog: false, catalogId: '' }} value={dest} onChange={setDest} adsetsOnly />
 
-            <h2 className="section-title">3 · Launch</h2>
-            <div className="card">
+          {launchOpen ? (
+            <LaunchDialog
+              accountId={accountId}
+              account={account}
+              selected={selected}
+              pages={pages}
+              onPreview={setPreview}
+              onClose={() => setLaunchOpen(false)}
+            />
+          ) : null}
+          {preview ? <BulkAdPreview ads={ads} startId={preview} pageName={page?.name || ''} igName={ig?.username ? `@${ig.username}` : ''} onClose={() => setPreview(null)} /> : null}
+        </>
+      )}
+      <LegalLinks style={{ marginTop: 48 }} />
+    </div>
+  );
+}
+
+function confirmClear() { return typeof window === 'undefined' ? true : window.confirm('Remove every ad on this page? Their files stay in your Meta ad account.'); }
+
+/** The pop-up: pick the ad sets, then the Page and how to start, then launch with live progress. */
+function LaunchDialog({ accountId, account, selected, pages, onPreview, onClose }: {
+  accountId: string;
+  account: { id: string; currency: string };
+  selected: BulkAd[];
+  pages: { data?: Page[]; loading: boolean; error: string };
+  onPreview: (id: string) => void;
+  onClose: () => void;
+}) {
+  const draft = useDraft(accountId);
+  const { pageId, useIg, run } = draft;
+  const page = pages.data?.find((p) => p.id === pageId);
+  const ig = page?.instagram_business_account;
+  const [step, setStep] = useState<1 | 2>(1);
+  const [dest, setDest] = useState<Destination | null>(null);
+  const targets: AdsetLite[] = dest?.kind === 'ADSET' ? dest.adsets : [];
+  const [status, setStatus] = useState<'PAUSED' | 'ACTIVE'>('PAUSED');
+  const [understood, setUnderstood] = useState(false);
+  const started = !!run;
+  const running = !!run?.active;
+  const finished = started && !running;
+
+  // The ads this dialog opened with: they stay listed while launching, even as launched ones leave the "selected" list.
+  const [opened] = useState(() => (run ? draft.ads.filter((a) => a.launch !== 'idle') : selected));
+  const liveAds = draft.ads.filter((a) => opened.some((o) => o.id === a.id));
+  const count = opened.length;
+
+  // Picking the Page fills the website of the ads that have none.
+  useEffect(() => {
+    const site = siteOf(page);
+    if (!site) return;
+    draft.ads.forEach((a) => { if (!a.copy.link.trim()) setCopy(accountId, a.id, { link: site }); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageId]);
+
+  const problems: string[] = [];
+  if (!targets.length) problems.push('Pick at least one ad set.');
+  if (!pageId) problems.push('Choose the Facebook Page the ads run as.');
+  const canLaunch = step === 2 && !problems.length && !running && !finished && (status === 'PAUSED' || understood);
+
+  const go = () => {
+    if (!canLaunch) return;
+    track('bulk_ads_launch_clicked', { ads: count, adsets: targets.length, status });
+    void launchAds(accountId, { adIds: opened.map((a) => a.id), targets, pageId, igId: useIg && ig ? ig.id : '', status, currency: account.currency })
+      .then(() => track('bulk_ads_launch_finished', {}));
+  };
+  const close = () => { if (finished) patchDraft(accountId, { run: null }); onClose(); };
+  const pct = run && run.total ? Math.round((run.finished / run.total) * 100) : 0;
+  const failedNow = liveAds.filter((a) => a.launch === 'failed');
+
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-label="Launch ads" onClick={(e) => { if (e.target === e.currentTarget && !running) close(); }}>
+      <div className="modal bulk-modal">
+        <div className="bulk-modal-head">
+          <div>
+            <h2 className="section-title" style={{ margin: 0 }}>{finished ? 'Launch finished' : running ? 'Launching…' : `Launch ${count} ${count === 1 ? 'ad' : 'ads'}`}</h2>
+            {!started ? (
+              <ol className="bulk-steps" aria-label="Steps">
+                <li className={step === 1 ? 'on' : 'done'}><span>{step === 1 ? '1' : <Check size={11} />}</span> Ad sets</li>
+                <li className={step === 2 ? 'on' : ''}><span>2</span> Review and launch</li>
+              </ol>
+            ) : null}
+          </div>
+          <button type="button" className="icon-btn bordered" disabled={running} onClick={close} aria-label="Close"><X size={15} /></button>
+        </div>
+
+        <div className="bulk-modal-body">
+          {started ? (
+            <>
+              <div className="bulk-progress">
+                <div className="progress"><i style={{ width: `${pct}%` }} /></div>
+                <div className="hint" style={{ margin: '6px 0 0' }}>{running ? <span className="spinner" /> : null} {run!.finished} of {run!.total} {run!.total === 1 ? 'ad' : 'ads'} processed · <b>{run!.adsCreated}</b> created</div>
+              </div>
+              {finished ? (
+                <div className={`notice ${failedNow.length ? 'warn' : 'ok'}`} style={{ marginTop: 12 }}>
+                  <b>{count - failedNow.length} of {count} {count === 1 ? 'ad' : 'ads'} launched{status === 'PAUSED' ? ' (paused)' : ''}.</b>
+                  {failedNow.length ? ' The ones that failed are listed below and stay selected: fix them and launch again.' : ' Check them in Ads Manager.'}
+                </div>
+              ) : null}
+              <ul className="bulk-results">
+                {liveAds.map((a) => (
+                  <li key={a.id} className={a.launch}>
+                    <span className="bulk-r-name">{a.name}</span>
+                    <span className="bulk-r-state">{a.launch === 'launching' ? <><span className="spinner" /> Adding…</> : a.launch === 'done' ? <span className="ok-line"><Check size={12} /> {a.launchNote}</span> : a.launch === 'failed' ? <span className="bulk-bad">{a.launchNote}</span> : 'Waiting'}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : step === 1 ? (
+            <>
+              <p className="note">Each of the {count} {count === 1 ? 'ad' : 'ads'} is added to every ad set you tick. Ads go into existing ad sets only; nothing new is created above them.</p>
+              <DestinationTree account={account as never} fit={{ isCatalog: false, catalogId: '' }} value={dest} onChange={setDest} adsetsOnly />
+            </>
+          ) : (
+            <>
               <Field label="Run the ads as (Facebook Page)">
                 {pages.loading ? <Loading /> : pages.error ? <div className="notice bad">{pages.error}</div> : (
                   <SearchSelect
                     value={pageId}
-                    onChange={setPageId}
+                    onChange={(v) => patchDraft(accountId, { pageId: v })}
                     ariaLabel="Facebook Page"
                     noun="Pages"
                     placeholder="Select a Page..."
@@ -438,43 +422,57 @@ export default function BulkLaunchApp() {
               </Field>
               {page ? (
                 <Field>
-                  {ig ? (
-                    <Toggle checked={useIg} onChange={setUseIg} label={<>Run on Instagram as <span className="strong">@{ig.username || ig.id}</span></>} />
-                  ) : (
-                    <p className="hint" style={{ margin: 0 }}>This Page has no connected Instagram account, so Instagram placements use the Page name.</p>
-                  )}
+                  {ig ? <Toggle checked={useIg} onChange={(v) => patchDraft(accountId, { useIg: v })} label={<>Run on Instagram as <span className="strong">@{ig.username || ig.id}</span></>} />
+                    : <p className="hint" style={{ margin: 0 }}>This Page has no connected Instagram account, so Instagram placements use the Page name.</p>}
                 </Field>
               ) : null}
               <div className="field">
                 <span className="label">Start as</span>
                 <Segmented value={status} onChange={(v) => { setStatus(v); setUnderstood(false); }} options={[{ key: 'PAUSED', label: 'Paused' }, { key: 'ACTIVE', label: 'Active' }]} />
                 <div className="hint">{status === 'PAUSED' ? 'The ads are created paused, so you can check them in Ads Manager first.' : 'The ads deliver once Meta approves them, if their ad set and campaign are active.'}</div>
-                {status === 'ACTIVE' ? (
-                  <label className="confirm-active"><input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} /> I understand these ads can start spending as soon as Meta approves them.</label>
-                ) : null}
+                {status === 'ACTIVE' ? <label className="confirm-active"><input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} /> I understand these ads can start spending as soon as Meta approves them.</label> : null}
               </div>
-              {problems.length ? <div className="notice info" style={{ marginTop: 12 }}>{problems.map((p) => <div key={p}>{p}</div>)}</div> : (
-                <div className="hint" style={{ marginTop: 12 }}>
-                  {launchable.length} {launchable.length === 1 ? 'ad' : 'ads'} × {targets.length} ad {targets.length === 1 ? 'set' : 'sets'} = <b>{launchable.length * targets.length}</b> ads will be created{failedUploads ? ` (${failedUploads} failed ${failedUploads === 1 ? 'upload is' : 'uploads are'} skipped)` : ''}.
+              <div className="bulk-recap">
+                <div className="bulk-recap-line"><b>{count}</b> {count === 1 ? 'ad' : 'ads'} × <b>{targets.length}</b> ad {targets.length === 1 ? 'set' : 'sets'} = <b>{count * targets.length}</b> ads will be created</div>
+                <div className="bulk-recap-ads">
+                  {opened.map((a) => (
+                    <button key={a.id} type="button" className="bulk-recap-ad" onClick={() => onPreview(a.id)} title="Preview this ad">
+                      <span className="bulk-recap-thumb" style={a.main.media?.imageUrl ? { backgroundImage: `url("${a.main.media.imageUrl}")` } : undefined} />
+                      <span>{a.name}</span>
+                    </button>
+                  ))}
                 </div>
-              )}
-              {summary ? (
-                <div className={`notice ${summary.failed ? 'warn' : 'ok'}`} style={{ marginTop: 12 }}>
-                  <b>{summary.ads} {summary.ads === 1 ? 'ad' : 'ads'} launched{summary.failed ? `, ${summary.failed} not launched` : ''}.</b>
-                  {summary.failed ? ' The ones that failed show why above; fix them and press the button again to launch only those.' : ' Check them in Ads Manager.'}
-                </div>
-              ) : null}
-              <div className="modal-actions">
-                <button type="button" className="btn-primary" onClick={launchAll} disabled={busy || problems.length > 0 || (status === 'ACTIVE' && !understood)}>
-                  {busy ? <><span className="spinner" style={{ borderTopColor: '#fff' }} /> Launching…</> : status === 'ACTIVE' ? `Launch ${launchable.length} ${launchable.length === 1 ? 'ad' : 'ads'} and start spending` : `Launch ${launchable.length} ${launchable.length === 1 ? 'ad' : 'ads'} paused`}
-                </button>
+                <div className="hint" style={{ margin: '8px 0 0' }}>Ad sets: {targets.slice(0, 4).map((t) => t.name).join(', ')}{targets.length > 4 ? ` and ${targets.length - 4} more` : ''}</div>
               </div>
-            </div>
+              {problems.length ? <div className="notice info" style={{ marginTop: 12 }}>{problems.map((p) => <div key={p}>{p}</div>)}</div> : null}
             </>
-          ) : null}
-        </>
-      )}
-      <LegalLinks style={{ marginTop: 48 }} />
+          )}
+        </div>
+
+        <div className="modal-actions">
+          {finished ? (
+            <>
+              {failedNow.length ? <span className="hint" style={{ margin: 0 }}>{failedNow.length} not launched</span> : null}
+              <button type="button" className="btn-primary" onClick={close}>Done</button>
+            </>
+          ) : running ? (
+            <span className="hint" style={{ margin: 0 }}>Keep this page open until it finishes.</span>
+          ) : step === 1 ? (
+            <>
+              <span className="hint" style={{ margin: 0 }}>{targets.length ? `${targets.length} ad ${targets.length === 1 ? 'set' : 'sets'} selected` : 'Tick the ad sets to add the ads to'}</span>
+              <button type="button" className="btn-ghost" onClick={close}>Cancel</button>
+              <button type="button" className="btn-primary" disabled={!targets.length} onClick={() => setStep(2)}>Next: review</button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn-ghost" onClick={() => setStep(1)}><ChevronLeft size={14} /> Back</button>
+              <button type="button" className="btn-primary" disabled={!canLaunch} onClick={go}>
+                {status === 'ACTIVE' ? `Launch ${count} ${count === 1 ? 'ad' : 'ads'} and start spending` : `Launch ${count} ${count === 1 ? 'ad' : 'ads'} paused`}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
