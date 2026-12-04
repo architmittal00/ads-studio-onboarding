@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { apiGet } from '@/launch-ad/lib/client-api';
 import { adFirstForm, clearAccountBound, repeatForm } from '@/launch-ad/lib/form';
-import { useAsync, useLaunchAccounts } from '@/launch-ad/lib/hooks';
+import { useAsync, useLaunchAccountId, useLaunchAccounts } from '@/launch-ad/lib/hooks';
 import type { AdAccount, FormState, LaunchResult } from '@/launch-ad/lib/types';
 import PageHeader, { AccountNotices, AdAccountPill } from './PageHeader';
 import styles from '@/styles/Home.module.css';
@@ -15,7 +15,7 @@ type View = { kind: 'ad' } | { kind: 'done'; result: LaunchResult };
 /** The Launch page: "Start with an Ad" (create the ad, choose where it runs, launch), then the result. */
 export default function LaunchApp({ declined }: { declined: string[] }) {
   const accounts = useLaunchAccounts();
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useLaunchAccountId(accounts);
   const [view, setView] = useState<View>({ kind: 'ad' });
   const [form, setForm] = useState<FormState>(() => adFirstForm());
   // The ad from the last launch, so it can be added to another ad set.
@@ -29,11 +29,6 @@ export default function LaunchApp({ declined }: { declined: string[] }) {
   useEffect(() => {
     if (window.location.hash === '#_=_') window.history.replaceState(null, '', window.location.pathname + window.location.search);
   }, []);
-
-  // Start on the first ad account.
-  useEffect(() => {
-    if (accounts.data?.length && !accountId) setAccountId(accounts.data[0].id);
-  }, [accounts.data, accountId]);
 
   const account = useMemo(() => accounts.data?.find((a) => a.id === accountId), [accounts.data, accountId]);
 
