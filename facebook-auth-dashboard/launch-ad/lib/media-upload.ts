@@ -1,5 +1,5 @@
 'use client';
-import { apiPost, apiPostBytes } from './client-api';
+import { apiGet, apiPost, apiPostBytes } from './client-api';
 
 // Uploading one image or video to an ad account's library, outside any form. Shared by the Bulk Launch Ads page; the single-ad
 // upload (components/AdMediaSection.tsx) uses frameOf / measure from here too.
@@ -7,7 +7,7 @@ import { apiPost, apiPostBytes } from './client-api';
 export const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 1_000_000_000;
 // Each piece goes through this app's server, which accepts up to 4.5 MB per request.
-const CHUNK = 3_500_000;
+const CHUNK = 4_000_000;
 
 export type Ratio = '1:1' | '4:5' | '9:16' | '16:9';
 const RATIO_VALUE: Record<Ratio, number> = { '1:1': 1, '4:5': 0.8, '9:16': 9 / 16, '16:9': 16 / 9 };
@@ -84,6 +84,26 @@ async function shrinkImage(file: File): Promise<Blob | null> {
   return null;
 }
 
+/** A small JPEG (longest side 960 px) to show the image on a card and in the preview. */
+async function previewOf(file: Blob): Promise<string> {
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 960 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bmp.width * scale)); c.height = Math.max(1, Math.round(bmp.height * scale));
+    const ctx = c.getContext('2d');
+    if (!ctx) { bmp.close(); return readDataUrl(file); }
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
+    return c.toDataURL('image/jpeg', 0.82);
+  } catch { return readDataUrl(file); }
+}
+
+// Whether the server can take a video straight from the browser to temporary storage (the fast way). Asked once.
+let directVideo: Promise<boolean> | null = null;
+const canGoDirect = () => (directVideo ||= apiGet<{ directVideo: boolean }>('media-config').then((c) => !!c.directVideo).catch(() => false));
+
 export interface UploadedMedia {
   imageHash: string;
   /** What to show as the preview: the image itself, or the video's thumbnail */
@@ -97,6 +117,8 @@ export interface UploadedMedia {
   h: number;
   /** A big image that was made smaller to fit Meta's upload limit */
   resized: boolean;
+  /** A video sent through temporary storage: the link to remove once Meta has processed it */
+  tempUrl: string;
 }
 
 /** The reason a file can't be used, or null. */
@@ -115,18 +137,35 @@ export async function uploadMedia(file: File, accountId: string, onProgress?: (f
   if (file.type.startsWith('video/')) {
     const local = URL.createObjectURL(file);
     const thumb = await frameOf(local);
-    const img = await apiPost<{ hash: string; url: string }>('upload-image', { account: accountId, name: `${file.name}-thumbnail.jpg`, bytes: thumb.split(',')[1] });
+    // The thumbnail goes up while the video does.
+    const thumbUp = apiPost<{ hash: string; url: string }>('upload-image', { account: accountId, name: `${file.name}-thumbnail.jpg`, bytes: thumb.split(',')[1] });
+    const done = async (videoId: string, tempUrl: string): Promise<UploadedMedia> => {
+      const img = await thumbUp;
+      onProgress?.(1);
+      return { imageHash: img.hash, imageUrl: thumb, imageName: file.name, videoId, videoStatus: 'processing', videoUrl: local, w: dims.w, h: dims.h, resized: false, tempUrl };
+    };
+
+    // Fast way: the browser sends the file to temporary storage in parallel pieces and Meta fetches it from there.
+    if (await canGoDirect()) {
+      try {
+        const { upload } = await import('@vercel/blob/client');
+        const safe = file.name.replace(/[^\w.-]+/g, '_').slice(-80) || 'video.mp4';
+        const stored = await upload(`launch-ad/${safe}`, file, { access: 'public', handleUploadUrl: '/api/launch-ad/media-token', multipart: true, contentType: file.type, onUploadProgress: (p) => onProgress?.(Math.min(0.95, p.percentage / 100)) });
+        const v = await apiPost<{ id: string }>('upload-video', { account: accountId, phase: 'from-url', url: stored.url, name: file.name });
+        return await done(v.id, stored.url);
+      } catch { onProgress?.(0); /* fall back to sending it in pieces through the server */ }
+    }
+
     const s = await apiPost<{ upload_session_id: string; video_id: string; start_offset: string; end_offset: string }>('upload-video', { account: accountId, phase: 'start', size: file.size });
     let start = Number(s.start_offset); let end = Number(s.end_offset);
     while (start < end) {
       const stopAt = Math.min(end, start + CHUNK);
       const r = await apiPostBytes<{ start_offset: string; end_offset: string }>('upload-video-chunk', { account: accountId, session: s.upload_session_id, offset: String(start) }, file.slice(start, stopAt));
       start = Number(r.start_offset); end = Number(r.end_offset);
-      onProgress?.(Math.min(1, start / file.size));
+      onProgress?.(Math.min(0.99, start / file.size));
     }
     await apiPost('upload-video', { account: accountId, phase: 'finish', session: s.upload_session_id, name: file.name });
-    onProgress?.(1);
-    return { imageHash: img.hash, imageUrl: thumb, imageName: file.name, videoId: s.video_id, videoStatus: 'processing', videoUrl: local, w: dims.w, h: dims.h, resized: false };
+    return done(s.video_id, '');
   }
 
   let blob: Blob = file;
@@ -136,7 +175,13 @@ export async function uploadMedia(file: File, accountId: string, onProgress?: (f
     if (!small) throw new Error('Image is over 3 MB and could not be made smaller. Use a smaller image.');
     blob = small; resized = true;
   }
-  const dataUrl = await readDataUrl(blob);
-  const img = await apiPost<{ hash: string; url: string }>('upload-image', { account: accountId, name: file.name, bytes: dataUrl.split(',')[1] });
-  return { imageHash: img.hash, imageUrl: dataUrl, imageName: file.name, videoId: '', videoStatus: '', videoUrl: '', w: dims.w, h: dims.h, resized };
+  // Preview and upload at the same time; the file itself goes as raw bytes (the older base64 way is the fallback).
+  const [preview, img] = await Promise.all([
+    previewOf(blob),
+    apiPostBytes<{ hash: string; url: string }>('upload-image-raw', { account: accountId, name: file.name }, blob).catch(async () => {
+      const dataUrl = await readDataUrl(blob);
+      return apiPost<{ hash: string; url: string }>('upload-image', { account: accountId, name: file.name, bytes: dataUrl.split(',')[1] });
+    }),
+  ]);
+  return { imageHash: img.hash, imageUrl: preview, imageName: file.name, videoId: '', videoStatus: '', videoUrl: '', w: dims.w, h: dims.h, resized, tempUrl: '' };
 }

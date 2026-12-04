@@ -326,8 +326,8 @@ export async function launch(req: LaunchRequest, token: string): Promise<LaunchR
     const addedAdsets: { id: string; name: string }[] = [];
     // A normal ad's creative doesn't depend on the ad set, so it is made once and shared; a catalog ad's depends on
     // the ad set's product set, so it is made per ad set.
-    let sharedCreative: { id: string } | null = null;
-    for (const target of targets) {
+    let sharedCreative: Promise<{ id: string }> | null = null;
+    const addTo = async (target: (typeof targets)[number]) => {
       let step = 'creative';
       try {
         let creative: { id: string };
@@ -335,8 +335,8 @@ export async function launch(req: LaunchRequest, token: string): Promise<LaunchR
           const targetSet = target.promoted_object?.product_set_id;
           creative = await graph.post<{ id: string }>(`${act}/adcreatives`, token, creativeParams({ ...form, adset: { ...form.adset, productSetId: targetSet || form.adset.productSetId } }));
         } else {
-          sharedCreative ||= await createStandardCreative(act, token, form, result);
-          creative = sharedCreative;
+          const pending = (sharedCreative ||= createStandardCreative(act, token, form, result));
+          try { creative = await pending; } catch (e) { if (sharedCreative === pending) sharedCreative = null; throw e; }
         }
         result.created.creative ||= { id: creative.id };
         step = 'ad';
@@ -352,7 +352,12 @@ export async function launch(req: LaunchRequest, token: string): Promise<LaunchR
       } catch (e) {
         failures.push({ adset: target.name, step, error: e instanceof GraphError ? e.meta : { message: (e as Error).message } });
       }
-    }
+    };
+    // Ad sets are independent of each other: a few at a time (the first one makes the shared creative the others wait for).
+    let nextTarget = 0;
+    await Promise.all(Array.from({ length: Math.min(4, targets.length) }, async () => {
+      while (nextTarget < targets.length) await addTo(targets[nextTarget++]);
+    }));
     if (addedAdsets.length) {
       result.created.adset = addedAdsets[0];
       if (targets.length > 1) result.created.adsets = addedAdsets;

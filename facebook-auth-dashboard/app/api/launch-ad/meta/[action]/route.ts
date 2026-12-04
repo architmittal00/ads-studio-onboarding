@@ -8,7 +8,8 @@ import { getSession } from '@/launch-ad/lib/session';
 import type { FlowContext, FormState, GraphCall, LaunchRequest } from '@/launch-ad/lib/types';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+// Pro plan: a launch call adds one ad to many ad sets, and a video pull from storage can take a while.
+export const maxDuration = 300;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -280,6 +281,10 @@ async function handleGet(action: string, q: URLSearchParams, token: string): Pro
       return { status: v.status?.video_status || 'processing', progress: v.status?.processing_progress ?? null };
     }
 
+    case 'media-config':
+      // Whether videos can go from the browser straight to storage (fast) instead of in pieces through this server.
+      return { directVideo: !!process.env.BLOB_READ_WRITE_TOKEN };
+
     case 'ai-status':
       // Whether AI writing is set up on this server (the button stays hidden when it isn't).
       return aiStatus();
@@ -315,6 +320,12 @@ async function handlePost(action: string, body: any, token: string): Promise<any
       }
       if (body.phase === 'finish') {
         return graph.post(`${actId}/advideos`, token, { upload_phase: 'finish', upload_session_id: need(body.session, 'upload session'), title: body.name || 'Video' });
+      }
+      if (body.phase === 'from-url') {
+        // Meta fetches the video itself from a temporary public link: no bytes pass through this server.
+        const url = need(body.url, 'video link');
+        if (!/^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\//i.test(url)) throw new GraphError({ message: 'Unexpected video link.' });
+        return graph.post<{ id: string }>(`${actId}/advideos`, token, { file_url: url, title: body.name || 'Video' });
       }
       throw new GraphError({ message: 'Unknown upload phase' });
     }
@@ -378,6 +389,26 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ action: st
         upload_phase: 'transfer', upload_session_id: need(q.get('session'), 'upload session'), start_offset: need(q.get('offset'), 'offset'),
       }, { field: 'video_file_chunk', data: chunk, name: 'chunk' }));
       return NextResponse.json({ data, log });
+    }
+    // An image as raw bytes (a third smaller than base64 inside JSON).
+    if (params.action === 'upload-image-raw') {
+      const q = req.nextUrl.searchParams;
+      const file = new Blob([await req.arrayBuffer()], { type: req.headers.get('x-file-type') || 'image/jpeg' });
+      if (file.size > 4_400_000) throw new GraphError({ message: 'Image is too large. Use an image under 3 MB.' });
+      const name = q.get('name') || 'image';
+      const res = await graphLog.run(log, () => graph.postFile<{ images: Record<string, { hash: string; url: string }> }>(`${act(q.get('account'))}/adimages`, session.token, {}, { field: 'filename', data: file, name }));
+      const first = Object.values(res.images || {})[0];
+      if (!first) throw new GraphError({ message: 'Facebook did not return an image hash.' });
+      return NextResponse.json({ data: { hash: first.hash, url: first.url }, log });
+    }
+    if (params.action === 'discard-video-file') {
+      // The temporary copy made for Meta to fetch is removed once Meta has the video.
+      const { url } = await req.json();
+      if (process.env.BLOB_READ_WRITE_TOKEN && typeof url === 'string' && /\.public\.blob\.vercel-storage\.com\//i.test(url)) {
+        const { del } = await import('@vercel/blob');
+        await del(url).catch(() => undefined);
+      }
+      return NextResponse.json({ data: { ok: true }, log });
     }
     const body = await req.json();
     const data = await graphLog.run(log, () => handlePost(params.action, body, session.token));
