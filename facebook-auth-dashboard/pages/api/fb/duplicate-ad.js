@@ -2,6 +2,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
 import { graphGet, graphPost } from "@/lib/facebookGraph";
 import { cleanRec, recordRecActions } from "@/lib/recLogDb";
+import { CREATIVE_MISMATCH, createCompatibleCreative, describeMismatch, readSourceCreative } from "@/lib/adCreativeClone";
 
 // Same id-format guard as entity-action.js — both ids below land directly in
 // a Graph API URL path or POST body.
@@ -30,7 +31,9 @@ export default async function handler(req, res) {
   }
 
   // `rec` (optional): present when an ad is pushed from a recommendation — the push is then logged (lib/recLogDb.js).
-  const { accountId, sourceAdId, destinationAdsetId, name, status, rec } = req.body || {};
+  // `newCreative: true`: the person agreed to a new, simpler creative because Meta refused to reuse the original one for this
+  // campaign; `reuseCreativeId`: one made for an earlier copy of the same ad, used again for this one.
+  const { accountId, sourceAdId, destinationAdsetId, name, status, rec, newCreative, reuseCreativeId } = req.body || {};
   // Paused unless the caller explicitly asks for ACTIVE (the UI's "Launch as" choice).
   const adStatus = status === "ACTIVE" ? "ACTIVE" : "PAUSED";
 
@@ -70,14 +73,30 @@ export default async function handler(req, res) {
     // creates (pages/api/fb/launch-campaign.js, pages/api/fb/launch-strategy.js)
     // — a duplicate is reviewed in Ads Manager before it can spend anything —
     // unless the user chose to launch it active.
-    const json = await graphPost(`/${accountId}/ads`, token, {
-      name: (name && name.trim()) || `${source.name} - Copy`,
-      adset_id: destinationAdsetId,
-      creative: { creative_id: source.creative.id },
-      status: adStatus,
-    });
-    await logPush({ newAdId: json.id, name: (name && name.trim()) || `${source.name} - Copy` });
-    res.status(200).json({ success: true, id: json.id, status: adStatus });
+    const adName = (name && name.trim()) || `${source.name} - Copy`;
+    let creativeId = source.creative.id;
+    let madeCreative = null;
+    if (reuseCreativeId && VALID_ID.test(String(reuseCreativeId))) {
+      creativeId = String(reuseCreativeId);
+    } else if (newCreative === true) {
+      madeCreative = await createCompatibleCreative(token, accountId, await readSourceCreative(token, source.creative.id), adName);
+      creativeId = madeCreative.id;
+    }
+    let json;
+    try {
+      json = await graphPost(`/${accountId}/ads`, token, { name: adName, adset_id: destinationAdsetId, creative: { creative_id: creativeId }, status: adStatus });
+    } catch (adErr) {
+      // Meta won't take this creative for that campaign's objective: nothing is created, the person is asked first.
+      if (newCreative !== true && !reuseCreativeId && CREATIVE_MISMATCH.test(adErr.message || "")) {
+        let src = null;
+        try { src = await readSourceCreative(token, source.creative.id); } catch { /* still explain the refusal */ }
+        const info = await describeMismatch(token, { destinationAdsetId, source: src, adName });
+        return res.status(409).json({ error: `${info.reason} (Meta: ${adErr.message})`, needsNewCreative: true, ...info });
+      }
+      throw adErr;
+    }
+    await logPush({ newAdId: json.id, name: adName });
+    res.status(200).json({ success: true, id: json.id, status: adStatus, ...(madeCreative ? { newCreativeId: madeCreative.id, newCreativeSummary: madeCreative.summary } : {}) });
   } catch (err) {
     await logPush({ error: err.message || "Request failed" });
     res.status(err.graphResponse ? 400 : 500).json({ error: err.message || "Request failed" });
