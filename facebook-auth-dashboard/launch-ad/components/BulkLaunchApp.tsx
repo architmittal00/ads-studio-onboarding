@@ -9,10 +9,9 @@ import { CTAS } from '@/launch-ad/lib/constants';
 import { driveConfigured, pickManyFromDrive } from '@/launch-ad/lib/google-drive';
 import { useAsync, useLaunchAccounts } from '@/launch-ad/lib/hooks';
 import { MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } from '@/launch-ad/lib/media-upload';
-import type { AdsetLite } from '@/launch-ad/lib/types';
 import { track } from '@/lib/analytics';
 import BulkAdPreview from './BulkAdPreview';
-import DestinationTree, { type Destination } from './DestinationTree';
+import AdsetPicker, { type LiteAdset } from './AdsetPicker';
 import PageHeader, { AccountNotices, AdAccountPill } from './PageHeader';
 import LegalLinks from './LegalLinks';
 import { Field, Loading, SearchSelect, Segmented, Select, TextInput, Toggle } from './ui';
@@ -50,8 +49,7 @@ export default function BulkLaunchApp() {
   // Start loading what the ad set pop-up needs as soon as the account is known, so it opens with the list ready.
   useEffect(() => {
     if (!accountId) return;
-    void apiGet('campaigns', { account: accountId }).catch(() => undefined);
-    void apiGet('adsets', { account: accountId }).catch(() => undefined);
+    void apiGet('adsets-lite', { account: accountId }).catch(() => undefined);
   }, [accountId]);
 
   const draft = useDraft(accountId);
@@ -343,8 +341,7 @@ function LaunchDialog({ accountId, account, selected, pages, onPreview, onClose 
   const page = pages.data?.find((p) => p.id === pageId);
   const ig = page?.instagram_business_account;
   const [step, setStep] = useState<1 | 2>(1);
-  const [dest, setDest] = useState<Destination | null>(null);
-  const targets: AdsetLite[] = dest?.kind === 'ADSET' ? dest.adsets : [];
+  const [targets, setTargets] = useState<LiteAdset[]>([]);
   const [status, setStatus] = useState<'PAUSED' | 'ACTIVE'>('PAUSED');
   const [understood, setUnderstood] = useState(false);
   const started = !!run;
@@ -420,7 +417,7 @@ function LaunchDialog({ accountId, account, selected, pages, onPreview, onClose 
           ) : step === 1 ? (
             <>
               <p className="note">Each of the {count} {count === 1 ? 'ad' : 'ads'} is added to every ad set you tick. Ads go into existing ad sets only; nothing new is created above them.</p>
-              <DestinationTree account={account as never} fit={{ isCatalog: false, catalogId: '' }} value={dest} onChange={setDest} adsetsOnly />
+              <AdsetPicker account={account as never} value={targets} onChange={setTargets} />
             </>
           ) : (
             <>
