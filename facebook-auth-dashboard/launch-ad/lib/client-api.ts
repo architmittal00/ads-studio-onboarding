@@ -35,7 +35,7 @@ async function handle<T>(res: Response, entry: { method: 'GET' | 'POST'; action:
 // catalogs, product sets, campaigns, ad sets…). Remembered for a few minutes and shared
 // while in flight, so switching tabs or opening a form again is instant. Cleared after any
 // write, so a freshly created campaign / audience shows up straight away. Errors are never kept.
-const CACHEABLE = new Set(['adaccounts', 'pages', 'pixels', 'catalogs', 'product-sets', 'products', 'set-health', 'saved-audiences', 'custom-audiences', 'campaigns', 'adsets']);
+const CACHEABLE = new Set(['adaccounts', 'pages', 'pixels', 'catalogs', 'product-sets', 'products', 'set-health', 'saved-audiences', 'custom-audiences', 'campaigns', 'adsets', 'adsets-lite']);
 const READ_CACHE_MS = 3 * 60 * 1000;
 const readCache = new Map<string, { at: number; promise: Promise<unknown> }>();
 export function clearApiGetCache() { readCache.clear(); }

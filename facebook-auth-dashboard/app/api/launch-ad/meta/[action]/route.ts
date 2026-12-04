@@ -81,6 +81,22 @@ async function handleGet(action: string, q: URLSearchParams, token: string): Pro
       });
     }
 
+    case 'adsets-lite': {
+      // Every live ad set of the account in one lean pass (a few fields, big pages), with last-7-day spend from one account-wide
+      // insights call: enough to pick ad sets by name, fast even for accounts with thousands.
+      const actId = act(q.get('account'));
+      const [list, spend] = await Promise.all([
+        graph.list<any>(`${actId}/adsets`, token, {
+          fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,optimization_goal,promoted_object,campaign{id,name,objective}',
+          filtering: [{ field: 'effective_status', operator: 'IN', value: LIVE }],
+          limit: 500,
+        }, 30),
+        safe(() => graph.list<any>(`${actId}/insights`, token, { level: 'adset', fields: 'adset_id,spend', date_preset: 'last_7d', limit: 500 }, 30)),
+      ]);
+      const spent = new Map<string, number>(Array.isArray(spend) ? spend.map((r: any) => [r.adset_id, Number(r.spend) || 0] as [string, number]) : []);
+      return list.map((a) => ({ ...a, spend7: spent.get(a.id) || 0 }));
+    }
+
     case 'pixels':
       return graph.list(`${act(q.get('account'))}/adspixels`, token, { fields: 'id,name', limit: 100 });
 
