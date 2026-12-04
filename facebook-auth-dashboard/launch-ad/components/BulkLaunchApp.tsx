@@ -47,6 +47,12 @@ export default function BulkLaunchApp() {
   const account = useMemo(() => accounts.data?.find((a) => a.id === accountId), [accounts.data, accountId]);
   useEffect(() => { if (accounts.data?.length && !accountId) setAccountId(accounts.data[0].id); }, [accounts.data, accountId]);
   useEffect(() => { if (accountId) void loadDraft(accountId); }, [accountId]);
+  // Start loading what the ad set pop-up needs as soon as the account is known, so it opens with the list ready.
+  useEffect(() => {
+    if (!accountId) return;
+    void apiGet('campaigns', { account: accountId }).catch(() => undefined);
+    void apiGet('adsets', { account: accountId }).catch(() => undefined);
+  }, [accountId]);
 
   const draft = useDraft(accountId);
   const { ads, notes, offer, pageId, useIg, run } = draft;
