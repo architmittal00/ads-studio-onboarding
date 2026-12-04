@@ -22,6 +22,9 @@ export default async function handler(req, res) {
       const list = JSON.parse(items || "[]");
       const group = {};
       for (const it of list) (group[it.type] ||= []).push({ id: it.id, name: it.name });
+      // `flex` (JSON) replaces the flexible_spec group, `top` (JSON) is merged into targeting itself: to try other shapes.
+      const flex = req.query.flex ? JSON.parse(req.query.flex) : [group];
+      const top = req.query.top ? JSON.parse(req.query.top) : {};
       const payload = {
         name: "validate-only probe",
         campaign_id: campaignId,
@@ -30,7 +33,7 @@ export default async function handler(req, res) {
         optimization_goal: "OFFSITE_CONVERSIONS",
         promoted_object: { pixel_id: "879465232999849", custom_event_type: "PURCHASE" },
         destination_type: "WEBSITE",
-        targeting: { geo_locations: { countries: ["IN"] }, age_min: 18, age_max: 65, flexible_spec: [group], targeting_automation: { advantage_audience: 0 } },
+        targeting: { geo_locations: { countries: ["IN"] }, age_min: 18, age_max: 65, ...(Object.keys(flex[0] || {}).length ? { flexible_spec: flex } : {}), ...top, targeting_automation: { advantage_audience: 0 } },
         bid_strategy: "LOWEST_COST_WITHOUT_CAP",
         daily_budget: "300000",
         execution_options: ["validate_only"],
