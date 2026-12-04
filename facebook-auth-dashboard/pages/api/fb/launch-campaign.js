@@ -1,7 +1,7 @@
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
-import { graphPost } from "@/lib/facebookGraph";
-import { buildGenericCampaignPayload, buildGenericAdsetPayload, adsetPayloadWithoutPixel, toMinorUnits } from "@/lib/campaignLaunch";
+import { graphGet, graphPost } from "@/lib/facebookGraph";
+import { buildGenericCampaignPayload, buildGenericAdsetPayload, adsetPayloadVariants, toMinorUnits } from "@/lib/campaignLaunch";
 
 // General-purpose campaign/ad-set creation for the Launch tab — separate
 // from pages/api/fb/launch-strategy.js (which stays hardwired to the fixed
@@ -114,18 +114,24 @@ export default async function handler(req, res) {
   progress(`Creating ad set: ${adsetPayload.name}…`);
   let adsetId = null;
   try {
+    // A custom conversion is written differently inside a catalog campaign than in an ordinary one, so look at the
+    // campaign it goes into and try the likelier shape first; a refusal ("Promoted Object Invalid") moves on to the next.
+    let catalog = false;
+    if (existingCampaignId && adsetPayload.promoted_object?.custom_conversion_id) {
+      try { catalog = !!(await graphGet(`/${existingCampaignId}`, token, { fields: "promoted_object" }))?.promoted_object?.product_catalog_id; } catch { /* decide by trial instead */ }
+    }
+    const variants = adsetPayloadVariants(adsetPayload, { catalog });
     let json;
-    try {
-      json = await graphPost(`/${accountId}/adsets`, token, adsetPayload);
-    } catch (firstErr) {
-      // A custom-conversion ad set is sometimes refused with its pixel on it (subcode 1885014): try once without the pixel.
-      const retry = /subcode 1885014|Promoted Object Invalid/i.test(firstErr.message || "") ? adsetPayloadWithoutPixel(adsetPayload) : null;
-      if (!retry) throw firstErr;
-      progress("Meta refused the pixel with the custom conversion; trying again without the pixel…");
+    const refusals = [];
+    for (let i = 0; i < variants.length; i++) {
       try {
-        json = await graphPost(`/${accountId}/adsets`, token, retry);
-      } catch (secondErr) {
-        throw new Error(`${firstErr.message} (retried without the pixel: ${secondErr.message})`);
+        json = await graphPost(`/${accountId}/adsets`, token, variants[i]);
+        break;
+      } catch (err) {
+        refusals.push(err.message || "");
+        const again = i < variants.length - 1 && /subcode 1885014|Promoted Object Invalid/i.test(err.message || "");
+        if (!again) throw refusals.length > 1 ? new Error(`${refusals[0]} (then tried ${refusals.length - 1} other way${refusals.length > 2 ? "s" : ""} of setting the conversion; last answer: ${err.message})`) : err;
+        progress("Meta refused the conversion setting; trying another way…");
       }
     }
     adsetId = json.id;

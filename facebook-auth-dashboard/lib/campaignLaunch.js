@@ -394,14 +394,22 @@ export function buildGenericAdsetPayload(fields) {
   return payload;
 }
 
-// Meta sometimes refuses a promoted_object that has both a pixel and a custom conversion ("Promoted Object Invalid",
-// code 100, subcode 1885014): the custom conversion already belongs to a pixel. Returns the same payload with the pixel
-// left out, or null when there is nothing to retry (no custom conversion, or no pixel to drop).
-export function adsetPayloadWithoutPixel(payload) {
+// A custom conversion can be written into an ad set's promoted_object in a few ways, and which one Meta accepts depends on
+// the campaign ("Promoted Object Invalid", code 100, subcode 1885014 otherwise):
+//  - inside a catalog campaign (its own promoted_object has a product_catalog_id), its existing ad sets read back as
+//    { pixel_id, custom_event_type: "OTHER", custom_conversion_id }, and the bare shapes are refused;
+//  - in an ordinary campaign the conversion alone, or with its pixel, is accepted.
+// Returns every full payload worth trying, most likely first; just [payload] when it has no custom conversion.
+export function adsetPayloadVariants(payload, { catalog = false } = {}) {
   const po = payload?.promoted_object;
-  if (!po?.custom_conversion_id || !po.pixel_id) return null;
-  const { pixel_id, ...rest } = po;
-  return { ...payload, promoted_object: rest };
+  if (!po?.custom_conversion_id) return [payload];
+  const cc = po.custom_conversion_id;
+  const pixel = po.pixel_id;
+  const withPixel = pixel ? { custom_conversion_id: cc, pixel_id: pixel } : null;
+  const withEvent = pixel ? { pixel_id: pixel, custom_event_type: "OTHER", custom_conversion_id: cc } : null;
+  const alone = { custom_conversion_id: cc };
+  const order = catalog ? [withEvent, withPixel, alone] : [withPixel, alone, withEvent];
+  return order.filter(Boolean).map((promoted_object) => ({ ...payload, promoted_object }));
 }
 
 // Older campaigns keep their pre-2022 objective names; Meta maps each to one of the current "outcome"
