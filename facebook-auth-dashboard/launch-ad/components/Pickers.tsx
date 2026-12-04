@@ -15,23 +15,23 @@ const statusLabel = (s?: string) => (s === 'IN_PROCESS' ? 'ACTIVE' : s || '').re
 /** What the ad built first needs from its destination. */
 export interface AdFit { isCatalog: boolean; catalogId: string }
 
-/** Why a campaign can't take the ad ('' when it can). */
+/**
+ * Why a campaign can't take the ad ('' when it can). Only a catalog ad is held back (a different catalog, or not a Sales campaign):
+ * an ordinary image or video ad can go into any campaign, catalog ones included, which Meta accepts and this account already does.
+ */
 export function campaignFit(c: CampaignLite, fit: AdFit): string {
   const catalog = c.promoted_object?.product_catalog_id;
   if (fit.isCatalog && catalog && catalog !== fit.catalogId) return 'Uses a different catalog';
   if (fit.isCatalog && !catalog && normalizeObjective(c.objective) !== 'OUTCOME_SALES') return 'Catalog ads need a Sales campaign';
-  if (!fit.isCatalog && catalog) return 'Catalog campaigns need a catalog ad';
   return '';
 }
 
-/** Why an ad set can't take the ad ('' when it can). */
+/** Why an ad set can't take the ad ('' when it can): same rule as for campaigns, only catalog ads are held back. */
 export function adsetFit(a: AdsetLite, fit: AdFit): string {
+  if (!fit.isCatalog) return '';
   const set = a.promoted_object?.product_set_id;
-  if (fit.isCatalog) {
-    if (set) return a.campaign?.promoted_object?.product_catalog_id === fit.catalogId ? '' : 'Uses a different catalog';
-    return normalizeObjective(a.campaign?.objective) === 'OUTCOME_SALES' ? '' : 'Catalog ads need a Sales campaign';
-  }
-  return set ? 'Catalog ad sets need a catalog ad' : '';
+  if (set) return a.campaign?.promoted_object?.product_catalog_id === fit.catalogId ? '' : 'Uses a different catalog';
+  return normalizeObjective(a.campaign?.objective) === 'OUTCOME_SALES' ? '' : 'Catalog ads need a Sales campaign';
 }
 
 export { budgetText, statusLabel };

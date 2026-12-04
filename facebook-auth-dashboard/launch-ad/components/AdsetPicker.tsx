@@ -24,9 +24,8 @@ export default function AdsetPicker({ account, value, onChange }: { account: AdA
   const [runningOnly, setRunningOnly] = useState(false);
   const sym = currencySymbol(account.currency);
 
-  // Ad sets of a catalog can't take these ads (they need a catalog ad), so they are left out and counted.
-  const all = useMemo(() => (res.data || []).filter((a) => !a.promoted_object?.product_set_id), [res.data]);
-  const catalogHidden = (res.data?.length || 0) - all.length;
+  // Any ad set can take an image or video ad, catalog campaigns included (Meta accepts it).
+  const all = useMemo(() => res.data || [], [res.data]);
   const matches = useMemo(() => {
     const s = q.trim().toLowerCase();
     return all
@@ -66,7 +65,6 @@ export default function AdsetPicker({ account, value, onChange }: { account: AdA
           );
         })}
         {matches.length > SHOWN ? <div className="hint" style={{ padding: '8px 11px' }}>Showing the first {SHOWN} of {matches.length.toLocaleString('en-IN')}. Type to narrow the list.</div> : null}
-        {catalogHidden ? <div className="hint" style={{ padding: '2px 11px 8px' }}>{catalogHidden.toLocaleString('en-IN')} catalog ad {catalogHidden === 1 ? 'set is' : 'sets are'} hidden: they only take catalog ads.</div> : null}
       </div>
       {value.length ? (
         <div className="tree-filter" style={{ borderTop: '1px solid var(--la-line, rgba(128,128,128,.25))', paddingTop: 10 }}>
