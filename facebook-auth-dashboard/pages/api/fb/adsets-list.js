@@ -48,6 +48,8 @@ function toFormFields(adset) {
     // A custom pixel event ("Purchase_Tier_High") is custom_event_type OTHER plus its name in custom_event_str.
     customEventStr: adset.promoted_object?.custom_event_str || "",
     customConversionId: adset.promoted_object?.custom_conversion_id || "",
+    // The rule of that custom conversion (Meta reads it back on the ad set). A catalog campaign only takes the conversion when this travels with it.
+    customPixelRule: adset.promoted_object?.pixel_rule || "",
     customEventType: adset.promoted_object?.custom_conversion_id ? "" : adset.promoted_object?.custom_event_type || "PURCHASE",
     bidStrategy: adset.bid_strategy,
     // Cost cap / bid cap / ROAS goal need these on the ad set or Meta rejects it (code 100, subcode 2490487).

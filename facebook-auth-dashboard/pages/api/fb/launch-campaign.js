@@ -120,7 +120,7 @@ export default async function handler(req, res) {
     if (existingCampaignId && adsetPayload.promoted_object?.custom_conversion_id) {
       try { catalog = !!(await graphGet(`/${existingCampaignId}`, token, { fields: "promoted_object" }))?.promoted_object?.product_catalog_id; } catch { /* decide by trial instead */ }
     }
-    const variants = adsetPayloadVariants(adsetPayload, { catalog });
+    const variants = adsetPayloadVariants(adsetPayload, { catalog, pixelRule: adset.customPixelRule || "" });
     let json;
     const refusals = [];
     for (let i = 0; i < variants.length; i++) {
