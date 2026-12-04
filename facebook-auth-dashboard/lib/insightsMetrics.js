@@ -434,6 +434,32 @@ export const METRIC_CATALOG = [
       ),
   },
   {
+    key: "atc_to_ic_rate",
+    label: "ATC to IC %",
+    group: "Funnel",
+    format: "percent",
+    fields: ["actions"],
+    extract: (r) => safePercent(pickAnyActionValue(r.actions, INITIATE_CHECKOUT_TYPES), pickAnyActionValue(r.actions, ADD_TO_CART_TYPES)),
+    aggregate: (rows) =>
+      safePercent(
+        sumBy(rows, (r) => pickAnyActionValue(r.actions, INITIATE_CHECKOUT_TYPES)),
+        sumBy(rows, (r) => pickAnyActionValue(r.actions, ADD_TO_CART_TYPES))
+      ),
+  },
+  {
+    key: "ic_to_pi_rate",
+    label: "IC to PI %",
+    group: "Funnel",
+    format: "percent",
+    fields: ["actions"],
+    extract: (r) => safePercent(pickAnyActionValue(r.actions, ADD_PAYMENT_INFO_TYPES), pickAnyActionValue(r.actions, INITIATE_CHECKOUT_TYPES)),
+    aggregate: (rows) =>
+      safePercent(
+        sumBy(rows, (r) => pickAnyActionValue(r.actions, ADD_PAYMENT_INFO_TYPES)),
+        sumBy(rows, (r) => pickAnyActionValue(r.actions, INITIATE_CHECKOUT_TYPES))
+      ),
+  },
+  {
     key: "ic_to_purchase_rate",
     label: "IC to Pur %",
     group: "Funnel",
