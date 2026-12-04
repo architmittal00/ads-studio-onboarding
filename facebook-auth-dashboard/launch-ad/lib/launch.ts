@@ -238,7 +238,40 @@ export function hasStoryMedia(ad: FormState['ad']): boolean {
  * all the copy go in asset_feed_spec, each media carries a label, and one rule sends the Stories / Reels media to
  * those placements while a second, lower-priority rule shows the main media everywhere else.
  */
-export function placementCreativeParams(form: FormState) {
+/** The text versions of an ad: the main one first, then the extra ones that have a primary text. */
+export function textVersions(ad: FormState['ad']): { message: string; headline: string; description: string }[] {
+  const all = [{ message: ad.message, headline: ad.headline, description: ad.description }, ...(ad.extraTexts || []).filter((t) => t.message.trim())];
+  return all.filter((t, i) => all.findIndex((x) => x.message.trim() === t.message.trim()) === i);
+}
+export const hasVariants = (ad: FormState['ad']) => ad.kind === 'UPLOAD' && textVersions(ad).length > 1;
+
+/** Meta's lists of alternatives: each distinct non-empty text once. */
+function textLists(ad: FormState['ad'], withVariants: boolean) {
+  const v = withVariants ? textVersions(ad) : [{ message: ad.message, headline: ad.headline, description: ad.description }];
+  const uniq = (xs: string[]) => xs.map((x) => x.trim()).filter((x, i, a) => x && a.indexOf(x) === i).map((text) => ({ text }));
+  return { bodies: uniq(v.map((t) => t.message)), titles: uniq(v.map((t) => t.headline)), descriptions: uniq(v.map((t) => t.description)) };
+}
+
+/** One image or video with several text versions: Meta tries the combinations and favours what works. */
+export function variantCreativeParams(form: FormState) {
+  const ad = form.ad;
+  const urlTags = buildUrlTags(ad.urlTags || {});
+  const t = textLists(ad, true);
+  const feed: any = {
+    ...(ad.videoId ? { videos: [{ video_id: ad.videoId, thumbnail_hash: ad.imageHash }] } : { images: [{ hash: ad.imageHash }] }),
+    bodies: t.bodies,
+    link_urls: [{ website_url: ad.link.trim() }],
+    call_to_action_types: [ad.cta],
+    ad_formats: [ad.videoId ? 'SINGLE_VIDEO' : 'SINGLE_IMAGE'],
+  };
+  if (t.titles.length) feed.titles = t.titles;
+  if (t.descriptions.length) feed.descriptions = t.descriptions;
+  const story: any = { page_id: ad.pageId };
+  if (ad.instagramUserId) story.instagram_user_id = ad.instagramUserId;
+  return { name: `${ad.name.trim() || form.adset.name.trim()} - Creative`, object_story_spec: story, asset_feed_spec: feed, ...(urlTags ? { url_tags: urlTags } : {}) };
+}
+
+export function placementCreativeParams(form: FormState, withVariants = true) {
   const ad = form.ad;
   const urlTags = buildUrlTags(ad.urlTags || {});
   const MAIN = 'main_media';
@@ -269,7 +302,7 @@ export function placementCreativeParams(form: FormState) {
   const feed: any = {
     ...(images.length ? { images } : {}),
     ...(videos.length ? { videos } : {}),
-    bodies: [{ text: ad.message }],
+    bodies: textLists(ad, withVariants).bodies,
     link_urls: [{ website_url: ad.link.trim() }],
     call_to_action_types: [ad.cta],
     ad_formats: [images.length && videos.length ? 'AUTOMATIC_FORMAT' : videos.length ? 'SINGLE_VIDEO' : 'SINGLE_IMAGE'],
@@ -278,8 +311,9 @@ export function placementCreativeParams(form: FormState) {
       { customization_spec: { publisher_platforms: platforms }, ...labelOf(baseMedia.video, MAIN), priority: 2 },
     ],
   };
-  if (ad.headline.trim()) feed.titles = [{ text: ad.headline }];
-  if (ad.description.trim()) feed.descriptions = [{ text: ad.description }];
+  const lists = textLists(ad, withVariants);
+  if (lists.titles.length) feed.titles = lists.titles;
+  if (lists.descriptions.length) feed.descriptions = lists.descriptions;
   const story: any = { page_id: ad.pageId };
   if (ad.instagramUserId) story.instagram_user_id = ad.instagramUserId;
   const name = `${ad.name.trim() || form.adset.name.trim()} - Creative`;
@@ -291,12 +325,25 @@ export function placementCreativeParams(form: FormState) {
  * creative; if Meta rejects that, the ad is still created from the main media alone and the result says so.
  */
 async function createStandardCreative(act: string, token: string, form: FormState, result: LaunchResult): Promise<{ id: string }> {
-  if (hasStoryMedia(form.ad)) {
+  const separate = hasStoryMedia(form.ad);
+  const several = hasVariants(form.ad);
+  const reason = (e: unknown) => String(e instanceof GraphError ? e.meta.message : (e as Error).message).slice(0, 200);
+  if (separate || several) {
     try {
-      return await graph.post<{ id: string }>(`${act}/adcreatives`, token, placementCreativeParams(form));
+      return await graph.post<{ id: string }>(`${act}/adcreatives`, token, separate ? placementCreativeParams(form) : variantCreativeParams(form));
     } catch (e) {
-      const why = e instanceof GraphError ? e.meta.message : (e as Error).message;
-      result.warning = `Meta didn't accept separate media for Stories and Reels (${String(why).slice(0, 200)}), so this ad uses your main image or video in every placement. You can add the Stories / Reels version in Ads Manager.`;
+      const why = reason(e);
+      // Several text versions together with separate Stories / Reels media: if that was refused, keep the media and drop the extra versions.
+      if (separate && several) {
+        try {
+          const kept = await graph.post<{ id: string }>(`${act}/adcreatives`, token, placementCreativeParams(form, false));
+          result.warning = `Meta didn't accept several text versions (${why}), so this ad uses the first version only. You can add the others in Ads Manager.`;
+          return kept;
+        } catch { /* the media itself is the problem: fall through to the main media alone */ }
+      }
+      result.warning = separate
+        ? `Meta didn't accept separate media for Stories and Reels (${why}), so this ad uses your main image or video in every placement. You can add the Stories / Reels version in Ads Manager.`
+        : `Meta didn't accept several text versions (${why}), so this ad uses the first version only. You can add the others in Ads Manager.`;
     }
   }
   return graph.post<{ id: string }>(`${act}/adcreatives`, token, standardCreativeParams(form));

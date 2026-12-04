@@ -22,6 +22,8 @@ function Media({ item, fit = 'cover' }: { item: Item; fit?: 'cover' | 'contain' 
 export default function BulkAdPreview({ ads, startId, pageName, igName, onClose }: { ads: BulkAd[]; startId: string; pageName: string; igName: string; onClose: () => void }) {
   const [id, setId] = useState(startId);
   const [tab, setTab] = useState<'FEED' | 'STORIES'>('FEED');
+  const [verNo, setVerNo] = useState(0);
+  useEffect(() => { setVerNo(0); }, [id]);
   const i = Math.max(0, ads.findIndex((a) => a.id === id));
   const ad = ads[i];
   useEffect(() => {
@@ -35,7 +37,8 @@ export default function BulkAdPreview({ ads, startId, pageName, igName, onClose 
   }, [i, ads, onClose]);
   if (!ad) return null;
 
-  const c = ad.copy;
+  const shown = verNo > 0 && ad.extras[verNo - 1] ? ad.extras[verNo - 1] : ad.copy;
+  const c = { ...ad.copy, message: shown.message, headline: shown.headline, description: shown.description };
   const cta = CTAS.find((x) => x.key === c.cta)?.label || 'Shop now';
   const domain = c.link.replace(/^https?:\/\//, '').split('/')[0].toUpperCase() || 'YOURSTORE.COM';
   const storyItem = ad.story || ad.main;
@@ -48,8 +51,8 @@ export default function BulkAdPreview({ ads, startId, pageName, igName, onClose 
         <div className="bp-bar">
           <div className="bp-title"><b>{ad.name || 'Untitled ad'}</b><span className="hint" style={{ margin: 0 }}>{i + 1} of {ads.length}</span></div>
           <div className="bp-nav">
-            <button type="button" className="icon-btn bordered" disabled={i === 0} onClick={() => setId(ads[i - 1].id)} aria-label="Previous ad"><ChevronLeft size={15} /></button>
-            <button type="button" className="icon-btn bordered" disabled={i === ads.length - 1} onClick={() => setId(ads[i + 1].id)} aria-label="Next ad"><ChevronRight size={15} /></button>
+            <button type="button" className="icon-btn bordered" disabled={i === 0} onClick={() => { setId(ads[i - 1].id); setVerNo(0); }} aria-label="Previous ad"><ChevronLeft size={15} /></button>
+            <button type="button" className="icon-btn bordered" disabled={i === ads.length - 1} onClick={() => { setId(ads[i + 1].id); setVerNo(0); }} aria-label="Next ad"><ChevronRight size={15} /></button>
             <button type="button" className="icon-btn bordered" onClick={onClose} aria-label="Close preview"><X size={15} /></button>
           </div>
         </div>
@@ -57,6 +60,11 @@ export default function BulkAdPreview({ ads, startId, pageName, igName, onClose 
           <button type="button" role="tab" aria-selected={tab === 'FEED'} className={tab === 'FEED' ? 'on' : ''} onClick={() => setTab('FEED')}>Feed</button>
           <button type="button" role="tab" aria-selected={tab === 'STORIES'} className={tab === 'STORIES' ? 'on' : ''} onClick={() => setTab('STORIES')}>Stories and Reels</button>
         </div>
+        {ad.extras.length ? (
+          <div className="bulk-versions" role="tablist" aria-label="Text versions" style={{ marginBottom: 8 }}>
+            {[0, ...ad.extras.map((_, k) => k + 1)].map((n) => <button key={n} type="button" role="tab" aria-selected={verNo === n} className={verNo === n ? 'on' : ''} onClick={() => setVerNo(n)}>Version {n + 1}</button>)}
+          </div>
+        ) : null}
         {tab === 'FEED' ? (
           <div className="preview bp-feed">
             <div className="preview-head"><div className="pg">{(pageName || 'P').slice(0, 1)}</div><div><div className="n">{pageName || 'Your Page'}</div><div className="s">Sponsored</div></div></div>

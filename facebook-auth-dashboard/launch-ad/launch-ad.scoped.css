@@ -768,6 +768,12 @@
 .la-root .bulk-ai-note { margin: 0; color: var(--la-warn); }
 .la-root .bulk-result { padding: 8px 11px; }
 .la-root .bulk-bar { position: sticky; bottom: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding: 12px 16px; background: var(--la-bg); border: 1px solid var(--la-card-line); border-radius: 14px; box-shadow: 0 -6px 24px rgba(0, 0, 0, .12); }
+.la-root .bulk-versions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.la-root .bulk-versions button:not(.btn-link) { border: 1px solid var(--la-card-line); background: var(--la-card); color: var(--la-muted); border-radius: 999px; padding: 3px 11px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.la-root .bulk-versions button.on { background: var(--la-coral); border-color: var(--la-coral); color: #fff; }
+.la-root .bulk-versions button.add { border-style: dashed; }
+.la-root .bulk-ver-note { margin: 0 0 0 4px; }
+.la-root .bulk-auto-ai { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--la-ink); cursor: pointer; }
 .la-root .bulk-bar-text { font-size: 13.5px; color: var(--la-ink); }
 /* The launch pop-up and the preview */
 .la-root .bulk-modal, .la-root .bp-modal { background: var(--la-bg); color: var(--la-ink); border: 1px solid var(--la-card-line); border-radius: 16px; box-shadow: 0 24px 60px rgba(0, 0, 0, .3); width: 100%; max-height: calc(100vh - 40px); display: flex; flex-direction: column; padding: 20px; }

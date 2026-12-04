@@ -2,10 +2,9 @@
 import { Check, ChevronLeft, Copy as CopyIcon, Eye, FolderOpen, RefreshCw, Rocket, Smartphone, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAiStatus } from '@/launch-ad/lib/ai-client';
-import type { CopyResult } from '@/launch-ad/lib/ai-types';
 import { COPY_LIMITS } from '@/launch-ad/lib/ai-types';
-import { type BulkAd, type Copy, EMPTY_COPY, adNeeds, adReady, addFiles, clearDraft, launchAds, loadDraft, patchAd, patchDraft, rememberSite, removeAds, removeStory, setCopy, setStoryFile, uploadItem, useDraft } from '@/launch-ad/lib/bulk-store';
-import { apiGet, apiPost, errorText } from '@/launch-ad/lib/client-api';
+import { type BulkAd, type Copy, type Version, EMPTY_COPY, MAX_VERSIONS, adNeeds, adReady, addExtra, addFiles, clearDraft, launchAds, loadDraft, patchAd, patchDraft, rememberSite, removeAds, removeExtra, removeStory, setCopy, setExtra, setStoryFile, uploadItem, useDraft, writeAdCopy } from '@/launch-ad/lib/bulk-store';
+import { apiGet, errorText } from '@/launch-ad/lib/client-api';
 import { CTAS } from '@/launch-ad/lib/constants';
 import { driveConfigured, pickManyFromDrive } from '@/launch-ad/lib/google-drive';
 import { useAsync, useLaunchAccounts } from '@/launch-ad/lib/hooks';
@@ -20,6 +19,7 @@ import { Field, Loading, SearchSelect, Segmented, Select, TextInput, Toggle } fr
 
 interface Page { id: string; name: string; website?: string; instagram_business_account?: { id: string; username?: string } }
 
+const AUTO_AI_KEY = 'bulk-launch:auto-ai';
 const DRIVE_TYPES = 'image/jpeg,image/png,video/mp4,video/quicktime';
 const ACCEPT = 'image/jpeg,image/png,video/mp4,video/quicktime';
 const kb = (n: number) => (n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -119,28 +119,27 @@ export default function BulkLaunchApp() {
     setAll(EMPTY_COPY); setAllOpen(false);
   };
 
-  const writeWithAi = async (a: BulkAd) => {
-    const m = a.main.media;
-    if (!m || !account) return;
-    patchAd(accountId, a.id, { aiBusy: true, aiNote: '' });
-    try {
-      const r = await apiPost<CopyResult>('ai-copy', {
-        accountId: account.id, kind: m.videoId ? 'VIDEO' : 'IMAGE', imageHash: m.imageHash, videoId: m.videoId,
-        pageName: page?.name || '', link: a.copy.link.trim(), cta: CTAS.find((c) => c.key === a.copy.cta)?.label || '', language: 'EN', offer,
-        draft: { message: a.copy.message, headline: a.copy.headline, description: a.copy.description },
-      });
-      setCopy(accountId, a.id, { message: r.copy.primary_text, headline: r.copy.headline, description: r.copy.description });
-      patchAd(accountId, a.id, { aiBusy: false, aiNote: r.copy.warnings?.length ? r.copy.warnings.join(' ') : '' });
-    } catch (e) {
-      patchAd(accountId, a.id, { aiBusy: false, aiNote: errorText(e) });
-    }
-  };
-  const writeAll = async () => {
+  // The AI writes three versions of every ad's text as soon as its file is ready, unless switched off. It only does this once per
+  // ad and only for an ad with no text yet, so it never overwrites what a person wrote.
+  const [autoAi, setAutoAi] = useState(true);
+  useEffect(() => { try { if (localStorage.getItem(AUTO_AI_KEY) === 'off') setAutoAi(false); } catch { /* optional */ } }, []);
+  const changeAutoAi = (on: boolean) => { setAutoAi(on); try { localStorage.setItem(AUTO_AI_KEY, on ? 'on' : 'off'); } catch { /* optional */ } };
+  const aiContext = { brand: page?.name || account?.name || '', offer };
+  const aiContextRef = useRef(aiContext);
+  aiContextRef.current = aiContext;
+  useEffect(() => {
+    if (!aiOn || !autoAi || !draft.loaded) return;
+    ads.forEach((a) => {
+      if (a.main.phase === 'ready' && !a.aiTried && !a.aiBusy && !a.copy.message.trim() && a.launch === 'idle') void writeAdCopy(accountId, a.id, aiContextRef.current);
+    });
+  }, [ads, aiOn, autoAi, draft.loaded, accountId]);
+  const writeWithAi = (a: BulkAd) => void writeAdCopy(accountId, a.id, aiContext);
+  const writeAll = () => {
     const todo = ads.filter((a) => a.main.phase === 'ready' && a.launch !== 'done');
     track('bulk_ads_ai_write_all', { count: todo.length });
-    let next = 0;
-    await Promise.all(Array.from({ length: Math.min(2, todo.length) }, async () => { while (next < todo.length) await writeWithAi(todo[next++]); }));
+    todo.forEach((a) => void writeAdCopy(accountId, a.id, aiContext));
   };
+  const [ver, setVer] = useState<Record<string, number>>({});
 
   return (
     <div className="content wide">
@@ -187,7 +186,8 @@ export default function BulkLaunchApp() {
                 <span className="hint bulk-counts">{ads.length} {ads.length === 1 ? 'ad' : 'ads'}{working ? ` · ${working} uploading` : ''}{failed ? ` · ${failed} failed` : ''}{launched ? ` · ${launched} launched` : ''}</span>
                 <span className="bulk-head-actions">
                   <button type="button" className="btn-ghost sm" aria-expanded={allOpen} onClick={() => { setAllOpen(!allOpen); setApplied(''); }}><CopyIcon size={13} /> Fill the same details in every ad</button>
-                  {aiOn ? <button type="button" className="btn-ghost sm" disabled={!ads.some((a) => a.main.phase === 'ready') || ads.some((a) => a.aiBusy)} onClick={() => void writeAll()}><Sparkles size={13} /> Write text with AI for all</button> : null}
+                  {aiOn ? <button type="button" className="btn-ghost sm" disabled={!ads.some((a) => a.main.phase === 'ready') || ads.some((a) => a.aiBusy)} onClick={writeAll}><Sparkles size={13} /> Write 3 versions with AI for all</button> : null}
+                  {aiOn ? <label className="bulk-auto-ai" title="Write three versions of each ad's text as soon as its file is ready"><input type="checkbox" checked={autoAi} onChange={(e) => changeAutoAi(e.target.checked)} /> Write text with AI automatically</label> : null}
                   <button type="button" className="btn-ghost sm" disabled={busy} onClick={() => { if (confirmClear()) clearDraft(accountId); }}><X size={13} /> Clear all</button>
                 </span>
               </div>
@@ -220,6 +220,9 @@ export default function BulkLaunchApp() {
               <div className="bulk-list">
                 {ads.map((a) => {
                   const c = a.copy;
+                  const v = Math.min(ver[a.id] ?? 0, a.extras.length);
+                  const t = v === 0 ? c : a.extras[v - 1];
+                  const setText = (p: Partial<Version>) => (v === 0 ? setCopy(accountId, a.id, p) : setExtra(accountId, a.id, v - 1, p));
                   const needs = adNeeds(a);
                   const locked = busy || a.launch === 'launching' || a.launch === 'done';
                   const editable = (a.main.phase === 'ready' || a.main.phase === 'processing') && !a.story?.error;
@@ -250,10 +253,18 @@ export default function BulkLaunchApp() {
                         </div>
                         {editable ? (
                           <>
-                            <textarea className="input" rows={2} disabled={locked} value={c.message} onChange={(e) => setCopy(accountId, a.id, { message: e.target.value })} placeholder="Primary text" aria-label="Primary text" />
+                            <div className="bulk-versions" role="tablist" aria-label="Text versions">
+                              {[0, ...a.extras.map((_, k) => k + 1)].map((n) => (
+                                <button key={n} type="button" role="tab" aria-selected={v === n} className={v === n ? 'on' : ''} onClick={() => setVer({ ...ver, [a.id]: n })}>Version {n + 1}</button>
+                              ))}
+                              {a.extras.length + 1 < MAX_VERSIONS ? <button type="button" className="add" disabled={locked} onClick={() => { addExtra(accountId, a.id); setVer({ ...ver, [a.id]: a.extras.length + 1 }); }}>+ Add version</button> : null}
+                              {v > 0 ? <button type="button" className="btn-link" disabled={locked} onClick={() => { removeExtra(accountId, a.id, v - 1); setVer({ ...ver, [a.id]: 0 }); }}>Remove this version</button> : null}
+                              {a.extras.some((x) => x.message.trim()) ? <span className="hint bulk-ver-note">{1 + a.extras.filter((x) => x.message.trim()).length} versions go to Meta, which tests them against each other.</span> : null}
+                            </div>
+                            <textarea className="input" rows={2} disabled={locked} value={t.message} onChange={(e) => setText({ message: e.target.value })} placeholder="Primary text" aria-label="Primary text" />
                             <div className="row bulk-two">
-                              <TextInput value={c.headline} disabled={locked} onChange={(e) => setCopy(accountId, a.id, { headline: e.target.value })} placeholder="Headline" aria-label="Headline" />
-                              <TextInput value={c.description} disabled={locked} onChange={(e) => setCopy(accountId, a.id, { description: e.target.value })} placeholder="Description" aria-label="Description" />
+                              <TextInput value={t.headline} disabled={locked} onChange={(e) => setText({ headline: e.target.value })} placeholder="Headline" aria-label="Headline" />
+                              <TextInput value={t.description} disabled={locked} onChange={(e) => setText({ description: e.target.value })} placeholder="Description" aria-label="Description" />
                             </div>
                             <div className="bulk-link">
                               <Select value={c.cta} disabled={locked} onChange={(v) => setCopy(accountId, a.id, { cta: v })} ariaLabel="Call to action" options={CTAS} />
@@ -261,7 +272,7 @@ export default function BulkLaunchApp() {
                             </div>
                             <div className="bulk-actions">
                               <button type="button" className="btn-ghost sm" onClick={() => setPreview(a.id)}><Eye size={13} /> Preview</button>
-                              {aiOn ? <button type="button" className="btn-ghost sm" disabled={locked || a.main.phase !== 'ready' || a.aiBusy} onClick={() => void writeWithAi(a)}>{a.aiBusy ? <><span className="spinner" /> Writing…</> : <><Sparkles size={13} /> Write with AI</>}</button> : null}
+                              {aiOn ? <button type="button" className="btn-ghost sm" disabled={locked || a.main.phase !== 'ready' || a.aiBusy} onClick={() => void writeWithAi(a)}>{a.aiBusy ? <><span className="spinner" /> Writing 3 versions…</> : <><Sparkles size={13} /> Write 3 versions with AI</>}</button> : null}
                               {a.story ? (
                                 <button type="button" className="btn-link" disabled={locked} onClick={() => removeStory(accountId, a.id)}>Remove Stories version</button>
                               ) : (

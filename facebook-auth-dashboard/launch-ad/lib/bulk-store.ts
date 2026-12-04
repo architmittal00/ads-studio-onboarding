@@ -1,6 +1,8 @@
 'use client';
 import { useSyncExternalStore } from 'react';
+import type { CopyResult } from './ai-types';
 import { apiGet, apiPost, errorText } from './client-api';
+import { CTAS } from './constants';
 import { adFirstForm } from './form';
 import { type Ratio, type UploadedMedia, closestRatio, measure, refuseFile, uploadMedia } from './media-upload';
 import type { AdsetLite, FormState, LaunchResult } from './types';
@@ -12,6 +14,9 @@ import type { AdsetLite, FormState, LaunchResult } from './types';
 
 export type Copy = { message: string; headline: string; description: string; link: string; cta: string };
 export const EMPTY_COPY: Copy = { message: '', headline: '', description: '', link: '', cta: '' };
+/** An extra text version: the same ad, a different way of saying it. Sent to Meta together with the first (`copy`). */
+export type Version = { message: string; headline: string; description: string };
+export const MAX_VERSIONS = 3;
 
 export interface Item {
   id: string;
@@ -39,7 +44,11 @@ export interface BulkAd {
   /** An optional vertical 9:16 version for Stories and Reels */
   story: Item | null;
   copy: Copy;
+  /** Text versions 2 and 3 (the website and button are shared with the first) */
+  extras: Version[];
   aiBusy: boolean;
+  /** The AI has been asked for this ad's text (automatically, once, so it never overwrites what a person writes later) */
+  aiTried: boolean;
   aiNote: string;
   selected: boolean;
   launch: 'idle' | 'launching' | 'done' | 'failed';
@@ -77,6 +86,9 @@ function update(acct: string, fn: (d: Draft) => Draft) {
 const mapAd = (acct: string, adId: string, fn: (a: BulkAd) => BulkAd) => update(acct, (d) => ({ ...d, ads: d.ads.map((a) => (a.id === adId ? fn(a) : a)) }));
 export const patchAd = (acct: string, adId: string, p: Partial<BulkAd>) => mapAd(acct, adId, (a) => ({ ...a, ...p }));
 export const setCopy = (acct: string, adId: string, p: Partial<Copy>) => mapAd(acct, adId, (a) => ({ ...a, copy: { ...a.copy, ...p } }));
+export const setExtra = (acct: string, adId: string, i: number, p: Partial<Version>) => mapAd(acct, adId, (a) => ({ ...a, extras: a.extras.map((x, k) => (k === i ? { ...x, ...p } : x)) }));
+export const addExtra = (acct: string, adId: string) => mapAd(acct, adId, (a) => (a.extras.length + 1 >= MAX_VERSIONS ? a : { ...a, extras: [...a.extras, { message: '', headline: '', description: '' }] }));
+export const removeExtra = (acct: string, adId: string, i: number) => mapAd(acct, adId, (a) => ({ ...a, extras: a.extras.filter((_, k) => k !== i) }));
 export const patchDraft = (acct: string, p: Partial<Draft>) => update(acct, (d) => ({ ...d, ...p }));
 function patchItem(acct: string, itemId: string, p: Partial<Item>) {
   update(acct, (d) => ({ ...d, ads: d.ads.map((a) => (a.main.id === itemId ? { ...a, main: { ...a.main, ...p } } : a.story?.id === itemId ? { ...a, story: { ...a.story, ...p } } : a)) }));
@@ -118,7 +130,7 @@ function persistSoon(acct: string) {
   timers.set(acct, setTimeout(() => {
     const d = state.drafts[acct];
     if (!d?.loaded) return;
-    const keep = d.ads.filter((a) => a.launch !== 'done').map((a) => ({ ...a, selected: a.selected, aiBusy: false, launch: 'idle' as const, launchNote: '', main: strip(a.main), story: a.story ? strip(a.story) : null }));
+    const keep = d.ads.filter((a) => a.launch !== 'done').map((a) => ({ ...a, selected: a.selected, aiBusy: false, aiTried: a.aiBusy ? false : a.aiTried, launch: 'idle' as const, launchNote: '', main: strip(a.main), story: a.story ? strip(a.story) : null }));
     const saved: Saved = { ads: keep, notes: [], offer: d.offer, pageId: d.pageId, useIg: d.useIg, savedAt: Date.now() };
     void (keep.length || d.pageId ? idb('readwrite', (s) => s.put(saved, acct)) : idb('readwrite', (s) => s.delete(acct)));
   }, 600));
@@ -134,7 +146,7 @@ export async function loadDraft(acct: string) {
   update(acct, (d) => {
     if (d.loaded) return d;
     const fresh = d.ads.map((a) => a.id);
-    const restored = (saved?.ads || []).filter((a) => !fresh.includes(a.id));
+    const restored = (saved?.ads || []).filter((a) => !fresh.includes(a.id)).map((a) => ({ ...a, extras: a.extras ?? [], aiTried: a.aiTried ?? false }));
     return { ...d, loaded: true, ads: [...restored, ...d.ads], offer: d.offer || saved?.offer || '', pageId: d.pageId || saved?.pageId || '', useIg: saved ? saved.useIg : d.useIg };
   });
   ensurePoller();
@@ -223,7 +235,7 @@ export async function addFiles(acct: string, files: File[], defaultSite = '') {
   let paired = 0;
   const make = (main: Item, story: Item | null): BulkAd => ({
     id: nid('a'), name: stem(main.fileName).replace(SIZE_WORDS, '').trim() || stem(main.fileName), main, story,
-    copy: { ...EMPTY_COPY, cta: 'SHOP_NOW', link }, aiBusy: false, aiNote: '', selected: false, launch: 'idle', launchNote: '',
+    copy: { ...EMPTY_COPY, cta: 'SHOP_NOW', link }, extras: [], aiBusy: false, aiTried: false, aiNote: '', selected: false, launch: 'idle', launchNote: '',
   });
   for (const g of Array.from(groups.values())) {
     const v = g.filter(isVertical); const other = g.filter((i) => !isVertical(i));
@@ -252,6 +264,43 @@ export async function setStoryFile(acct: string, adId: string, file: File) {
 export const removeStory = (acct: string, adId: string) => mapAd(acct, adId, (a) => ({ ...a, story: null }));
 export const removeAds = (acct: string, ids: string[]) => update(acct, (d) => ({ ...d, ads: d.ads.filter((a) => !ids.includes(a.id)) }));
 export const clearDraft = (acct: string) => update(acct, (d) => ({ ...d, ads: [], notes: [], run: null }));
+
+// ── Writing the text with AI ──
+const AI_AT_ONCE = 2;
+let aiRunning = 0;
+const aiWaiting: (() => void)[] = [];
+async function aiSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (aiRunning >= AI_AT_ONCE) await new Promise<void>((r) => aiWaiting.push(r));
+  aiRunning++;
+  try { return await fn(); } finally { aiRunning--; aiWaiting.shift()?.(); }
+}
+
+export interface AiContext { brand: string; offer: string }
+
+/** Asks the AI for three different versions of an ad's text from its image or video. The first goes in the ad's own boxes, the others become versions 2 and 3. */
+export async function writeAdCopy(acct: string, adId: string, ctx: AiContext) {
+  const a = state.drafts[acct]?.ads.find((x) => x.id === adId);
+  const m = a?.main.media;
+  if (!a || !m || a.aiBusy) return;
+  patchAd(acct, adId, { aiBusy: true, aiTried: true, aiNote: '' });
+  try {
+    const r = await aiSlot(() => apiPost<CopyResult>('ai-copy', {
+      accountId: acct, kind: m.videoId ? 'VIDEO' : 'IMAGE', imageHash: m.imageHash, videoId: m.videoId, versions: MAX_VERSIONS,
+      pageName: ctx.brand, link: a.copy.link.trim(), cta: CTAS.find((c) => c.key === a.copy.cta)?.label || '', language: 'EN', offer: ctx.offer,
+      draft: { message: a.copy.message, headline: a.copy.headline, description: a.copy.description },
+    }));
+    const all = r.copies?.length ? r.copies : [r.copy];
+    mapAd(acct, adId, (x) => ({
+      ...x,
+      copy: { ...x.copy, message: all[0].primary_text, headline: all[0].headline, description: all[0].description },
+      extras: all.slice(1, MAX_VERSIONS).map((o) => ({ message: o.primary_text, headline: o.headline, description: o.description })),
+      aiBusy: false,
+      aiNote: all.map((o, i) => (o.warnings?.length ? `${all.length > 1 ? `Version ${i + 1}: ` : ''}${o.warnings.join(' ')}` : '')).filter(Boolean).join(' '),
+    }));
+  } catch (e) {
+    patchAd(acct, adId, { aiBusy: false, aiNote: errorText(e) });
+  }
+}
 
 // ── What an ad still needs ──
 export const validUrl = (u: string) => /^https?:\/\/\S+\.\S+/.test(u.trim());
@@ -284,6 +333,7 @@ function formFor(a: BulkAd, pageId: string, igId: string): FormState {
       imageHash: m.imageHash, imageName: m.imageName, videoId: m.videoId, videoStatus: m.videoId ? 'ready' : '', ratio: a.main.ratio,
       storyImageHash: s?.imageHash || '', storyImageName: s?.imageName || '', storyVideoId: s?.videoId || '', storyVideoStatus: s?.videoId ? 'ready' : '', storyRatio: '9:16',
       message: a.copy.message, headline: a.copy.headline, description: a.copy.description, cta: a.copy.cta, link: a.copy.link.trim(),
+      extraTexts: a.extras.filter((x) => x.message.trim()),
     },
   };
 }
