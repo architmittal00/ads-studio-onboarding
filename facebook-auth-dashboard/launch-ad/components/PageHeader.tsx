@@ -27,7 +27,8 @@ export function presetRange(preset: string, timeZone?: string): Range {
 
 export default function PageHeader({ title, sub, children, action }: { title: string; sub: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+    // Stays at the top while the page scrolls, so the selected ad account is always visible.
+    <div className="la-sticky-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
       <div>
         <h1 className={styles.h1} style={{ margin: 0 }}>{title}</h1>
         <p className={styles.sub} style={{ marginTop: 6, marginBottom: 6 }}>{sub}</p>

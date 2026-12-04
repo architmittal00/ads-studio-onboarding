@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### The page header with the ad account stays in view while scrolling (2026-12-04)
+`PageHeader` (title, ad account pill, and on Catalog Ads the date range / refresh) is now sticky at the top (`.la-sticky-head` in `launch-ad.scoped.css`: solid page background, light shadow underneath), so the selected ad account is visible on Launch Ad, Bulk Launch Ads and Catalog Ads however far the page is scrolled. Checked on Bulk Launch Ads with five ads scrolled well down (fake Meta); typecheck. **Not checked:** dark theme and Catalog Ads' taller header by eye.
+
 ### Launch Ad, Bulk Launch Ads and Catalog Ads share the remembered ad account (2026-12-04)
 These three screens each started on the first ad account. They now use the app's one shared selection (`selectedAccountId` in `AccountProvider`, remembered on the device as `fb-dashboard:last-account-id`, the same one the dashboard / reports use) through the new `useLaunchAccountId` in `launch-ad/lib/hooks.ts`: picking an account on any of them (or elsewhere) is what the others open on, also after a reload; if that account is gone or the list hasn't loaded, the first one is used. Switching still clears the account-bound parts of the ad / bulk list as before. Checked with two fake accounts: picked the second on Launch Ad, Bulk opened on it (in-app navigation and a full reload); typecheck.
 
