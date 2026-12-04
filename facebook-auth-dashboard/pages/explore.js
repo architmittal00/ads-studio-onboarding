@@ -1,4 +1,5 @@
 import { responseError, readApiResponse, fetchWithTimeout } from "@/lib/fetchJson";
+import { DEFAULT_VIEW_METRIC_KEYS } from "@/lib/defaultViewMetrics";
 import Head from "next/head";
 import dynamic from "next/dynamic";
 import { getServerSession } from "next-auth/next";
@@ -316,7 +317,8 @@ function createBlankView(seedAccountId = "") {
     level: "account",
     breakdownGroup: "none",
     timeIncrement: "",
-    metricKeys: ["spend", "impressions", "clicks", "ctr"],
+    // A new tab starts with the standard funnel set (lib/defaultViewMetrics.js); a saved view keeps its own.
+    metricKeys: [...DEFAULT_VIEW_METRIC_KEYS],
     // See REPORT_METRIC_KEYS: report-style table columns and a plain-number CSV.
     reportFormat: false,
     compareToPrevious: false,
