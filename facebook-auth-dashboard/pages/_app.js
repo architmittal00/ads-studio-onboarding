@@ -6,7 +6,6 @@ import Script from "next/script";
 import { SessionProvider, useSession } from "next-auth/react";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import { AccountProvider } from "@/components/AccountProvider";
-import ApiLogsFab from "@/components/ApiLogsFab";
 import { getThemePreference } from "@/lib/clientStorage";
 import { sweepAllKnownCaches } from "@/lib/clientCache";
 import { CLARITY_PROJECT_ID, identifyClarityUser } from "@/lib/clarity";
@@ -182,7 +181,6 @@ export default function App({
           <UserViewsSync>
             <Component {...pageProps} />
           </UserViewsSync>
-          <ApiLogsFab />
         </main>
       </AccountProvider>
     </SessionProvider>
