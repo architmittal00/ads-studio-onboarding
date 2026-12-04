@@ -1,4 +1,5 @@
 import { graphGet } from "./facebookGraph";
+import { SUPPORTED_CLASSES } from "./detailedTargeting";
 
 // Centralizes Meta ad-interest search — previously inlined as a single-pick
 // helper in campaignLaunch.js (resolveInterestId), now also backing the live
@@ -6,6 +7,15 @@ import { graphGet } from "./facebookGraph";
 // which need the full result set, not just one chosen id.
 export async function searchAdInterests(token, query, { limit = 25 } = {}) {
   return searchTargeting(token, "adinterest", query, { limit });
+}
+
+// Meta's own Detailed Targeting search (what Ads Manager's box uses): one query across interests, behaviors and demographics.
+// Returns only the kinds this app can put into an ad set (lib/detailedTargeting.js).
+export async function searchDetailedTargeting(token, accountId, query, { limit = 30 } = {}) {
+  const id = String(accountId).replace(/^act_/, "");
+  if (!/^\d+$/.test(id)) throw new Error("Invalid ad account.");
+  const json = await graphGet(`/act_${id}/targetingsearch`, token, { q: query, limit });
+  return (json.data || []).filter((r) => SUPPORTED_CLASSES.includes(r.type));
 }
 
 // Meta's `/search` endpoint is one generic targeting-search primitive shared

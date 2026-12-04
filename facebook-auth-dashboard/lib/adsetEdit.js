@@ -1,5 +1,6 @@
 import { graphGet, graphPost } from "./facebookGraph";
 import { toMinorUnits, ATTRIBUTION_SPECS, buildGeoLocations } from "./campaignLaunch";
+import { readDetailedTargeting, replaceDetailedTargeting } from "./detailedTargeting";
 
 // Everything the ad set "View details" drawer shows and lets you change. Reads one ad set with all of its
 // own settings (and its campaign's, for context) and applies edits back. Targeting is edited by merging
@@ -62,7 +63,8 @@ function otherGeo(geo) {
 export function adsetFormFrom(adset, localeNames) {
   const t = adset.targeting || {};
   const genders = t.genders || [];
-  const interests = (t.flexible_spec || []).flatMap((s) => s.interests || []).map((i) => ({ id: i.id, name: i.name }));
+  // Interests, behaviors and demographics alike; each item says which kind it is.
+  const interests = readDetailedTargeting(t, { allGroups: true });
   const manual = !!t.publisher_platforms?.length;
   const floor = adset.bid_constraints?.roas_average_floor;
   return {
@@ -178,17 +180,8 @@ export function mergeTargeting(current, edits) {
     else delete t.locales;
   }
   if ("interests" in edits) {
-    const ints = (edits.interests || []).map((i) => ({ id: i.id, name: i.name }));
-    const spec = [...(t.flexible_spec || [])];
-    if (spec.length) {
-      const first = { ...spec[0] };
-      if (ints.length) first.interests = ints;
-      else delete first.interests;
-      if (Object.keys(first).length) spec[0] = first;
-      else spec.shift();
-    } else if (ints.length) spec.push({ interests: ints });
-    if (spec.length) t.flexible_spec = spec;
-    else delete t.flexible_spec;
+    // Detailed targeting of every kind we handle is replaced by the new list; other targeting stays as it was.
+    replaceDetailedTargeting(t, edits.interests || []);
   }
   if ("customAudiences" in edits) {
     if (edits.customAudiences?.length) t.custom_audiences = edits.customAudiences.map((a) => ({ id: a.id }));

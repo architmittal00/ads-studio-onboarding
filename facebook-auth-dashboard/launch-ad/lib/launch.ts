@@ -1,3 +1,4 @@
+import { applyDetailedTargeting } from '@/lib/detailedTargeting';
 import 'server-only';
 import { ATTRIBUTION, BID_STRATEGIES, buildUrlTags, catalogAudienceSpec, goalDef, toMinorUnits } from './constants';
 import { ALL_FB_POSITIONS, ALL_IG_POSITIONS } from './positions';
@@ -51,11 +52,7 @@ export function buildTargeting(form: FormState, ctx: FlowContext, saved?: any): 
     if (!t.targeting_automation) t.targeting_automation = { advantage_audience: 0 };
     // What was added next to the saved audience joins it: custom audiences, and interests into its first detailed targeting group.
     addAudienceOptions(t, a, true);
-    if (a.interests.length) {
-      const groups = Array.isArray(t.flexible_spec) && t.flexible_spec.length ? t.flexible_spec.map((g: any) => ({ ...g })) : [{}];
-      groups[0].interests = uniqueById([...(groups[0].interests || []), ...a.interests.map((i) => ({ id: i.id, name: i.name }))]);
-      t.flexible_spec = groups;
-    }
+    if (a.interests.length) applyDetailedTargeting(t, a.interests, { mergeInto: true });
   } else {
     t = {};
     t.geo_locations = geo(form);
@@ -66,13 +63,13 @@ export function buildTargeting(form: FormState, ctx: FlowContext, saved?: any): 
       t.targeting_automation = { advantage_audience: 1 };
       if (a.ageMax < 65) t.age_range = [a.ageMin, a.ageMax];
       if (a.gender !== 'ALL') t.genders = [a.gender === 'MALE' ? 1 : 2];
-      if (a.interests.length) t.flexible_spec = [{ interests: a.interests.map((i) => ({ id: i.id, name: i.name })) }];
+      if (a.interests.length) applyDetailedTargeting(t, a.interests);
       addAudienceOptions(t, a, false);
     } else {
       t.age_max = a.ageMax;
       if (a.gender !== 'ALL') t.genders = [a.gender === 'MALE' ? 1 : 2];
       if (a.audienceType === 'INTEREST') {
-        if (a.interests.length) t.flexible_spec = [{ interests: a.interests.map((i) => ({ id: i.id, name: i.name })) }];
+        if (a.interests.length) applyDetailedTargeting(t, a.interests);
         t.targeting_automation = { advantage_audience: 0 };
         addAudienceOptions(t, a, false);
       }

@@ -88,8 +88,10 @@ export function Chip({ label, onRemove }: { label: string; onRemove?: () => void
 }
 
 /** Async search box (locations, languages, interests) that adds chips. */
-export function TagSearch<T>({ type, placeholder, selected, onAdd, onRemove, getKey, getLabel, toItem, describe }: {
-  type: 'adgeolocation' | 'adlocale' | 'adinterest';
+export function TagSearch<T>({ type, account, placeholder, selected, onAdd, onRemove, getKey, getLabel, toItem, describe }: {
+  type: 'adgeolocation' | 'adlocale' | 'adinterest' | 'detailed';
+  /** The ad account (the detailed targeting search needs one) */
+  account?: string;
   placeholder: string;
   selected: T[];
   onAdd: (item: T) => void;
@@ -116,14 +118,14 @@ export function TagSearch<T>({ type, placeholder, selected, onAdd, onRemove, get
     const t = setTimeout(async () => {
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const data = await apiGet<any[]>('search', { type, q });
+        const data = await apiGet<any[]>('search', { type, q, account });
         setResults(data || []);
         setActive(0);
       } catch { setResults([]); }
       finally { setLoading(false); }
     }, 250);
     return () => clearTimeout(t);
-  }, [q, type]);
+  }, [q, type, account]);
 
   useEffect(() => {
     const close = (e: MouseEvent) => { if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false); };

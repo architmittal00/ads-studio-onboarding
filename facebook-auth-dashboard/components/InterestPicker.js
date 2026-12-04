@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import Loader from "./Loader";
+import { classLabel, itemKey } from "@/lib/detailedTargeting";
 import styles from "@/styles/Home.module.css";
 
 const compactNumber = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -22,7 +23,10 @@ function formatAudienceSize(lower, upper) {
 // user can browse everything the AI found rather than only whatever got
 // auto-filled. `suggestedLoading` shows a small inline loader here while
 // that background fetch is still in flight.
-export default function InterestPicker({ label, values, onChange, suggested, suggestedLoading }) {
+// With `accountId` it searches all of Meta's Detailed Targeting (interests, behaviors, demographics, life events…) like Ads Manager
+// does, and each pick remembers its kind (`type`); without it, interests only (the Strategy flow).
+export default function InterestPicker({ label, values, onChange, suggested, suggestedLoading, accountId }) {
+  const detailed = !!accountId;
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
   const [open, setOpen] = useState(false);
@@ -45,7 +49,7 @@ export default function InterestPicker({ label, values, onChange, suggested, sug
 
     // Same 500ms-debounce-with-stale-guard idiom used elsewhere in this app.
     const timer = setTimeout(() => {
-      fetch(`/api/fb/interest-search?q=${encodeURIComponent(query.trim())}`)
+      fetch(`/api/fb/interest-search?q=${encodeURIComponent(query.trim())}${accountId ? `&accountId=${encodeURIComponent(accountId)}` : ""}`)
         .then((res) => res.json())
         .then((json) => {
           if (ignore) return;
@@ -64,16 +68,16 @@ export default function InterestPicker({ label, values, onChange, suggested, sug
       ignore = true;
       clearTimeout(timer);
     };
-  }, [query]);
+  }, [query, accountId]);
 
-  const selectedIds = new Set(values.map((v) => v.id));
+  const selectedIds = new Set(values.map((v) => itemKey(v)));
 
   function addInterest(interest) {
-    if (selectedIds.has(interest.id)) return;
+    if (selectedIds.has(itemKey(interest))) return;
     onChange([...values, interest]);
   }
-  function removeInterest(id) {
-    onChange(values.filter((v) => v.id !== id));
+  function removeInterest(key) {
+    onChange(values.filter((v) => itemKey(v) !== key));
   }
 
   // A plain onBlur would fire before a result's onClick registers — delay
@@ -89,7 +93,7 @@ export default function InterestPicker({ label, values, onChange, suggested, sug
     if (query.trim()) setOpen(true);
   }
 
-  const suggestedToShow = (suggested || []).filter((s) => !selectedIds.has(s.id));
+  const suggestedToShow = (suggested || []).filter((s) => !selectedIds.has(itemKey(s)));
 
   return (
     <div>
@@ -100,14 +104,15 @@ export default function InterestPicker({ label, values, onChange, suggested, sug
       {values.length > 0 && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
           {values.map((v) => (
-            <span key={v.id} className={styles.badgeInfo} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <span key={itemKey(v)} className={styles.badgeInfo} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               {v.name}
+              {detailed && v.type && v.type !== "interests" ? <span style={{ opacity: 0.7 }}>· {classLabel(v.type)}</span> : null}
               {formatAudienceSize(v.audienceSizeLowerBound, v.audienceSizeUpperBound) && (
                 <span style={{ opacity: 0.8 }}>· {formatAudienceSize(v.audienceSizeLowerBound, v.audienceSizeUpperBound)}</span>
               )}
               <button
                 type="button"
-                onClick={() => removeInterest(v.id)}
+                onClick={() => removeInterest(itemKey(v))}
                 aria-label={`Remove ${v.name}`}
                 style={{
                   background: "none",
@@ -131,7 +136,7 @@ export default function InterestPicker({ label, values, onChange, suggested, sug
           type="text"
           className={styles.select}
           style={{ width: "100%" }}
-          placeholder="Search Meta interests to add…"
+          placeholder={detailed ? "Search interests, behaviors, demographics, life events…" : "Search Meta interests to add…"}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -153,7 +158,7 @@ export default function InterestPicker({ label, values, onChange, suggested, sug
               !error &&
               results.map((r) => (
                 <div
-                  key={r.id}
+                  key={itemKey(r)}
                   className={styles.comboOption}
                   // onMouseDown (not onClick) fires before the input's onBlur.
                   onMouseDown={() => {
@@ -164,7 +169,8 @@ export default function InterestPicker({ label, values, onChange, suggested, sug
                 >
                   <div style={{ fontWeight: 600 }}>
                     {r.name}
-                    {selectedIds.has(r.id) ? " (added)" : ""}
+                    {detailed ? <span className={styles.muted} style={{ fontSize: 11, fontWeight: 500, marginLeft: 8 }}>{classLabel(r.type)}</span> : null}
+                    {selectedIds.has(itemKey(r)) ? " (added)" : ""}
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                     <span className={styles.muted} style={{ fontSize: 11 }}>

@@ -3,7 +3,8 @@ export type Mode = 'NEW' | 'EXISTING' | 'AD_ONLY';
 
 export interface GeoItem { key: string; name: string; type: string; country_code?: string }
 export interface LocaleItem { key: number; name: string }
-export interface InterestItem { id: string; name: string }
+/** A detailed targeting pick: an interest (no `type`), or a behavior, life event, household income… (`type` is Meta's kind, see lib/detailedTargeting.js) */
+export interface InterestItem { id: string; name: string; type?: string }
 /** A custom audience or lookalike of the ad account */
 export interface AudienceItem { id: string; name: string; subtype?: string }
 
