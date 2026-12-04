@@ -826,3 +826,6 @@
   .la-root .bulk-head-actions { margin-left: 0; }
   .la-root .bulk-modal, .la-root .bp-modal { padding: 14px; max-height: calc(100vh - 24px); }
 }
+
+/* The page header (title and ad account) stays in view while scrolling */
+.la-root .la-sticky-head { position: sticky; top: 0; z-index: 30; background: var(--la-bg); padding: 10px 0 8px; margin-top: -10px; box-shadow: 0 10px 12px -12px rgba(0, 0, 0, .28); }
