@@ -395,20 +395,20 @@ export function buildGenericAdsetPayload(fields) {
 }
 
 // A custom conversion can be written into an ad set's promoted_object in a few ways, and which one Meta accepts depends on
-// the campaign ("Promoted Object Invalid", code 100, subcode 1885014 otherwise):
-//  - inside a catalog campaign (its own promoted_object has a product_catalog_id), its existing ad sets read back as
-//    { pixel_id, custom_event_type: "OTHER", custom_conversion_id }, and the bare shapes are refused;
-//  - in an ordinary campaign the conversion alone, or with its pixel, is accepted.
+// the campaign ("Promoted Object Invalid", code 100, subcode 1885014 otherwise). Tested with Meta's validate-only mode on a
+// catalog campaign (its own promoted_object has a product_catalog_id): every shape without the conversion's pixel_rule was
+// refused and the shapes with it were accepted, while an ordinary campaign takes the conversion alone or with its pixel.
 // Returns every full payload worth trying, most likely first; just [payload] when it has no custom conversion.
-export function adsetPayloadVariants(payload, { catalog = false } = {}) {
+export function adsetPayloadVariants(payload, { catalog = false, pixelRule = "" } = {}) {
   const po = payload?.promoted_object;
   if (!po?.custom_conversion_id) return [payload];
   const cc = po.custom_conversion_id;
   const pixel = po.pixel_id;
   const withPixel = pixel ? { custom_conversion_id: cc, pixel_id: pixel } : null;
   const withEvent = pixel ? { pixel_id: pixel, custom_event_type: "OTHER", custom_conversion_id: cc } : null;
+  const withRule = pixel && pixelRule ? { pixel_id: pixel, custom_event_type: "OTHER", pixel_rule: pixelRule, custom_conversion_id: cc } : null;
   const alone = { custom_conversion_id: cc };
-  const order = catalog ? [withEvent, withPixel, alone] : [withPixel, alone, withEvent];
+  const order = catalog ? [withRule, withEvent, withPixel, alone] : [withPixel, alone, withRule, withEvent];
   return order.filter(Boolean).map((promoted_object) => ({ ...payload, promoted_object }));
 }
 
