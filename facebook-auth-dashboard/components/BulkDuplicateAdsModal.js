@@ -7,6 +7,7 @@ import styles from "@/styles/Home.module.css";
 import AdLaunchStatusPicker from "@/components/AdLaunchStatusPicker";
 import { track } from "@/lib/analytics";
 import { cachedGet, invalidateCachedGets } from "@/lib/cachedGet";
+import { isVideoViewGoal } from "@/lib/videoGoals";
 
 // Same formatMoney/budgetLabel shape as components/DuplicateEntityModal.js —
 // duplicated rather than imported, since neither of those is exported from
@@ -55,6 +56,16 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
   // Per-ad name for the copies, keyed by source ad id. Unset = "<original> - Copy".
   const [nameEdits, setNameEdits] = useState({});
   const copyName = (ad) => nameEdits[ad.id] ?? `${ad.name} - Copy`;
+  // Whether each selected ad is a video (true / false / null when unknown). A video-views ad set only takes video ads, so
+  // those combinations are flagged and skipped instead of failing at Meta.
+  const [isVideoById, setIsVideoById] = useState({});
+  useEffect(() => {
+    fetch(`/api/fb/ad-media-types?ids=${ads.map((a) => encodeURIComponent(a.id)).join(",")}`)
+      .then((res) => res.json())
+      .then((json) => setIsVideoById(json.types || {}))
+      .catch(() => {}); // unknown is fine: nothing is skipped, Meta decides
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-time for the ads this modal was opened with
+  }, []);
 
   useEffect(() => {
     function handleKey(e) {
@@ -98,14 +109,19 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
   }
 
   const selectedAdsets = adsetChoices.filter((a) => selectedAdsetIds.has(a.id));
-  const totalPairs = ads.length * selectedAdsets.length;
+  const allPairs = ads.flatMap((ad) => selectedAdsets.map((adset) => ({ ad, adset })));
+  const cannotPair = (ad, adset) => isVideoViewGoal(adset.optimization_goal) && isVideoById[ad.id] === false;
+  const pairsToRun = allPairs.filter(({ ad, adset }) => !cannotPair(ad, adset));
+  const skippedPairs = allPairs.filter(({ ad, adset }) => cannotPair(ad, adset));
+  const hasNonVideo = ads.some((a) => isVideoById[a.id] === false);
+  const totalPairs = pairsToRun.length;
 
   async function submit() {
     if (selectedAdsets.length === 0) return;
     track("bulk_duplicate_ads_started", { ad_count: ads.length, adset_count: selectedAdsets.length });
     setStep("submitting");
     setProgress({ done: 0, total: totalPairs });
-    const pairs = ads.flatMap((ad) => selectedAdsets.map((adset) => ({ ad, adset })));
+    const pairs = pairsToRun;
     const collected = new Array(pairs.length);
     // A small worker pool (same shape as Copy Ads' own concurrent copy) —
     // fast enough for N x M batches without firing every call at the ad
@@ -270,6 +286,11 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
                         {budgetLabel(a, currency)}
                       </span>
                     </div>
+                    {hasNonVideo && isVideoViewGoal(a.optimization_goal) && (
+                      <span className={styles.badgeWarn} style={{ flexShrink: 0 }} title="This ad set optimizes for video views, which only takes video ads. Ads that aren't videos are skipped here.">
+                        Video ads only
+                      </span>
+                    )}
                     <span className={styles.badgeInfo} style={{ flexShrink: 0 }}>
                       {a.status}
                     </span>
@@ -280,7 +301,8 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
             {selectedAdsetIds.size > 0 && (
               <p className={styles.sub} style={{ marginTop: 10 }}>
                 {selectedAdsetIds.size} ad set{selectedAdsetIds.size === 1 ? "" : "s"} selected — {ads.length} × {selectedAdsetIds.size} ={" "}
-                {ads.length * selectedAdsetIds.size} new ad{ads.length * selectedAdsetIds.size === 1 ? "" : "s"}.
+                {ads.length * selectedAdsetIds.size} new ad{ads.length * selectedAdsetIds.size === 1 ? "" : "s"}
+                {skippedPairs.length > 0 ? ` (${skippedPairs.length} of them can't be made: see the next step)` : ""}.
               </p>
             )}
           </div>
@@ -288,6 +310,19 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
 
         {step === "confirm" && (
           <div style={{ marginTop: 16 }}>
+            {skippedPairs.length > 0 && (
+              <div className={styles.error} style={{ marginBottom: 12, fontSize: 12.5 }}>
+                <strong>{skippedPairs.length} combination{skippedPairs.length === 1 ? "" : "s"} will be skipped.</strong> A video-views (ThruPlay) ad set only takes video ads, and these ads aren&apos;t videos:
+                <ul style={{ margin: "4px 0 0 16px", padding: 0 }}>
+                  {[...new Set(skippedPairs.map(({ adset }) => adset.name))].slice(0, 5).map((n) => (
+                    <li key={n}>
+                      {n}: {[...new Set(skippedPairs.filter(({ adset }) => adset.name === n).map(({ ad }) => ad.name))].slice(0, 3).join(", ")}
+                    </li>
+                  ))}
+                </ul>
+                {totalPairs === 0 ? " Nothing is left to duplicate: go back and pick another ad set or a video ad." : ""}
+              </div>
+            )}
             <p className={styles.sub}>
               This creates <strong style={{ color: "var(--t1)" }}>{totalPairs}</strong> new ad{totalPairs === 1 ? "" : "s"} — {ads.length === 1 ? "the selected ad" : `each of the ${ads.length} selected ads`}, duplicated (same creative, reused by id, so partnership ads copy correctly too) into {selectedAdsets.length === 1 ? "the selected ad set" : `each of the ${selectedAdsets.length} selected ad sets`} below.
               {selectedAdsets.length > 1 && " Every copy of an ad gets the same name."}
@@ -402,7 +437,7 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
             <button type="button" className={styles.btnSecondary} onClick={() => setStep("pick")}>
               Back
             </button>
-            <button type="button" className={styles.btnPrimary} onClick={submit}>
+            <button type="button" className={styles.btnPrimary} onClick={submit} disabled={totalPairs === 0}>
               Duplicate {totalPairs} Ad{totalPairs === 1 ? "" : "s"}
             </button>
           </div>

@@ -2,6 +2,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
 import { graphGet, graphPost } from "@/lib/facebookGraph";
 import { cleanRec, recordRecActions } from "@/lib/recLogDb";
+import { NON_VIDEO_REFUSAL } from "@/lib/videoGoals";
 import { CREATIVE_MISMATCH, createCompatibleCreative, describeMismatch, readSourceCreative } from "@/lib/adCreativeClone";
 
 // Same id-format guard as entity-action.js — both ids below land directly in
@@ -92,6 +93,15 @@ export default async function handler(req, res) {
         try { src = await readSourceCreative(token, source.creative.id); } catch { /* still explain the refusal */ }
         const info = await describeMismatch(token, { destinationAdsetId, source: src, adName });
         return res.status(409).json({ error: `${info.reason} (Meta: ${adErr.message})`, needsNewCreative: true, ...info });
+      }
+      // An image (or other non-video) ad in an ad set that optimizes for video views: no creative change can fix this.
+      if (NON_VIDEO_REFUSAL.test(adErr.message || "")) {
+        let adset = null;
+        try { adset = await graphGet(`/${destinationAdsetId}`, token, { fields: "name,optimization_goal" }); } catch { /* the message works without it */ }
+        return res.status(422).json({
+          notVideo: true,
+          error: `“${source.name}” isn’t a video, but ${adset?.name ? `“${adset.name}”` : "that ad set"} optimizes for video views (ThruPlay), which only takes video ads. Use a video ad, or pick an ad set with another performance goal. (Meta: ${adErr.message})`,
+        });
       }
       throw adErr;
     }
