@@ -38,6 +38,8 @@ export interface AdsetLite {
   optimization_goal?: string;
   billing_event?: string;
   destination_type?: string;
+  /** A dynamic creative ad set takes one ad only (and its own kind of creative) */
+  is_dynamic_creative?: boolean;
   promoted_object?: { pixel_id?: string; custom_event_type?: string; product_set_id?: string; product_catalog_id?: string };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   targeting?: any;

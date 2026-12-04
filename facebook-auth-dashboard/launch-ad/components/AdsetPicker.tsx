@@ -34,9 +34,12 @@ export default function AdsetPicker({ account, value, onChange }: { account: AdA
   }, [all, q, runningOnly]);
   const shown = matches.slice(0, SHOWN);
   const ticked = new Set(value.map((a) => a.id));
+  // A dynamic creative ad set takes one ad only (and its own kind of creative): Meta refuses a second ad, so it can't be ticked.
+  const blockedWhy = (a: LiteAdset) => (a.is_dynamic_creative ? 'Dynamic creative ad set: it takes one ad only' : '');
+  const tickable = shown.filter((a) => !blockedWhy(a));
   const toggle = (a: LiteAdset) => onChange(ticked.has(a.id) ? value.filter((x) => x.id !== a.id) : [...value, a]);
-  const allShownTicked = shown.length > 0 && shown.every((a) => ticked.has(a.id));
-  const tickShown = () => onChange(allShownTicked ? value.filter((x) => !shown.some((a) => a.id === x.id)) : [...value, ...shown.filter((a) => !ticked.has(a.id))]);
+  const allShownTicked = tickable.length > 0 && tickable.every((a) => ticked.has(a.id));
+  const tickShown = () => onChange(allShownTicked ? value.filter((x) => !tickable.some((a) => a.id === x.id)) : [...value, ...tickable.filter((a) => !ticked.has(a.id))]);
 
   return (
     <div className="card tree">
@@ -46,7 +49,7 @@ export default function AdsetPicker({ account, value, onChange }: { account: AdA
           <span>{res.data ? `${matches.length.toLocaleString('en-IN')} of ${all.length.toLocaleString('en-IN')} ad sets · running first, then by 7-day spend` : ''}</span>
           <span style={{ display: 'inline-flex', gap: 12, alignItems: 'center' }}>
             <label className="bulk-auto-ai"><input type="checkbox" checked={runningOnly} onChange={(e) => setRunningOnly(e.target.checked)} /> Running only</label>
-            {shown.length ? <button type="button" className="btn-link" onClick={tickShown}>{allShownTicked ? 'Untick' : 'Tick'} the {shown.length} shown</button> : null}
+            {tickable.length ? <button type="button" className="btn-link" onClick={tickShown}>{allShownTicked ? 'Untick' : 'Tick'} the {tickable.length} shown</button> : null}
           </span>
         </div>
       </div>
@@ -55,9 +58,10 @@ export default function AdsetPicker({ account, value, onChange }: { account: AdA
           <div className="note" style={{ padding: '10px 4px' }}>{q.trim() ? `No ad sets match “${q.trim()}”.` : 'No active or paused ad sets in this ad account.'}</div>
         ) : shown.map((a) => {
           const on = ticked.has(a.id);
-          const meta = [a.campaign?.name, adsetBudget(a, account.currency), statusLabel(a.effective_status || a.status), a.spend7 ? `${sym}${a.spend7.toLocaleString('en-IN', { maximumFractionDigits: 0 })} spent (7d)` : 'No spend (7d)'].filter(Boolean).join(' · ');
+          const why = blockedWhy(a);
+          const meta = [why, a.campaign?.name, adsetBudget(a, account.currency), statusLabel(a.effective_status || a.status), a.spend7 ? `${sym}${a.spend7.toLocaleString('en-IN', { maximumFractionDigits: 0 })} spent (7d)` : 'No spend (7d)'].filter(Boolean).join(' · ');
           return (
-            <button key={a.id} type="button" className={`tree-row ${on ? 'on' : ''}`} onClick={() => toggle(a)} aria-pressed={on}>
+            <button key={a.id} type="button" className={`tree-row ${on ? 'on' : ''}`} onClick={() => toggle(a)} aria-pressed={on} disabled={!!why} title={why || undefined}>
               <span className="radio sq" aria-hidden />
               <span className="t-name" title={a.name}>{a.name}</span>
               <span className="t-meta" title={meta}>{meta}</span>
