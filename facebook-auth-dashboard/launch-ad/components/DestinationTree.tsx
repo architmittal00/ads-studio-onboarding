@@ -159,7 +159,6 @@ export default function DestinationTree({ account, fit, value, onChange, adsetsO
   const WHY: Record<string, [string, string]> = {
     'Uses a different catalog': ['uses a different catalog', 'use a different catalog'],
     'Catalog ads need a Sales campaign': ['is not a Sales campaign (catalog ads need one)', 'are not Sales campaigns (catalog ads need one)'],
-    'Catalog campaigns need a catalog ad': ['is a catalog campaign (this is not a catalog ad)', 'are catalog campaigns (this is not a catalog ad)'],
   };
   const hiddenWhy = fitsOnly && hiddenCampaigns
     ? Object.entries(allRows.filter((r) => r.blocked).reduce((m, r) => ({ ...m, [r.blocked]: (m[r.blocked] || 0) + 1 }), {} as Record<string, number>)).map(([why, n]) => `${n} ${WHY[why] ? WHY[why][n === 1 ? 0 : 1] : why.toLowerCase()}`).join(', ')
