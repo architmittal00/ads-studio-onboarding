@@ -1,4 +1,5 @@
 import { searchAdInterests, pickBestMatch } from "./metaInterestSearch";
+import { applyDetailedTargeting } from "./detailedTargeting";
 
 // ── Naming convention ──
 // Campaign: TEST-{Funnel}-{Objective}-S{StrategyId}-{YYYYMMDD}
@@ -305,7 +306,8 @@ export function buildTargeting(fields) {
   if (fields.audienceType === "advantage_plus") {
     targeting.targeting_automation = { advantage_audience: 1 };
   } else if (fields.audienceType === "interest" && fields.interests?.length) {
-    targeting.flexible_spec = [{ interests: fields.interests.map((i) => ({ id: i.id })) }];
+    // Interests, behaviors and demographics picked from Meta's Detailed Targeting search (see lib/detailedTargeting.js).
+    applyDetailedTargeting(targeting, fields.interests);
   } else if (fields.audienceType === "custom_audience" && fields.customAudiences?.length) {
     targeting.custom_audiences = fields.customAudiences.map((a) => ({ id: a.id }));
   }

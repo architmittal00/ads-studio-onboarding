@@ -246,7 +246,7 @@ export default function AdSetFields({ value, onChange, campaignObjective, accoun
       </div>
 
       {value.audienceType === "interest" && (
-        <InterestPicker label="Interests" values={value.interests} onChange={(interests) => set({ interests })} suggested={[]} />
+        <InterestPicker label="Detailed targeting" accountId={accountId} values={value.interests} onChange={(interests) => set({ interests })} suggested={[]} />
       )}
       {value.audienceType === "custom_audience" && (
         <CustomAudiencePicker accountId={accountId} values={value.customAudiences} onChange={(customAudiences) => set({ customAudiences })} />

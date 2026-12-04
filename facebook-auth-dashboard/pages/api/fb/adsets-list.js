@@ -2,6 +2,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
 import { graphGet, graphGetAllPages, graphGetInsights } from "@/lib/facebookGraph";
 import { ATTRIBUTION_SPECS, campaignFormFieldsFromSource } from "@/lib/campaignLaunch";
+import { readDetailedTargeting } from "@/lib/detailedTargeting";
 import { lastNDaysRange } from "@/lib/adCreativeDetails";
 import { resolveGraphFields, deriveRowMetrics } from "@/lib/insightsMetrics";
 import { DEFAULT_COPY_METRIC_KEYS } from "@/lib/adCopy";
@@ -34,7 +35,7 @@ function toFormFields(adset) {
   const genders = (targeting.genders || []).join(",");
   const audienceType = targeting.targeting_automation?.advantage_audience
     ? "advantage_plus"
-    : targeting.flexible_spec?.[0]?.interests?.length
+    : readDetailedTargeting(targeting).length
     ? "interest"
     : targeting.custom_audiences?.length
     ? "custom_audience"
@@ -58,7 +59,8 @@ function toFormFields(adset) {
     budgetType: adset.lifetime_budget ? "LIFETIME" : "DAILY",
     budgetAmount: adset.daily_budget ? String(adset.daily_budget / 100) : adset.lifetime_budget ? String(adset.lifetime_budget / 100) : "",
     audienceType,
-    interests: targeting.flexible_spec?.[0]?.interests?.map((i) => ({ id: i.id, name: i.name })) || [],
+    // Interests, behaviors and demographics alike (each item says which kind it is).
+    interests: readDetailedTargeting(targeting),
     customAudiences: targeting.custom_audiences?.map((a) => ({ id: a.id, name: a.name })) || [],
     // Reconstructed into the same flat {key, name, type} shape
     // components/TargetingSearchPicker.js produces — lib/campaignLaunch.js's

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import type { CopyRequest, TranslateRequest } from '@/launch-ad/lib/ai-types';
 import { aiStatus, generateCopy } from '@/launch-ad/lib/ai-copy';
 import { translateCopy } from '@/launch-ad/lib/ai-translate';
+import { searchDetailedTargeting } from '@/lib/metaInterestSearch';
 import { graph, graphLog, GraphError } from '@/launch-ad/lib/graph';
 import { buildTargeting, launch } from '@/launch-ad/lib/launch';
 import { getSession } from '@/launch-ad/lib/session';
@@ -220,7 +221,12 @@ async function handleGet(action: string, q: URLSearchParams, token: string): Pro
 
     case 'search': {
       const type = need(q.get('type'), 'type');
-      if (!['adgeolocation', 'adlocale', 'adinterest'].includes(type)) throw new GraphError({ message: 'Unsupported search type' });
+      if (!['adgeolocation', 'adlocale', 'adinterest', 'detailed'].includes(type)) throw new GraphError({ message: 'Unsupported search type' });
+      if (type === 'detailed') {
+        // Meta's full Detailed Targeting search (interests, behaviors, demographics…), as Ads Manager's box does.
+        const found = await searchDetailedTargeting(token, need(q.get('account'), 'account'), q.get('q') || '', { limit: 30 });
+        return found.map((r: any) => ({ id: r.id, name: r.name, type: r.type, path: r.path, audience_size_lower_bound: r.audience_size_lower_bound, audience_size_upper_bound: r.audience_size_upper_bound }));
+      }
       const params: any = { type, q: q.get('q') || '', limit: 10 };
       if (type === 'adgeolocation') params.location_types = ['country', 'region', 'city'];
       const res = await graph.get<{ data: any[] }>('search', token, params);

@@ -1,4 +1,5 @@
 'use client';
+import { classLabel, itemKey } from '@/lib/detailedTargeting';
 import { useEffect, useMemo, useState } from 'react';
 import { apiGet } from '@/launch-ad/lib/client-api';
 import {
@@ -131,15 +132,16 @@ export default function LaunchForm({ mode, account, form, setForm, campaign, onM
   const genderField = <Segmented value={a.gender} onChange={(v) => up('adset', { gender: v })} options={[{ key: 'ALL', label: 'All genders' }, { key: 'MALE', label: 'Men' }, { key: 'FEMALE', label: 'Women' }]} />;
   const interestField = (
     <TagSearch<InterestItem>
-      type="adinterest"
+      type="detailed"
+      account={account.id}
       placeholder="Add demographics, interests or behaviors"
       selected={a.interests}
       onAdd={(i) => up('adset', { interests: [...a.interests, i] })}
-      onRemove={(i) => up('adset', { interests: a.interests.filter((x) => x.id !== i.id) })}
-      getKey={(i) => i.id}
-      getLabel={(i) => i.name}
-      toItem={(r) => ({ id: String(r.id), name: r.name })}
-      describe={(r) => (r.audience_size_upper_bound ? `${Number(r.audience_size_upper_bound).toLocaleString('en-IN')} people` : '')}
+      onRemove={(i) => up('adset', { interests: a.interests.filter((x) => itemKey(x) !== itemKey(i)) })}
+      getKey={(i) => itemKey(i)}
+      getLabel={(i) => (i.type && i.type !== 'interests' ? `${i.name} · ${classLabel(i.type)}` : i.name)}
+      toItem={(r) => ({ id: String(r.id), name: r.name, type: r.type || 'interests' })}
+      describe={(r) => [classLabel(r.type), r.audience_size_upper_bound ? `${Number(r.audience_size_upper_bound).toLocaleString('en-IN')} people` : ''].filter(Boolean).join(' · ')}
     />
   );
 

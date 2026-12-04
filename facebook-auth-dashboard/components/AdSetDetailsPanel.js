@@ -188,7 +188,7 @@ export default function AdSetDetailsPanel({ adsetId, data, onNavigate, onSaved }
             <TargetingSearchPicker label="Languages (empty = all)" type="adlocale" placeholder="Search languages…" values={draft.languages} onChange={(languages) => set({ languages })} />
           </div>
           <div style={{ marginTop: 12 }}>
-            <InterestPicker label="Interests" values={draft.interests} onChange={(interests) => set({ interests })} suggested={[]} />
+            <InterestPicker label="Detailed targeting" accountId={data.accountId} values={draft.interests} onChange={(interests) => set({ interests })} suggested={[]} />
           </div>
           {data.accountId && (
             <>
