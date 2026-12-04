@@ -26,8 +26,9 @@ export function campaignFit(c: CampaignLite, fit: AdFit): string {
   return '';
 }
 
-/** Why an ad set can't take the ad ('' when it can): same rule as for campaigns, only catalog ads are held back. */
+/** Why an ad set can't take the ad ('' when it can): only a catalog ad is held back by catalog, and a dynamic creative ad set takes one ad only. */
 export function adsetFit(a: AdsetLite, fit: AdFit): string {
+  if (a.is_dynamic_creative) return 'Dynamic creative ad set: it takes one ad only';
   if (!fit.isCatalog) return '';
   const set = a.promoted_object?.product_set_id;
   if (set) return a.campaign?.promoted_object?.product_catalog_id === fit.catalogId ? '' : 'Uses a different catalog';

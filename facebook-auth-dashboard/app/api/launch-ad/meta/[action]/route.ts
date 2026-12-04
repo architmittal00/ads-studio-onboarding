@@ -47,7 +47,7 @@ async function handleGet(action: string, q: URLSearchParams, token: string): Pro
       const filtering: any[] = [{ field: 'effective_status', operator: 'IN', value: q.get('archived') ? [...LIVE, 'ARCHIVED'] : LIVE }];
       if (search) filtering.push({ field: 'name', operator: 'CONTAIN', value: search });
       return graph.list(campaign ? `${campaign}/adsets` : `${act(q.get('account'))}/adsets`, token, {
-        fields: 'id,name,status,effective_status,campaign{id,name,objective,daily_budget,lifetime_budget,bid_strategy,promoted_object},optimization_goal,billing_event,destination_type,promoted_object,targeting,attribution_spec,daily_budget,lifetime_budget,bid_strategy,bid_amount,start_time,end_time,updated_time,ads.limit(0).summary(true),insights.date_preset(last_7d){spend,actions,purchase_roas}',
+        fields: 'id,name,status,effective_status,campaign{id,name,objective,daily_budget,lifetime_budget,bid_strategy,promoted_object},optimization_goal,billing_event,destination_type,is_dynamic_creative,promoted_object,targeting,attribution_spec,daily_budget,lifetime_budget,bid_strategy,bid_amount,start_time,end_time,updated_time,ads.limit(0).summary(true),insights.date_preset(last_7d){spend,actions,purchase_roas}',
         filtering,
         limit: search ? 50 : 100,
       }, search ? 1 : 5);
@@ -88,7 +88,7 @@ async function handleGet(action: string, q: URLSearchParams, token: string): Pro
       const actId = act(q.get('account'));
       const [list, spend] = await Promise.all([
         graph.list<any>(`${actId}/adsets`, token, {
-          fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,optimization_goal,promoted_object,campaign{id,name,objective}',
+          fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,optimization_goal,promoted_object,is_dynamic_creative,campaign{id,name,objective}',
           filtering: [{ field: 'effective_status', operator: 'IN', value: LIVE }],
           limit: 500,
         }, 30),

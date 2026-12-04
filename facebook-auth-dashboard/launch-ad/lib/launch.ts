@@ -249,22 +249,24 @@ function textLists(ad: FormState['ad'], withVariants: boolean) {
   return { bodies: uniq(v.map((t) => t.message)), titles: uniq(v.map((t) => t.headline)), descriptions: uniq(v.map((t) => t.description)) };
 }
 
-/** One image or video with several text versions: Meta tries the combinations and favours what works. */
+/**
+ * One image or video with several text versions, written the way Meta itself stores "multiple text options" on an ordinary
+ * ad (read from such an ad in a real account): the image or video, button and link stay in object_story_spec, and the
+ * asset feed carries only the lists of texts, optimization_type DEGREES_OF_FREEDOM. (Putting the media inside the asset feed
+ * instead was refused by Meta as an invalid parameter.) Meta then tries the combinations and favours what works.
+ */
 export function variantCreativeParams(form: FormState) {
   const ad = form.ad;
   const urlTags = buildUrlTags(ad.urlTags || {});
   const t = textLists(ad, true);
-  const feed: any = {
-    ...(ad.videoId ? { videos: [{ video_id: ad.videoId, thumbnail_hash: ad.imageHash }] } : { images: [{ hash: ad.imageHash }] }),
-    bodies: t.bodies,
-    link_urls: [{ website_url: ad.link.trim() }],
-    call_to_action_types: [ad.cta],
-    ad_formats: [ad.videoId ? 'SINGLE_VIDEO' : 'SINGLE_IMAGE'],
-  };
-  if (t.titles.length) feed.titles = t.titles;
-  if (t.descriptions.length) feed.descriptions = t.descriptions;
+  const link = ad.link.trim();
   const story: any = { page_id: ad.pageId };
   if (ad.instagramUserId) story.instagram_user_id = ad.instagramUserId;
+  if (ad.videoId) story.video_data = { video_id: ad.videoId, image_hash: ad.imageHash, call_to_action: { type: ad.cta, value: { link } } };
+  else story.link_data = { image_hash: ad.imageHash, link, call_to_action: { type: ad.cta, value: { link } } };
+  const feed: any = { bodies: t.bodies, optimization_type: 'DEGREES_OF_FREEDOM' };
+  if (t.titles.length) feed.titles = t.titles;
+  if (t.descriptions.length) feed.descriptions = t.descriptions;
   return { name: `${ad.name.trim() || form.adset.name.trim()} - Creative`, object_story_spec: story, asset_feed_spec: feed, ...(urlTags ? { url_tags: urlTags } : {}) };
 }
 
@@ -324,7 +326,7 @@ export function placementCreativeParams(form: FormState, withVariants = true) {
 async function createStandardCreative(act: string, token: string, form: FormState, result: LaunchResult): Promise<{ id: string }> {
   const separate = hasStoryMedia(form.ad);
   const several = hasVariants(form.ad);
-  const reason = (e: unknown) => String(e instanceof GraphError ? e.meta.message : (e as Error).message).slice(0, 200);
+  const reason = (e: unknown) => String(e instanceof GraphError ? e.meta.userMessage || e.meta.message : (e as Error).message).slice(0, 300);
   if (separate || several) {
     try {
       return await graph.post<{ id: string }>(`${act}/adcreatives`, token, separate ? placementCreativeParams(form) : variantCreativeParams(form));
@@ -372,6 +374,11 @@ export async function launch(req: LaunchRequest, token: string): Promise<LaunchR
     // the ad set's product set, so it is made per ad set.
     let sharedCreative: Promise<{ id: string }> | null = null;
     const addTo = async (target: (typeof targets)[number]) => {
+      // A dynamic creative ad set takes one ad only (and its own kind of creative): don't ask Meta for a second one.
+      if (target.is_dynamic_creative) {
+        failures.push({ adset: target.name, step: 'ad', error: { message: 'This is a dynamic creative ad set, which takes one ad only, so the ad was not added.' } });
+        return;
+      }
       let step = 'creative';
       try {
         let creative: { id: string };
