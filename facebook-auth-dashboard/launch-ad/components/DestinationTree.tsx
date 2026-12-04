@@ -60,6 +60,9 @@ function byActivity(x: { effective_status?: string; status?: string; updated_tim
   return String(y.updated_time || '').localeCompare(String(x.updated_time || ''));
 }
 
+/** One fetch of the account's ad sets returns at most this many (5 pages of 100); at the limit the list may be cut off. */
+const ALL_ADSETS_CAP = 500;
+
 function AdsetRow({ a, why, selected, onPick, currency }: { a: AdsetLite; why: string; selected: boolean; onPick: () => void; currency: string }) {
   const n = a.ads?.summary?.total_count ?? 0;
   const meta = [adsetBudget(a, currency), statusLabel(a.effective_status || a.status), perfText(perf(a.insights), currency), `${n} ${n === 1 ? 'ad' : 'ads'}`, audienceText(a.targeting), why].filter(Boolean).join(' · ');
@@ -74,11 +77,13 @@ function AdsetRow({ a, why, selected, onPick, currency }: { a: AdsetLite; why: s
 }
 
 /** A campaign's ad sets, fetched only when the campaign is expanded. */
-function CampaignChildren({ account, c, blocked, fit, isSel, onChange, onToggle, fitsOnly, adsetsOnly }: {
-  account: AdAccount; c: CampaignLite; blocked: string; fit: AdFit;
+function CampaignChildren({ account, c, blocked, fit, isSel, onChange, onToggle, fitsOnly, adsetsOnly, preloaded }: {
+  account: AdAccount; c: CampaignLite; blocked: string; fit: AdFit; preloaded?: AdsetLite[];
   isSel: (d: Destination) => boolean; onChange: (d: Destination) => void; onToggle: (a: AdsetLite) => void; fitsOnly: boolean; adsetsOnly: boolean;
 }) {
-  const res = useAsync<AdsetLite[]>(`adsets-c-${c.id}`, () => apiGet('adsets', { account: account.id, campaign: c.id }));
+  // With every ad set of the account already loaded there is nothing to fetch.
+  const fetched = useAsync<AdsetLite[]>(preloaded ? null : `adsets-c-${c.id}`, () => apiGet('adsets', { account: account.id, campaign: c.id }));
+  const res = preloaded ? { data: preloaded, loading: false, error: '' } : fetched;
   const all = [...(res.data || [])].sort(byActivity);
   const shown = fitsOnly ? all.filter((a) => !adsetFit(a, fit)) : all;
   const hidden = all.length - shown.length;
@@ -117,6 +122,11 @@ export default function DestinationTree({ account, fit, value, onChange, adsetsO
   adsetsOnly?: boolean;
 }) {
   const campaigns = useAsync<CampaignLite[]>(`campaigns-${account.id}`, () => apiGet('campaigns', { account: account.id }));
+  // Bulk Launch Ads: every ad set of the account is fetched once (ahead of time, see the page) and then expanding a campaign and
+  // searching are instant, in the browser. Only an account with more ad sets than one fetch returns falls back to asking Meta.
+  const everything = useAsync<AdsetLite[]>(adsetsOnly ? `adsets-all-${account.id}` : null, () => apiGet('adsets', { account: account.id }));
+  const complete = !!everything.data && everything.data.length < ALL_ADSETS_CAP;
+  const waitingForAll = adsetsOnly && everything.loading;
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -132,14 +142,17 @@ export default function DestinationTree({ account, fit, value, onChange, adsetsO
     else onChange({ kind: 'ADSET', adsets: [...have, a] });
   };
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 350); return () => clearTimeout(t); }, [q]);
-  const searching = debounced.length >= 2;
-  const found = useAsync<AdsetLite[]>(searching ? `adsets-s-${account.id}-${debounced}` : null, () => apiGet('adsets', { account: account.id, search: debounced }));
+  // Local search answers as you type; asking Meta waits for a pause in typing.
+  const term = (complete ? q : debounced).trim();
+  const searching = term.length >= 2;
+  const found = useAsync<AdsetLite[]>(searching && !complete && !waitingForAll ? `adsets-s-${account.id}-${term}` : null, () => apiGet('adsets', { account: account.id, search: term }));
 
-  const s = debounced.toLowerCase();
+  const s = term.toLowerCase();
+  const matches = useMemo<AdsetLite[]>(() => (complete ? (everything.data || []).filter((a) => a.name.toLowerCase().includes(s)) : found.data || []), [complete, everything.data, found.data, s]);
   const allRows = useMemo(() => (campaigns.data || [])
-    .map((c) => ({ c, blocked: campaignFit(c, fit), hits: (searching ? (found.data || []).filter((a) => a.campaign?.id === c.id) : []).filter((a) => !fitsOnly || !adsetFit(a, fit)) }))
+    .map((c) => ({ c, blocked: campaignFit(c, fit), hits: (searching ? matches.filter((a) => a.campaign?.id === c.id) : []).filter((a) => !fitsOnly || !adsetFit(a, fit)) }))
     .filter((r) => !searching || r.c.name.toLowerCase().includes(s) || r.c.id.includes(s) || r.hits.length > 0)
-    .sort((x, y) => Number(!!x.blocked) - Number(!!y.blocked) || byActivity(x.c, y.c)), [campaigns.data, fit, searching, found.data, s, fitsOnly]);
+    .sort((x, y) => Number(!!x.blocked) - Number(!!y.blocked) || byActivity(x.c, y.c)), [campaigns.data, fit, searching, matches, s, fitsOnly]);
   const rows = fitsOnly ? allRows.filter((r) => !r.blocked) : allRows;
   const hiddenCampaigns = allRows.length - rows.length;
   // Why campaigns are hidden, in numbers, so "doesn't fit" is never a mystery.
@@ -203,8 +216,8 @@ export default function DestinationTree({ account, fit, value, onChange, adsetsO
       </div>
 
       <div className="tree-scroll">
-        {campaigns.loading ? <Loading /> : campaigns.error ? <div className="notice bad">{campaigns.error}</div> : searching && found.loading ? <Loading /> : !rows.length ? (
-          <div className="note" style={{ padding: '10px 4px' }}>{searching ? `No campaigns or ad sets match “${debounced}”.` : 'No active or paused campaigns in this ad account. Create a new campaign above.'}</div>
+        {campaigns.loading ? <Loading /> : campaigns.error ? <div className="notice bad">{campaigns.error}</div> : searching && (found.loading || waitingForAll) ? <Loading /> : !rows.length ? (
+          <div className="note" style={{ padding: '10px 4px' }}>{searching ? `No campaigns or ad sets match “${term}”.` : 'No active or paused campaigns in this ad account. Create a new campaign above.'}</div>
         ) : rows.map(({ c, blocked, hits }) => {
           const selectedInside = (value?.kind === 'ADSET' && value.adsets.some((a) => a.campaign?.id === c.id)) || (value?.kind === 'NEW_ADSET' && value.campaign.id === c.id);
           const expanded = open[c.id] ?? selectedInside;
@@ -219,7 +232,7 @@ export default function DestinationTree({ account, fit, value, onChange, adsetsO
                 <span className="t-meta" title={[objectiveLabel(c.objective), budgetText(c, account.currency), statusLabel(c.effective_status || c.status), perfText(perf(c.insights), account.currency, false), count != null ? `${count} ${count === 1 ? 'ad set' : 'ad sets'}` : '', blocked].filter(Boolean).join(' · ')}>{[objectiveLabel(c.objective), budgetText(c, account.currency), statusLabel(c.effective_status || c.status), perfText(perf(c.insights), account.currency, false), count != null ? `${count} ${count === 1 ? 'ad set' : 'ad sets'}` : '', blocked].filter(Boolean).join(' · ')}</span>
               </button>
               {expanded ? (
-                <CampaignChildren account={account} c={c} blocked={blocked} fit={fit} isSel={isSel} onChange={pick} onToggle={toggle} fitsOnly={fitsOnly} adsetsOnly={adsetsOnly} />
+                <CampaignChildren account={account} c={c} blocked={blocked} fit={fit} isSel={isSel} onChange={pick} onToggle={toggle} fitsOnly={fitsOnly} adsetsOnly={adsetsOnly} preloaded={complete ? everything.data!.filter((a) => a.campaign?.id === c.id) : undefined} />
               ) : hits.length ? (
                 <div className="tree-children">
                   {hits.map((a) => <AdsetRow key={a.id} a={a} why={blocked || adsetFit(a, fit)} selected={isSel({ kind: 'ADSET', adsets: [a] })} onPick={() => toggle(a)} currency={account.currency} />)}

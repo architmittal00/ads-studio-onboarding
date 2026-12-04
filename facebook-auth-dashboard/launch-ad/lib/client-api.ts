@@ -59,6 +59,9 @@ async function fetchGet<T>(action: string, params: Record<string, string | undef
   return handle<T>(res, { method: 'GET', action, input: Object.fromEntries(qs.entries()), started });
 }
 
+// Uploads and text writing change none of the lists, so they must not throw away lists loaded ahead of time (the ad set picker).
+const KEEPS_LISTS = new Set(['upload-image', 'upload-image-raw', 'upload-video', 'upload-video-chunk', 'ai-copy', 'ai-translate', 'discard-video-file']);
+
 export async function apiPost<T>(action: string, body: unknown): Promise<T> {
   const started = Date.now();
   try {
@@ -69,7 +72,7 @@ export async function apiPost<T>(action: string, body: unknown): Promise<T> {
     });
     return await handle<T>(res, { method: 'POST', action, input: body, started });
   } finally {
-    clearApiGetCache(); // a write may add campaigns / ad sets / audiences the lists should now show
+    if (!KEEPS_LISTS.has(action)) clearApiGetCache(); // a write may add campaigns / ad sets / audiences the lists should now show
   }
 }
 
