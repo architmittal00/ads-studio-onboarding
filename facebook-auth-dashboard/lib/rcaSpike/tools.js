@@ -32,12 +32,13 @@ function periodOf(args, today, which = "a") {
   return { since: addDays(a.since, -len), until: addDays(a.since, -1) };
 }
 
-async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_KEYS, daily = false } = {}) {
+async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_KEYS, daily = false, campaignIds = null } = {}) {
   const group = BREAKDOWN_GROUPS.find((g) => g.value === breakdown) || BREAKDOWN_GROUPS[0];
   const fields = resolveGraphFields(keys, [], level === "account" ? "account" : level);
   const params = { level: level === "account" ? "account" : level, fields: fields.join(","), time_range: { since: period.since, until: period.until }, limit: 500 };
   if (group.breakdowns.length) params.breakdowns = group.breakdowns.join(",");
   if (daily) params.time_increment = 1;
+  if (campaignIds?.length) params.filtering = [{ field: "campaign.id", operator: "IN", value: campaignIds }];
   const json = await graphGetInsights(`/${ctx.accountId}/insights`, ctx.token, params);
   return json.data || [];
 }
@@ -58,6 +59,18 @@ function topRows(raws, level, { keys, top_n = 12, sort_by = "spend", breakdown =
 
 function totalsOf(raws, keys) {
   return roundObj(aggregateRowMetrics(raws.map((row) => ({ row, customEvents: [] })), keys, []));
+}
+
+// A big account has thousands of ads: asking Meta for all of them in two periods does not finish in time. Ad and ad set
+// questions are scoped to the highest-spending campaigns, and the answer says so (and how much of the spend that covers).
+async function scopeFor(ctx, level, period, n = 6) {
+  if (level === "campaign" || level === "account") return { campaignIds: null, scope: null };
+  const camps = await insightRows(ctx, "campaign", period, { keys: ["spend"] });
+  const sorted = camps.map((c) => ({ id: c.campaign_id, spend: Number(c.spend) || 0 })).sort((x, y) => y.spend - x.spend);
+  const total = sorted.reduce((t, c) => t + c.spend, 0);
+  const top = sorted.slice(0, n);
+  const covered = top.reduce((t, c) => t + c.spend, 0);
+  return { campaignIds: top.map((c) => c.id), scope: `${level}s inside the ${top.length} highest-spend campaigns of ${sorted.length} (${total ? Math.round((covered / total) * 100) : 0}% of spend in this period)` };
 }
 
 const pctChange = (a, b) => (typeof a === "number" && typeof b === "number" && b !== 0 ? round(((a - b) / Math.abs(b)) * 100) : null);
@@ -123,20 +136,22 @@ export async function runTool(name, args, ctx) {
   if (name === "get_performance") {
     const level = ["account", "campaign", "adset", "ad"].includes(a.level) ? a.level : "campaign";
     const period = periodOf(a, ctx.today);
-    const raws = await insightRows(ctx, level, period, { breakdown: a.breakdown, keys: level === "account" && !a.breakdown ? FUNNEL_KEYS : ROW_KEYS, daily: !!a.daily });
+    const { campaignIds, scope } = await scopeFor(ctx, level, period);
+    const raws = await insightRows(ctx, level, period, { breakdown: a.breakdown, keys: level === "account" && !a.breakdown ? FUNNEL_KEYS : ROW_KEYS, daily: !!a.daily, campaignIds });
     const keys = level === "account" && !a.breakdown ? FUNNEL_KEYS : ROW_KEYS;
-    return { period, level, breakdown: a.breakdown || "none", rows_in_data: raws.length, totals: totalsOf(raws, keys), rows: topRows(raws, level, { keys, top_n: a.top_n, sort_by: a.sort_by, breakdown: a.breakdown || "none" }) };
+    return { period, level, ...(scope ? { scope } : {}), breakdown: a.breakdown || "none", rows_in_data: raws.length, totals: totalsOf(raws, keys), rows: topRows(raws, level, { keys, top_n: a.top_n, sort_by: a.sort_by, breakdown: a.breakdown || "none" }) };
   }
   if (name === "compare_periods") {
     const level = ["campaign", "adset", "ad"].includes(a.level) ? a.level : "campaign";
     const pa = periodOf(a, ctx.today, "a");
     const pb = periodOf(a, ctx.today, "b");
     const breakdown = a.breakdown || "none";
+    const { campaignIds, scope } = await scopeFor(ctx, level, pa);
     const [accA, accB, rowsA, rowsB] = await Promise.all([
       insightRows(ctx, "account", pa, { keys: FUNNEL_KEYS }),
       insightRows(ctx, "account", pb, { keys: FUNNEL_KEYS }),
-      insightRows(ctx, level, pa, { breakdown }),
-      insightRows(ctx, level, pb, { breakdown }),
+      insightRows(ctx, level, pa, { breakdown, campaignIds }),
+      insightRows(ctx, level, pb, { breakdown, campaignIds }),
     ]);
     const tA = totalsOf(accA, FUNNEL_KEYS);
     const tB = totalsOf(accB, FUNNEL_KEYS);
@@ -150,7 +165,7 @@ export async function runTool(name, args, ctx) {
       const d = (k) => (Number(x[k]) || 0) - (Number(y[k]) || 0);
       return { name: n, spend_a: round(x.spend || 0), spend_b: round(y.spend || 0), spend_delta: round(d("spend")), purchases_a: round(x.purchases || 0), purchases_b: round(y.purchases || 0), revenue_delta: round(d("revenue")), roas_a: round(x.roas), roas_b: round(y.roas), cpa_a: round(x.cost_per_purchase), cpa_b: round(y.cost_per_purchase), ctr_a: round(x.ctr), ctr_b: round(y.ctr), cpm_a: round(x.cpm), cpm_b: round(y.cpm), _size: Math.abs(d("spend")) + Math.abs(d("revenue")) * 0.1 };
     }).sort((p, q) => q._size - p._size).slice(0, Math.min(Math.max(Number(a.top_n) || 8, 1), 15)).map(({ _size, ...rest }) => rest);
-    return { period_a: pa, period_b: pb, account_a: tA, account_b: tB, account_pct_change_a_vs_b: change, level, breakdown, biggest_movers: entities, entities_seen: names.size };
+    return { period_a: pa, period_b: pb, account_a: tA, account_b: tB, account_pct_change_a_vs_b: change, level, ...(scope ? { scope } : {}), breakdown, biggest_movers: entities, entities_seen: names.size };
   }
   if (name === "get_changes") {
     const days = Math.min(Math.max(Number(a.last_n_days) || 7, 1), 30);
