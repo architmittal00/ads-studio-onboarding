@@ -8,7 +8,8 @@ import AccountSelect from "@/components/AccountSelect";
 import ChatMarkdown from "@/components/chat/ChatMarkdown";
 import ReportView from "@/components/chat/ReportView";
 import { useAccounts } from "@/components/AccountProvider";
-import { ChatIcon, CheckIcon, CloseIcon, CopyIcon, PlusIcon, SendIcon } from "@/components/icons";
+import { DRAFT_KEY, useChatRuns } from "@/components/chat/ChatRuns";
+import { ChatIcon, CheckIcon, CloseIcon, CopyIcon, PlusIcon, SendIcon, StopIcon } from "@/components/icons";
 import styles from "@/styles/Chat.module.css";
 
 const SUGGESTIONS = [
@@ -72,20 +73,24 @@ function AssistantFooter({ meta, text }) {
 
 export default function Chat() {
   const { adAccounts, accountsLoading, selectedAccountId, setSelectedAccountId } = useAccounts();
+  const { runs, unread, allowance, setAllowance, lastDone, lastThread, lastError, send: startSend, stop, watch, setViewing } = useChatRuns();
   const [threads, setThreads] = useState([]);
   const [threadsLoaded, setThreadsLoaded] = useState(false);
   const [activeId, setActiveId] = useState(null);
   const [threadAccount, setThreadAccount] = useState("");
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
-  const [plan, setPlan] = useState(null); // { steps, done, skills } while the agent is working
   const [error, setError] = useState("");
-  const [allowance, setAllowance] = useState(null);
   const scroller = useRef(null);
   const box = useRef(null);
+  // Events that happened before this page mounted (a run that finished while you were on another screen) are not replayed.
+  const seenRef = useRef(null);
 
+  // The answer being worked on for the conversation on screen (it keeps running when you look elsewhere).
+  const run = runs[activeId || DRAFT_KEY] || null;
+  const busy = !!run;
+  const status = run?.text || "";
+  const plan = run?.plan || null;
   const accountName = useMemo(() => adAccounts.find((a) => a.id === selectedAccountId)?.name || "", [adAccounts, selectedAccountId]);
   const blocked = allowance?.blocked || null;
 
@@ -97,21 +102,55 @@ export default function Chat() {
       else if (r.status === 503) setError(j.error || "The chat is not available yet.");
     } catch { /* offline */ }
     setThreadsLoaded(true);
-  }, []);
+  }, [setAllowance]);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial load of this person's conversations
     refreshThreads();
   }, [refreshThreads]);
 
+  // Snapshot of the events that already happened when this page mounted.
+  if (seenRef.current === null) seenRef.current = { done: 0, thread: 0, error: 0 };
+  useEffect(() => {
+    seenRef.current = { done: lastDone?.tick || 0, thread: lastThread?.tick || 0, error: lastError?.tick || 0 };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount only
+  }, []);
+  useEffect(() => { setViewing(activeId); return () => setViewing(null); }, [activeId, setViewing]);
   useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" }); }, [messages, status]);
 
+  // A new conversation got its id from the server.
+  useEffect(() => {
+    if (!lastThread || lastThread.tick <= seenRef.current.thread) return;
+    seenRef.current.thread = lastThread.tick;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- adopt the id the server gave the conversation we just started
+    if (!activeId) { setActiveId(lastThread.id); setThreadAccount(lastThread.accountId); }
+    refreshThreads();
+  }, [lastThread, activeId, refreshThreads]);
+
+  // An answer finished, here or in the background: show it if that conversation is open.
+  useEffect(() => {
+    if (!lastDone || lastDone.tick <= seenRef.current.done) return;
+    seenRef.current.done = lastDone.tick;
+    if (lastDone.message && lastDone.threadId === activeId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- append the finished answer to the open conversation
+      setMessages((m) => (m.some((x) => x.id === lastDone.message.id) ? m : [...m, lastDone.message]));
+    }
+    refreshThreads();
+  }, [lastDone, activeId, refreshThreads]);
+
+  useEffect(() => {
+    if (!lastError || lastError.tick <= seenRef.current.error) return;
+    seenRef.current.error = lastError.tick;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- surface a failed answer of the open conversation
+    if (lastError.threadId === activeId || (!activeId && lastError.threadId === DRAFT_KEY)) setError(lastError.error);
+  }, [lastError, activeId]);
+
   function newChat() {
-    setActiveId(null); setThreadAccount(""); setMessages([]); setError(""); setStatus(""); setPlan(null);
+    setActiveId(null); setThreadAccount(""); setMessages([]); setError("");
     setTimeout(() => box.current?.focus(), 0);
   }
 
   async function openThread(id) {
-    if (busy || id === activeId) return;
+    if (id === activeId) return;
     setError("");
     try {
       const r = await fetch(`/api/chat/threads?id=${encodeURIComponent(id)}`);
@@ -119,11 +158,14 @@ export default function Chat() {
       if (!r.ok) throw new Error(j.error || "Could not open that conversation");
       setActiveId(j.thread.id); setThreadAccount(j.thread.accountId); setMessages(j.messages); setAllowance(j.allowance);
       if (j.thread.accountId) setSelectedAccountId(j.thread.accountId);
+      if (j.run?.status === "running") watch(id, j.run);
+      else if (j.run?.status === "error") setError("The last answer in this conversation did not finish. Please ask again.");
     } catch (e) { setError(e.message); }
   }
 
   async function removeThread(e, id) {
     e.stopPropagation();
+    if (runs[id]) await stop(id);
     await fetch(`/api/chat/threads?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
     if (id === activeId) newChat();
     refreshThreads();
@@ -137,42 +179,12 @@ export default function Chat() {
   async function send(text) {
     const message = (text ?? input).trim();
     if (busy || message.length < 2 || !selectedAccountId || blocked) return;
-    setInput(""); setError(""); setBusy(true); setStatus("Thinking…"); setPlan(null);
+    setInput(""); setError("");
     setMessages((m) => [...m, { id: `u${Date.now()}`, role: "user", content: message }]);
-    try {
-      const res = await fetch("/api/chat/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId: activeId, accountId: selectedAccountId, accountName, message }) });
-      if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        if (res.status === 429) { setAllowance(j.allowance); setMessages((m) => m.slice(0, -1)); setInput(message); return; }
-        throw new Error(j.error || `Request failed (${res.status})`);
-      }
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      let finished = false;
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
-          if (!line) continue;
-          let ev; try { ev = JSON.parse(line); } catch { continue; }
-          if (ev.type === "thread") { setActiveId(ev.id); setThreadAccount(ev.accountId); }
-          else if (ev.type === "status") setStatus(ev.text);
-          else if (ev.type === "plan") setPlan({ steps: ev.steps, done: 0, skills: ev.skills });
-          else if (ev.type === "step") setPlan((p) => (p ? { ...p, done: ev.n } : p));
-          else if (ev.type === "done") { finished = true; setMessages((m) => [...m, ev.message]); setAllowance(ev.allowance); }
-          else if (ev.type === "error") { finished = true; setError(ev.error); }
-        }
-      }
-      if (!finished) setError("The connection dropped before the answer finished. Open the conversation again in a moment: the answer may have been saved.");
-    } catch (e) {
-      setError(e.message || "Something went wrong");
-    } finally {
-      setBusy(false); setStatus(""); setPlan(null);
-      refreshThreads();
+    const out = await startSend({ threadId: activeId, accountId: selectedAccountId, accountName, message });
+    if (out?.error) {
+      setMessages((m) => m.slice(0, -1));
+      if (out.error !== "allowance") { setInput(message); setError(out.error); } else setInput(message);
     }
   }
 
@@ -190,7 +202,7 @@ export default function Chat() {
             {threadsLoaded && threads.length === 0 && <p className={styles.railEmpty}>Your conversations will show up here.</p>}
             {threads.map((t) => (
               <div key={t.id} role="button" tabIndex={0} className={`${styles.thread} ${t.id === activeId ? styles.threadOn : ""}`} onClick={() => openThread(t.id)} onKeyDown={(e) => { if (e.key === "Enter") openThread(t.id); }}>
-                <span className={styles.threadTitle}>{t.title}</span>
+                <span className={styles.threadTitle}>{runs[t.id] ? <i className={styles.spin} title="Working on an answer" /> : unread.has(t.id) ? <i className={styles.unreadDot} title="New answer" /> : null}{t.title}</span>
                 <span className={styles.threadSub}>{t.accountName || t.accountId}</span>
                 <button type="button" className={styles.threadDel} aria-label="Delete conversation" onClick={(e) => removeThread(e, t.id)}><CloseIcon size={12} /></button>
               </div>
@@ -231,7 +243,8 @@ export default function Chat() {
             {busy && (
               <div className={styles.rowBot}>
                 <div className={styles.working}>
-                  <div className={styles.workHead}><span className={styles.dots}><i /><i /><i /></span>{status}</div>
+                  <div className={styles.workHead}><span className={styles.dots}><i /><i /><i /></span>{status}<button type="button" className={styles.stopLink} disabled={run?.stopping} onClick={() => stop(activeId || DRAFT_KEY)}>{run?.stopping ? "Stopping…" : "Stop"}</button></div>
+                  <p className={styles.bgNote}>You can open another conversation or screen. I will keep working and tell you when it is ready.</p>
                   {plan && (
                     <ol className={styles.planList}>
                       {plan.steps.map((st, i) => <li key={st} className={i < plan.done ? styles.planDone : i === plan.done ? styles.planNow : ""}>{i < plan.done ? <CheckIcon size={12} /> : <span className={styles.planDot} />}{st}</li>)}
@@ -250,8 +263,10 @@ export default function Chat() {
               </div>
             )}
             <div className={styles.composer}>
-              <textarea ref={box} className={styles.input} rows={1} value={input} maxLength={3000} disabled={busy || !!blocked} placeholder={selectedAccountId ? "Ask about performance, spend, funnel, changes…" : "Pick an ad account to start"} onChange={(e) => { setInput(e.target.value); e.target.style.height = "auto"; e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`; }} onKeyDown={onKey} />
-              <button type="button" className={styles.sendBtn} aria-label="Send" disabled={busy || !!blocked || input.trim().length < 2 || !selectedAccountId} onClick={() => send()}><SendIcon size={16} /></button>
+              <textarea ref={box} className={styles.input} rows={1} value={input} maxLength={3000} disabled={!!blocked} placeholder={selectedAccountId ? "Ask about performance, spend, funnel, changes…" : "Pick an ad account to start"} onChange={(e) => { setInput(e.target.value); e.target.style.height = "auto"; e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`; }} onKeyDown={onKey} />
+              {busy
+                ? <button type="button" className={`${styles.sendBtn} ${styles.stopBtn}`} aria-label="Stop" title="Stop this answer" disabled={run?.stopping} onClick={() => stop(activeId || DRAFT_KEY)}><StopIcon size={14} /></button>
+                : <button type="button" className={styles.sendBtn} aria-label="Send" disabled={!!blocked || input.trim().length < 2 || !selectedAccountId} onClick={() => send()}><SendIcon size={16} /></button>}
             </div>
           </div>
         </section>

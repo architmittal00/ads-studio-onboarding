@@ -6,6 +6,7 @@ import styles from "@/styles/Home.module.css";
 import { getSidebarCollapsed, setSidebarCollapsed, setThemePreference } from "@/lib/clientStorage";
 import { track } from "@/lib/analytics";
 import { useIsMobile } from "@/lib/useIsMobile";
+import { useChatRuns } from "./chat/ChatRuns";
 import FastrrSentinelLogo from "./FastrrSentinelLogo";
 import { clearPerUserBrowserData } from "@/lib/sessionExpiry";
 import { mobileNavFor } from "./MobileTabBar";
@@ -69,6 +70,7 @@ export default function Sidebar() {
   const [hovering, setHovering] = useState(false);
   const [isDark, setIsDark] = useState(false);
   const isMobile = useIsMobile();
+  const { activeCount: chatRunning, unread: chatUnread } = useChatRuns();
 
   useEffect(() => {
     const saved = getSidebarCollapsed();
@@ -181,6 +183,8 @@ export default function Sidebar() {
             >
               <Icon size={17} />
               {expanded && <span>{link.label}</span>}
+              {link.href === "/chat" && chatRunning > 0 && <i className={styles.navSpin} title="Ask Sentinel is working on an answer" />}
+              {link.href === "/chat" && chatRunning === 0 && chatUnread.size > 0 && <i className={styles.navDot} title="An answer is ready" />}
             </Link>
           );
         })}
