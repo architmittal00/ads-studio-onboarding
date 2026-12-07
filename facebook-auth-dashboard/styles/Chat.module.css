@@ -222,3 +222,5 @@
 .skel i:nth-child(1) { width: 55%; height: 44px; margin-left: auto; }
 .skel i:nth-child(3) { height: 110px; }
 @keyframes skel { to { background-position: -200% 0; } }
+
+.elapsed { margin-left: 8px; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--t3); }

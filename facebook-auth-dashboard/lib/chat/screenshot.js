@@ -51,9 +51,9 @@ async function shoot(browser, dev, url) {
         return req.abort("blockedbyclient");
       } catch { try { await req.abort("failed"); } catch { /* already handled */ } }
     });
-    await page.goto(url, { waitUntil: "networkidle2", timeout: 20000 }).catch(() => {}); // heavy stores never go idle: shoot what loaded
+    await page.goto(url, { waitUntil: "networkidle2", timeout: 12000 }).catch(() => {}); // heavy stores never go idle: shoot what loaded
     // walk down the page so lazy images load, then back to the top
-    await page.evaluate(async () => { const h = Math.min(document.documentElement.scrollHeight, 6000); for (let y = 0; y < h; y += 700) { window.scrollTo(0, y); await new Promise((r) => setTimeout(r, 120)); } window.scrollTo(0, 0); }).catch(() => {});
+    await page.evaluate(async () => { const h = Math.min(document.documentElement.scrollHeight, 6000); for (let y = 0; y < h; y += 1000) { window.scrollTo(0, y); await new Promise((r) => setTimeout(r, 90)); } window.scrollTo(0, 0); }).catch(() => {});
     await new Promise((r) => setTimeout(r, 600));
     const full = await page.evaluate(() => document.documentElement.scrollHeight).catch(() => dev.height);
     const height = Math.max(dev.height, Math.min(full, dev.maxHeight));

@@ -3844,4 +3844,6 @@ button.stat:hover {
 .appNavLink { position: relative; }
 .navSpin { margin-left: auto; width: 10px; height: 10px; border-radius: 50%; border: 2px solid rgba(var(--purple-rgb), 0.3); border-top-color: var(--purple); animation: navSpin 0.8s linear infinite; flex-shrink: 0; }
 .navDot { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
+/* collapsed menu: a corner badge on the icon, not an inline item squeezed against its edge */
+.navBadge { position: absolute; top: 5px; right: 5px; margin: 0; box-shadow: 0 0 0 2px var(--bg); }
 @keyframes navSpin { to { transform: rotate(360deg); } }

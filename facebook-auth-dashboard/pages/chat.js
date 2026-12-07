@@ -25,6 +25,15 @@ const SUGGESTIONS = [
 ];
 
 const rel = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); if (m < 60) return `${m} min`; const h = Math.floor(m / 60); if (h < 36) return `${h}h ${m % 60 ? `${m % 60}m` : ""}`.trim(); return `${Math.round(h / 24)} days`; };
+// "2:23 PM" today, "Mon 2:23 PM" this week, a date otherwise: tells apart conversations that start with the same words.
+const stamp = (iso) => {
+  try {
+    const d = new Date(iso); const days = (Date.now() - d) / 86400000;
+    const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    if (d.toDateString() === new Date().toDateString()) return time;
+    return days < 6 ? `${d.toLocaleDateString([], { weekday: "short" })} ${time}` : d.toLocaleDateString([], { day: "numeric", month: "short" });
+  } catch { return ""; }
+};
 const when = (iso) => { try { const d = new Date(iso); const far = d - Date.now() > 20 * 3600 * 1000; return d.toLocaleString([], far ? { weekday: "short", hour: "numeric", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
 const TOOL_LABEL = { get_funnel: "Walked the funnel", compare_periods: "Compared two periods", get_performance: "Read performance", get_changes: "Checked account changes", list_entities: "Looked up campaigns / ad sets", read_landing_page: "Read a landing page", get_landing_pages: "Found the pages your ads send traffic to" };
 
@@ -50,6 +59,13 @@ function UsageMeter({ allowance }) {
       })}
     </div>
   );
+}
+
+function Elapsed({ since }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const sec = Math.max(0, Math.round((now - (since || now)) / 1000));
+  return <span className={styles.elapsed}>{Math.floor(sec / 60)}:{String(sec % 60).padStart(2, "0")}</span>;
 }
 
 function LimitBanner({ blocked }) {
@@ -248,7 +264,7 @@ export default function Chat() {
             {threads.map((t) => (
               <div key={t.id} role="button" tabIndex={0} className={`${styles.thread} ${t.id === activeId ? styles.threadOn : ""}`} onClick={() => openThread(t.id)} onMouseEnter={() => prefetch(t.id)} onKeyDown={(e) => { if (e.key === "Enter") openThread(t.id); }}>
                 <span className={styles.threadTitle}>{runs[t.id] ? <i className={styles.spin} title="Working on an answer" /> : unread.has(t.id) ? <i className={styles.unreadDot} title="New answer" /> : null}{t.title}</span>
-                <span className={styles.threadSub}>{t.accountName || t.accountId}</span>
+                <span className={styles.threadSub}>{[t.accountName || t.accountId, stamp(t.updatedAt)].filter(Boolean).join(" · ")}</span>
                 <button type="button" className={styles.threadDel} aria-label="Delete conversation" onClick={(e) => removeThread(e, t.id)}><CloseIcon size={12} /></button>
               </div>
             ))}
@@ -289,8 +305,8 @@ export default function Chat() {
             {busy && (
               <div className={styles.rowBot}>
                 <div className={styles.working}>
-                  <div className={styles.workHead}><span className={styles.dots}><i /><i /><i /></span>{status}<button type="button" className={styles.stopLink} disabled={run?.stopping} onClick={() => stop(activeId || DRAFT_KEY)}>{run?.stopping ? "Stopping…" : "Stop"}</button></div>
-                  <p className={styles.bgNote}>You can open another conversation or screen. I will keep working and tell you when it is ready.</p>
+                  <div className={styles.workHead}><span className={styles.dots}><i /><i /><i /></span>{status}<Elapsed since={run?.startedAt} /><button type="button" className={styles.stopLink} disabled={run?.stopping} onClick={() => stop(activeId || DRAFT_KEY)}>{run?.stopping ? "Stopping…" : "Stop"}</button></div>
+                  <p className={styles.bgNote}>Deep answers take 1–2 minutes (a page review adds about 40 seconds). You can open another conversation or screen; I will keep working and tell you when it is ready.</p>
                   {plan && (
                     <ol className={styles.planList}>
                       {plan.steps.map((st, i) => { const done = Math.min(plan.done, plan.steps.length - 1); return <li key={st} className={i < done ? styles.planDone : i === done ? styles.planNow : ""}>{i < done ? <CheckIcon size={12} /> : <span className={styles.planDot} />}{st}</li>; })}
