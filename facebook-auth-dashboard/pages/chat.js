@@ -6,6 +6,7 @@ import { publicSession } from "@/lib/publicSession";
 import Layout from "@/components/Layout";
 import AccountSelect from "@/components/AccountSelect";
 import ChatMarkdown from "@/components/chat/ChatMarkdown";
+import ReportView from "@/components/chat/ReportView";
 import { useAccounts } from "@/components/AccountProvider";
 import { ChatIcon, CheckIcon, CloseIcon, CopyIcon, PlusIcon, SendIcon } from "@/components/icons";
 import styles from "@/styles/Chat.module.css";
@@ -15,6 +16,7 @@ const SUGGESTIONS = [
   "Why did my ROAS change compared with the 7 days before?",
   "Which campaigns spend the most but return the least?",
   "Where is the biggest drop-off in my funnel right now?",
+  "Do a full audit of my account for the last 30 days.",
   "What was changed in the account this week?",
   "Which ad sets wasted money in the last 14 days?",
   "Where am I losing people between click and purchase, and why?",
@@ -24,7 +26,7 @@ const SUGGESTIONS = [
 const usd = (n) => `$${(Number(n) || 0).toFixed(2)}`;
 const cents = (n) => (n < 0.1 ? `${(n * 100).toFixed(1)}¢` : usd(n));
 const clock = (iso) => { try { return new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
-const TOOL_LABEL = { compare_periods: "Compared two periods", get_performance: "Read performance", get_changes: "Checked account changes", list_entities: "Looked up campaigns / ad sets", read_landing_page: "Read a landing page" };
+const TOOL_LABEL = { get_funnel: "Walked the funnel", compare_periods: "Compared two periods", get_performance: "Read performance", get_changes: "Checked account changes", list_entities: "Looked up campaigns / ad sets", read_landing_page: "Read a landing page" };
 
 function UsageMeter({ allowance }) {
   if (!allowance) return null;
@@ -78,6 +80,7 @@ export default function Chat() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [plan, setPlan] = useState(null); // { steps, done, skills } while the agent is working
   const [error, setError] = useState("");
   const [allowance, setAllowance] = useState(null);
   const scroller = useRef(null);
@@ -103,7 +106,7 @@ export default function Chat() {
   useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" }); }, [messages, status]);
 
   function newChat() {
-    setActiveId(null); setThreadAccount(""); setMessages([]); setError(""); setStatus("");
+    setActiveId(null); setThreadAccount(""); setMessages([]); setError(""); setStatus(""); setPlan(null);
     setTimeout(() => box.current?.focus(), 0);
   }
 
@@ -134,7 +137,7 @@ export default function Chat() {
   async function send(text) {
     const message = (text ?? input).trim();
     if (busy || message.length < 2 || !selectedAccountId || blocked) return;
-    setInput(""); setError(""); setBusy(true); setStatus("Thinking…");
+    setInput(""); setError(""); setBusy(true); setStatus("Thinking…"); setPlan(null);
     setMessages((m) => [...m, { id: `u${Date.now()}`, role: "user", content: message }]);
     try {
       const res = await fetch("/api/chat/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId: activeId, accountId: selectedAccountId, accountName, message }) });
@@ -158,6 +161,8 @@ export default function Chat() {
           let ev; try { ev = JSON.parse(line); } catch { continue; }
           if (ev.type === "thread") { setActiveId(ev.id); setThreadAccount(ev.accountId); }
           else if (ev.type === "status") setStatus(ev.text);
+          else if (ev.type === "plan") setPlan({ steps: ev.steps, done: 0, skills: ev.skills });
+          else if (ev.type === "step") setPlan((p) => (p ? { ...p, done: ev.n } : p));
           else if (ev.type === "done") { finished = true; setMessages((m) => [...m, ev.message]); setAllowance(ev.allowance); }
           else if (ev.type === "error") { finished = true; setError(ev.error); }
         }
@@ -166,13 +171,14 @@ export default function Chat() {
     } catch (e) {
       setError(e.message || "Something went wrong");
     } finally {
-      setBusy(false); setStatus("");
+      setBusy(false); setStatus(""); setPlan(null);
       refreshThreads();
     }
   }
 
   const onKey = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } };
   const empty = messages.length === 0;
+  const lastBotId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
 
   return (
     <Layout>
@@ -205,7 +211,7 @@ export default function Chat() {
             {empty && (
               <div className={styles.hello}>
                 <h1 className={styles.helloTitle}>What do you want to know about {accountName || "your ad account"}?</h1>
-                <p className={styles.helloSub}>Ask in plain words. I read your live Meta data, work out what moved and why, and tell you what to do. I can read the account, not change it.</p>
+                <p className={styles.helloSub}>Ask in plain words. I investigate your live Meta data like an analyst: what moved, why, where and when, with charts, and a prioritised plan of what to do. I read the account, I never change it. E-commerce and marketing questions only. Tip: tell me what you changed and when (discounts, site revamp) and I will line it up against the data.</p>
                 <div className={styles.chips}>
                   {SUGGESTIONS.map((s) => <button key={s} type="button" className={styles.chip} disabled={!selectedAccountId || busy || !!blocked} onClick={() => send(s)}>{s}</button>)}
                 </div>
@@ -214,12 +220,26 @@ export default function Chat() {
             {messages.map((m) => (
               <div key={m.id} className={m.role === "user" ? styles.rowUser : styles.rowBot}>
                 <div className={m.role === "user" ? styles.bubbleUser : styles.bubbleBot}>
-                  {m.role === "user" ? m.content : <ChatMarkdown text={m.content} />}
+                  {m.role === "user" ? m.content : m.meta?.blocks?.length ? <ReportView blocks={m.meta.blocks} /> : <ChatMarkdown text={m.content} />}
                 </div>
                 {m.role === "assistant" && <AssistantFooter meta={m.meta} text={m.content} />}
+                {m.role === "assistant" && !busy && m.id === lastBotId && m.meta?.followups?.length > 0 && (
+                  <div className={styles.follow}>{m.meta.followups.map((q) => <button key={q} type="button" className={styles.chip} disabled={!!blocked} onClick={() => send(q)}>{q}</button>)}</div>
+                )}
               </div>
             ))}
-            {busy && <div className={styles.rowBot}><div className={styles.working}><span className={styles.dots}><i /><i /><i /></span>{status}</div></div>}
+            {busy && (
+              <div className={styles.rowBot}>
+                <div className={styles.working}>
+                  <div className={styles.workHead}><span className={styles.dots}><i /><i /><i /></span>{status}</div>
+                  {plan && (
+                    <ol className={styles.planList}>
+                      {plan.steps.map((st, i) => <li key={st} className={i < plan.done ? styles.planDone : i === plan.done ? styles.planNow : ""}>{i < plan.done ? <CheckIcon size={12} /> : <span className={styles.planDot} />}{st}</li>)}
+                    </ol>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className={styles.dock}>

@@ -19,5 +19,5 @@ export const LIMITS = {
   fiveHour: { label: "5 hours", ms: 5 * 3600 * 1000, usd: num(process.env.CHAT_LIMIT_5H_USD, 1) },
   week: { label: "7 days", ms: 7 * 24 * 3600 * 1000, usd: num(process.env.CHAT_LIMIT_WEEK_USD, 15) },
 };
-// Most one answer may cost, whatever is left of the allowance.
-export const MAX_TURN_USD = 0.1;
+// Most one answer may cost, whatever is left of the allowance. A deep investigation is about 2-4 cents.
+export const MAX_TURN_USD = 0.35;
