@@ -1,0 +1,156 @@
+import { neon } from "@neondatabase/serverless";
+import { randomUUID } from "crypto";
+import { LIMITS } from "./models";
+
+// Chat storage: conversations, their messages, and a spend ledger. Everything is keyed by the Google email of the signed-in
+// session (never by anything the browser sends). The ledger is what the 5-hour and 7-day allowances are counted from.
+let client = null;
+let tablesReady = null;
+
+function db() {
+  const url = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+  if (!url) return null;
+  return (client ||= neon(url));
+}
+
+async function ensureTables(sql) {
+  tablesReady ||= (async () => {
+    await sql`create table if not exists chat_threads (
+      id text primary key,
+      google_email text not null,
+      account_id text not null,
+      account_name text,
+      title text not null,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    )`;
+    await sql`create index if not exists chat_threads_owner_idx on chat_threads (google_email, updated_at desc)`;
+    await sql`create table if not exists chat_messages (
+      id bigserial primary key,
+      thread_id text not null,
+      role text not null,
+      content text not null,
+      meta jsonb,
+      created_at timestamptz not null default now()
+    )`;
+    await sql`create index if not exists chat_messages_thread_idx on chat_messages (thread_id, id)`;
+    await sql`create table if not exists chat_usage (
+      id bigserial primary key,
+      google_email text not null,
+      thread_id text,
+      model text,
+      cost_usd double precision not null,
+      prompt_tokens integer not null default 0,
+      completion_tokens integer not null default 0,
+      created_at timestamptz not null default now()
+    )`;
+    await sql`create index if not exists chat_usage_owner_idx on chat_usage (google_email, created_at desc)`;
+  })();
+  try { await tablesReady; } catch (err) { tablesReady = null; throw err; }
+}
+
+async function ready() {
+  const sql = db();
+  if (!sql) return null;
+  await ensureTables(sql);
+  return sql;
+}
+
+export const chatConfigured = () => !!db();
+
+const r4 = (n) => Math.round(n * 1e4) / 1e4;
+
+/** Pure: spend and reset time for one rolling window, from this person's ledger rows (oldest first). */
+export function windowState(rows, now, { ms, usd, label }) {
+  const inside = rows.filter((r) => now - r.at < ms);
+  const used = inside.reduce((t, r) => t + r.cost, 0);
+  let resetsAt = null;
+  if (used >= usd) {
+    // The moment enough old spend has aged out for the person to be under the limit again.
+    let left = used;
+    for (const r of inside) {
+      left -= r.cost;
+      if (left < usd) { resetsAt = new Date(r.at + ms).toISOString(); break; }
+    }
+  }
+  return { used: r4(used), limit: usd, remaining: r4(Math.max(usd - used, 0)), label, resetsAt, full: used >= usd };
+}
+
+export async function getAllowance(email) {
+  const sql = await ready();
+  if (!sql) return null;
+  const since = new Date(Date.now() - LIMITS.week.ms).toISOString();
+  const rows = (await sql`select cost_usd, created_at from chat_usage where google_email = ${email} and created_at > ${since} order by created_at asc`)
+    .map((r) => ({ cost: Number(r.cost_usd), at: new Date(r.created_at).getTime() }));
+  const now = Date.now();
+  const fiveHour = windowState(rows, now, LIMITS.fiveHour);
+  const week = windowState(rows, now, LIMITS.week);
+  const blocked = fiveHour.full || week.full
+    ? { window: week.full && (!fiveHour.full || (week.resetsAt || "") > (fiveHour.resetsAt || "")) ? "week" : "fiveHour", resetsAt: [fiveHour.full && fiveHour.resetsAt, week.full && week.resetsAt].filter(Boolean).sort().pop() }
+    : null;
+  return { fiveHour, week, blocked, remainingUsd: Math.min(fiveHour.remaining, week.remaining) };
+}
+
+export async function recordSpend(email, threadId, model, usage) {
+  const sql = await ready();
+  if (!sql || !usage?.costUsd) return;
+  await sql`insert into chat_usage (google_email, thread_id, model, cost_usd, prompt_tokens, completion_tokens)
+    values (${email}, ${threadId}, ${model}, ${usage.costUsd}, ${usage.promptTokens || 0}, ${usage.completionTokens || 0})`;
+}
+
+export async function listThreads(email) {
+  const sql = await ready();
+  if (!sql) return null;
+  const rows = await sql`select id, account_id, account_name, title, updated_at from chat_threads where google_email = ${email} order by updated_at desc limit 60`;
+  return rows.map((r) => ({ id: r.id, accountId: r.account_id, accountName: r.account_name, title: r.title, updatedAt: r.updated_at }));
+}
+
+export async function getThread(email, id) {
+  const sql = await ready();
+  if (!sql) return null;
+  const [t] = await sql`select id, account_id, account_name, title from chat_threads where id = ${id} and google_email = ${email}`;
+  if (!t) return undefined;
+  const msgs = await sql`select id, role, content, meta, created_at from chat_messages where thread_id = ${id} order by id asc limit 200`;
+  return {
+    thread: { id: t.id, accountId: t.account_id, accountName: t.account_name, title: t.title },
+    messages: msgs.map((m) => ({ id: m.id, role: m.role, content: m.content, meta: m.meta || null, createdAt: m.created_at })),
+  };
+}
+
+/** Creates the conversation on the first message; later messages must belong to the same person. */
+export async function ensureThread(email, { id, accountId, accountName, firstMessage }) {
+  const sql = await ready();
+  if (!sql) return null;
+  if (id) {
+    const [t] = await sql`select id, account_id, account_name from chat_threads where id = ${id} and google_email = ${email}`;
+    return t ? { id: t.id, accountId: t.account_id, accountName: t.account_name, isNew: false } : undefined;
+  }
+  const newId = randomUUID();
+  const title = firstMessage.replace(/\s+/g, " ").trim().slice(0, 60);
+  await sql`insert into chat_threads (id, google_email, account_id, account_name, title) values (${newId}, ${email}, ${accountId}, ${accountName || null}, ${title})`;
+  return { id: newId, accountId, accountName, isNew: true };
+}
+
+export async function addMessage(threadId, role, content, meta = null) {
+  const sql = await ready();
+  if (!sql) return null;
+  const [row] = await sql`insert into chat_messages (thread_id, role, content, meta) values (${threadId}, ${role}, ${content}, ${meta ? JSON.stringify(meta) : null}::jsonb) returning id, created_at`;
+  await sql`update chat_threads set updated_at = now() where id = ${threadId}`;
+  return { id: row.id, createdAt: row.created_at };
+}
+
+/** The last few turns as plain text, for the model's memory of the conversation. */
+export async function recentTurns(threadId, limit = 8) {
+  const sql = await ready();
+  if (!sql) return [];
+  const rows = await sql`select role, content from chat_messages where thread_id = ${threadId} order by id desc limit ${limit}`;
+  return rows.reverse().map((r) => ({ role: r.role, content: r.role === "assistant" ? r.content.slice(0, 1800) : r.content }));
+}
+
+export async function deleteThread(email, id) {
+  const sql = await ready();
+  if (!sql) return null;
+  const owned = await sql`delete from chat_threads where id = ${id} and google_email = ${email} returning id`;
+  if (owned.length) await sql`delete from chat_messages where thread_id = ${id}`;
+  return owned.length > 0;
+}

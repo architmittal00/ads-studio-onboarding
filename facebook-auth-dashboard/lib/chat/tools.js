@@ -3,7 +3,7 @@ import { fetchActivities } from "../activityLog";
 import { describeChangeDetail } from "../activityChangeDetail";
 import { BREAKDOWN_GROUPS, aggregateRowMetrics, deriveRowMetrics, getMetric, resolveGraphFields } from "../insightsMetrics";
 
-// TEMPORARY spike (to be removed): the compact, read-only tools an RCA agent gets. Each returns a SMALL summary (never raw
+// The compact, read-only tools an RCA agent gets. Each returns a SMALL summary (never raw
 // tables) and does the arithmetic in code: models are unreliable at date maths and at maths over many rows.
 
 const FUNNEL_KEYS = ["spend", "impressions", "clicks", "ctr", "cpc", "cpm", "frequency", "landing_page_views", "add_to_cart", "initiate_checkout", "add_payment_info", "purchases", "revenue", "roas", "cost_per_purchase", "aov", "lpv_rate", "cart_rate", "ic_rate", "ic_to_purchase_rate", "cvr_rate"];

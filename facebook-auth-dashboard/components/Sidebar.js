@@ -32,9 +32,11 @@ import {
   CalendarIcon,
   ClipboardCheckIcon,
   UploadCloudIcon,
+  ChatIcon,
 } from "./icons";
 
 const LINKS = [
+  { href: "/chat", label: "Ask Sentinel", icon: ChatIcon },
   { href: "/report", label: "Audit Report", icon: FileTextIcon },
   { href: "/explore", label: "Custom Views", icon: ChartIcon },
   { href: "/recommendations", label: "Recommendations", icon: RulesIcon },
