@@ -183,8 +183,8 @@ export default function Sidebar() {
             >
               <Icon size={17} />
               {expanded && <span>{link.label}</span>}
-              {link.href === "/chat" && chatRunning > 0 && <i className={styles.navSpin} title="Ask Sentinel is working on an answer" />}
-              {link.href === "/chat" && chatRunning === 0 && chatUnread.size > 0 && <i className={styles.navDot} title="An answer is ready" />}
+              {link.href === "/chat" && chatRunning > 0 && <i className={expanded ? styles.navSpin : `${styles.navSpin} ${styles.navBadge}`} title="Ask Sentinel is working on an answer" />}
+              {link.href === "/chat" && chatRunning === 0 && chatUnread.size > 0 && <i className={expanded ? styles.navDot : `${styles.navDot} ${styles.navBadge}`} title="An answer is ready" />}
             </Link>
           );
         })}
