@@ -3,6 +3,7 @@ import { CHAT_MODEL, FALLBACK_MODEL, MAX_TURN_USD } from "./models";
 import { playbooksFor } from "./skills";
 import { REFUSAL, route } from "./router";
 import { parseReport } from "./report";
+import { headlineOf, stripUngrounded, ungroundedQuotes } from "./grounding";
 
 // One chat turn: the model answers from read-only Meta tools in a capped loop on an open-weight model via OpenRouter.
 // Spend (OpenRouter's own cost accounting) is accumulated in the caller's `usage` object so it is recorded even if the turn fails.
@@ -32,6 +33,7 @@ THE QUESTION: answer the LATEST message directly: "${String(question).replace(/\
 HOW YOU WORK
 - Investigate before you answer. Never answer from the first number. Form hypotheses, test them with tools, rule things out, and keep going until you can explain the cause or know what the data cannot show. Call independent tools in the same round. You have at most ${MAX_STEPS - 1} tool rounds.
 - Never invent or estimate a figure. Every number in your answer comes from a tool result in this conversation, with its period. If data is missing, say so.
+- Never invent or paraphrase a name. Campaign, ad set, ad and page names must be copied character for character from tool results. The opening line is written with the data in front of you: describe things by number, rank or share of spend rather than quoting a name, unless you copy it exactly.
 - Do not project beyond the data. If you estimate an impact (extra purchases, revenue), label it an estimate, show the arithmetic from tool numbers in one line, and keep it conservative; never state a monthly or yearly figure you did not derive from a tool result.
 - Read direction carefully: a LOWER cost per purchase is better, a HIGHER CPM is worse; a negative % change means the metric fell.
 - You can read the account but cannot change it. For changes, tell the person where in Sentinel to do it (Custom Views for edits and pausing, Launch Ad or Bulk Launch Ads for launching, Custom Rules for automation).
@@ -131,7 +133,7 @@ export async function runTurn({ token, accountId, email, threadId, history = [],
   const today = todayIn(meta.timezone);
   // Web addresses the person has given in this conversation are the only ones the agent may open (besides the account's own ad pages).
   const allowedHosts = new Set([...history.filter((h) => h.role === "user").map((h) => h.content), message].flatMap(urlsIn).map(hostOf).filter(Boolean));
-  const ctx = { allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
+  const ctx = { allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], seen: "", bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
 
   // Gate + route: off-topic questions stop here; otherwise pick the skills and show the plan.
   const lastAssistant = [...history].reverse().find((h) => h.role === "assistant")?.content || "";
@@ -169,7 +171,7 @@ export async function runTurn({ token, accountId, email, threadId, history = [],
       onStatus(statusFor(tc.function.name, args));
       const t0 = Date.now();
       let out; let error = "";
-      try { out = forModel(await runTool(tc.function.name, args, ctx)); } catch (e) { error = e.message; out = JSON.stringify({ error: error.slice(0, 300) }); }
+      try { out = forModel(await runTool(tc.function.name, args, ctx)); ctx.seen += out; } catch (e) { error = e.message; out = JSON.stringify({ error: error.slice(0, 300) }); }
       trace.push({ tool: tc.function.name, args, ms: Date.now() - t0, error: error ? error.slice(0, 200) : undefined });
       return { role: "tool", tool_call_id: tc.id, content: out };
     }));
@@ -206,6 +208,23 @@ export async function runTurn({ token, accountId, email, threadId, history = [],
     answer = stopped === "budget"
       ? "I ran out of budget for this one question before I could finish. Try asking something narrower (one campaign, or a shorter date range)."
       : "I couldn't put a complete answer together. Please try again or ask it a little differently.";
+  }
+  // Names in the headline must come from the data: ask for a rewrite, and drop any that still do not.
+  if (!failed && answer) {
+    const known = `${ctx.seen}\n${message}\n${history.filter((h) => h.role === "user").map((h) => h.content).join("\n")}`;
+    const line = headlineOf(answer);
+    const bad = line ? ungroundedQuotes(line, known) : [];
+    if (bad.length) {
+      let fixed = line;
+      try {
+        const json = await complete([...messages, { role: "assistant", content: line }, { role: "user", content: `That opening line quotes names that do not appear anywhere in the data: ${bad.map((b) => `"${b}"`).join(", ")}. Rewrite ONLY that opening line so it uses names copied exactly from the tool results, or no names at all (describe them by rank, share of spend or numbers instead). Reply with just the line, starting with "# ".` }], false, CHAT_MODEL.id, 300, signal);
+        bill(usage, json, CHAT_MODEL.id);
+        const candidate = textOf(json.choices?.[0]?.message).split("\n")[0].trim();
+        if (/^#\s/.test(candidate) && !ungroundedQuotes(candidate, known).length) fixed = candidate;
+      } catch (e) { if (e instanceof Cancelled) throw e; }
+      if (fixed === line) fixed = stripUngrounded(line, bad);
+      answer = answer.replace(line, fixed);
+    }
   }
   const report = failed ? { blocks: [{ type: "markdown", text: answer }], followups: [] } : parseReport(answer, ctx.visuals);
   return { answer, blocks: report.blocks, followups: report.followups, skills: skills.ids, stopped, failed, trace, debug: debug.length ? debug : undefined, ms: Date.now() - started, account: meta.name };
