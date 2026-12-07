@@ -64,6 +64,7 @@ async function ensureTables(sql) {
       started_at timestamptz not null default now(),
       updated_at timestamptz not null default now()
     )`;
+    await sql`create unique index if not exists chat_runs_one_running on chat_runs (thread_id) where status = 'running'`;
     await sql`create index if not exists chat_runs_owner_idx on chat_runs (google_email, status)`;
     await sql`create index if not exists chat_usage_owner_idx on chat_usage (google_email, created_at desc)`;
   })();
@@ -207,7 +208,12 @@ export async function startRun(email, threadId) {
   const [{ n }] = await sql`select count(*)::int as n from chat_runs where google_email = ${email} and status = 'running'`;
   if (n >= MAX_ACTIVE_RUNS) return { tooMany: true };
   const id = randomUUID();
-  await sql`insert into chat_runs (id, thread_id, google_email) values (${id}, ${threadId}, ${email})`;
+  try {
+    await sql`insert into chat_runs (id, thread_id, google_email) values (${id}, ${threadId}, ${email})`;
+  } catch (err) {
+    if (/unique|duplicate/i.test(String(err?.message))) return { busy: true }; // two sends raced; the other one won
+    throw err;
+  }
   return { id };
 }
 
