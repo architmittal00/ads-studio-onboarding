@@ -39,6 +39,13 @@ export function parseReport(raw, visuals = []) {
     const picked = [...visuals].sort((a, b) => (rank[a.type] ?? 9) - (rank[b.type] ?? 9)).slice(0, 4).map((v) => ({ type: "visual", visual: v }));
     blocks.splice(blocks.length ? 1 : 0, 0, ...picked);
   }
+  // Screenshots are the evidence the person asked for: never drop them because the agent forgot to place them.
+  const shown = new Set(blocks.filter((b) => b.type === "visual").map((b) => b.visual.id));
+  const loose = visuals.filter((v) => v.type === "screenshots" && !shown.has(v.id)).map((v) => ({ type: "visual", visual: v }));
+  if (loose.length) {
+    const at = blocks.findIndex((b) => b.type === "actions");
+    blocks.splice(at >= 0 ? at : blocks.length, 0, ...loose);
+  }
   if (actions.length && !blocks.some((b) => b.type === "actions")) blocks.push({ type: "actions", items: actions });
   return { blocks, followups };
 }
