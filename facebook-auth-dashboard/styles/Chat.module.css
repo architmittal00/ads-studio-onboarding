@@ -185,3 +185,21 @@
 .planNow .planDot { border-color: var(--purple); background: rgba(var(--purple-rgb), 0.3); }
 
 @media (max-width: 900px) { .barRow, .divRow, .fRow { grid-template-columns: 1fr; } }
+
+/* ── page review: screenshots + numbered findings ── */
+.shotsWrap { display: flex; flex-direction: column; gap: 14px; }
+.shots { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.shot { position: relative; display: block; overflow: hidden; border-radius: 12px; border: 1px solid var(--border2); background: var(--card); text-decoration: none; }
+.shot img { display: block; width: 100%; height: auto; max-height: 520px; object-fit: cover; object-position: top; }
+.shotMobile { width: 220px; border-radius: 22px; border-width: 3px; }
+.shotDesktop { flex: 1; min-width: 300px; }
+.shotTag { position: absolute; top: 8px; left: 8px; z-index: 1; padding: 2px 9px; border-radius: 20px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; background: rgba(var(--bg-rgb), 0.85); color: var(--t1); }
+.findings { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; counter-reset: find; }
+.findings li { counter-increment: find; position: relative; display: flex; flex-direction: column; gap: 3px; padding: 10px 12px 10px 38px; border-radius: 10px; background: var(--card); border-left: 3px solid var(--amber); font-size: 12.5px; line-height: 1.5; color: var(--t2); }
+.findings li::before { content: counter(find); position: absolute; left: 10px; top: 10px; width: 20px; height: 20px; border-radius: 50%; background: var(--card2); color: var(--t1); font-size: 11px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+.find_high { border-left-color: var(--red) !important; }
+.find_low { border-left-color: var(--green) !important; }
+.findHead { display: flex; align-items: baseline; gap: 10px; }
+.findHead b { color: var(--t1); font-size: 13px; }
+.findHead em { font-style: normal; font-size: 11px; color: var(--t3); }
+.findFix { color: var(--t1); font-weight: 600; }

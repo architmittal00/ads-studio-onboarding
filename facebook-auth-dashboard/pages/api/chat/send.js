@@ -47,6 +47,8 @@ export default async function handler(req, res) {
     const out = await runTurn({
       token: session.accessToken,
       accountId: thread.accountId,
+      email,
+      threadId: thread.id,
       history,
       message: text,
       budgetUsd: Math.min(MAX_TURN_USD, allowance.remainingUsd),

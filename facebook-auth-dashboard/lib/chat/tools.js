@@ -1,4 +1,7 @@
 import { readPage } from "./pageReader";
+import { capturePage } from "./screenshot";
+import { reviewScreens } from "./vision";
+import { saveImage } from "./chatDb";
 import { BENCH, STAGES, barList, dataTable, driverBridge, fmt, kpiCompare, statusOf, trend } from "./visuals";
 import { graphGet, graphGetAllPages, graphGetInsights } from "../facebookGraph";
 import { fetchActivities } from "../activityLog";
@@ -163,6 +166,14 @@ export const TOOL_DEFS = [
   {
     type: "function",
     function: {
+      name: "review_page_visually",
+      description: "Opens a public page in a real browser, takes phone and desktop screenshots (shown to the person in the answer) and has a vision specialist review them for conversion: above the fold, offer clarity, trust, product info, friction, mobile layout. Use it whenever the person gives a landing/collection/product page URL, or for CRO questions where the page matters. Slower than read_landing_page (about 30-60 seconds), so call it once per page and at most two pages per answer.",
+      parameters: { type: "object", properties: { url: { type: "string", description: "Full https:// address" } }, required: ["url"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "list_entities",
       description: "The structure of the account: campaigns or ad sets with status, objective, budget. Use to find ids/names or check what is active.",
       parameters: { type: "object", properties: { level: { type: "string", enum: ["campaign", "adset"] }, only_active: { type: "boolean", description: "Default true." }, name_contains: { type: "string" } }, required: ["level"] },
@@ -281,6 +292,19 @@ export async function runTool(name, args, ctx) {
     return { days, total_events_in_window: (json.data || []).length, shown: events.length, events, visuals: takeListed(ctx), visual_ids: [id] };
   }
   if (name === "read_landing_page") return readPage(a.url);
+  if (name === "review_page_visually") {
+    if ((ctx.pagesReviewed = (ctx.pagesReviewed || 0) + 1) > 2) throw new Error("At most two pages can be reviewed in one answer");
+    const shots = await capturePage(a.url);
+    if (!shots.length) throw new Error("The page could not be opened in a browser (it may block automated visits or be down)");
+    const ids = await Promise.all(shots.map((s) => saveImage(ctx.email, ctx.threadId, s.mime, s.buffer)));
+    let review = null; let reviewError = "";
+    try { review = await reviewScreens({ shots, url: a.url, context: ctx.cro || "", bill: ctx.bill }); } catch (e) { reviewError = String(e.message || e).slice(0, 160); }
+    const visual = { type: "screenshots", title: `Page review: ${String(a.url).replace(/^https?:\/\//, "").slice(0, 70)}`, url: a.url, shots: shots.map((s, i) => ({ device: s.device, imageId: ids[i], width: s.width, height: s.height, truncated: s.truncated })), findings: review?.findings || [], note: review ? undefined : "The visual review was unavailable; the screenshots are still shown." };
+    const vid = addVisual(ctx, visual, "Phone and desktop screenshots of the page with the specialist's numbered findings");
+    let text = null;
+    try { const t = await readPage(a.url); text = { title: t.title, headings: t.headings?.slice(0, 10), buttons: t.buttons_and_links_text?.slice(0, 12), prices_seen: t.prices_seen, signals_present_in_text: t.signals_present_in_text }; } catch { /* the screenshots are the main evidence */ }
+    return { url: a.url, screenshots_taken: shots.map((s) => s.device), first_impression: review?.first_impression, strengths: review?.strengths, findings: review?.findings, review_unavailable: reviewError || undefined, page_text: text, visuals: takeListed(ctx), visual_ids: [vid] };
+  }
   if (name === "list_entities") {
     const level = a.level === "adset" ? "adset" : "campaign";
     const fields = level === "campaign" ? "id,name,effective_status,objective,daily_budget,lifetime_budget" : "id,name,effective_status,campaign{name},daily_budget,lifetime_budget,optimization_goal";

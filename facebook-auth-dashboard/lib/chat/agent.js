@@ -52,6 +52,7 @@ const statusFor = (name, a = {}) => {
   if (name === "get_performance") return `Pulling ${a.level || "campaign"} performance${a.breakdown && a.breakdown !== "none" ? ` by ${String(a.breakdown).replace(/_/g, " ")}` : ""}${a.daily ? " day by day" : ""}…`;
   if (name === "get_changes") return "Checking what was changed in the account…";
   if (name === "get_funnel") return `Walking the conversion funnel${a.split_by && a.split_by !== "none" ? ` by ${a.split_by}` : ""}…`;
+  if (name === "review_page_visually") { try { return `Opening ${new URL(a.url).hostname} and taking screenshots…`; } catch { return "Taking screenshots of the page…"; } }
   if (name === "read_landing_page") { try { return `Reading ${new URL(a.url).hostname}…`; } catch { return "Reading the page…"; } }
   if (name === "list_entities") return `Looking up your ${a.level === "adset" ? "ad sets" : "campaigns"}…`;
   return "Working…";
@@ -106,12 +107,12 @@ const WRAP_UP = "Write your final answer now from the tool results above (or fro
  * history: earlier turns [{role, content}]. budgetUsd: stop calling the model once this much has been spent this turn.
  * usage: caller-owned accumulator { requests, promptTokens, completionTokens, costUsd }.
  */
-export async function runTurn({ token, accountId, history = [], message, budgetUsd, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {} }) {
+export async function runTurn({ token, accountId, email, threadId, history = [], message, budgetUsd, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {} }) {
   const started = Date.now();
   const cap = Math.min(budgetUsd ?? MAX_TURN_USD, MAX_TURN_USD);
   const meta = await accountMeta(accountId, token);
   const today = todayIn(meta.timezone);
-  const ctx = { token, accountId, today, currency: meta.currency, visuals: [] };
+  const ctx = { token, accountId, email, threadId, today, currency: meta.currency, visuals: [], bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
 
   // Gate + route: off-topic questions stop here; otherwise pick the skills and show the plan.
   const lastAssistant = [...history].reverse().find((h) => h.role === "assistant")?.content || "";
