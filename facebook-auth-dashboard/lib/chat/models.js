@@ -6,6 +6,13 @@ export const CHAT_MODEL = {
   out: 0.8,
 };
 
+// Used only when the main model comes back with no text. Override with env CHAT_FALLBACK_MODEL_ID.
+export const FALLBACK_MODEL = {
+  id: process.env.CHAT_FALLBACK_MODEL_ID || "deepseek/deepseek-v4.1-flash",
+  in: 0.05,
+  out: 0.48,
+};
+
 // What one person may spend (OpenRouter cost, USD) in a rolling window. Env overrides are for tuning, not users.
 const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
 export const LIMITS = {

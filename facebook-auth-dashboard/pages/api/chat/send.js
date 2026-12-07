@@ -1,7 +1,7 @@
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
 import { runTurn } from "@/lib/chat/agent";
-import { CHAT_MODEL, MAX_TURN_USD } from "@/lib/chat/models";
+import { CHAT_MODEL, FALLBACK_MODEL, MAX_TURN_USD } from "@/lib/chat/models";
 import { addMessage, chatConfigured, ensureThread, getAllowance, recentTurns, recordSpend } from "@/lib/chat/chatDb";
 
 // POST { threadId?, accountId, accountName?, message } -> newline-delimited JSON events, so the page can show progress while
@@ -53,7 +53,8 @@ export default async function handler(req, res) {
       usage,
       onStatus: (s) => send({ type: "status", text: s }),
     });
-    const meta = { trace: out.trace, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, ms: out.ms, model: CHAT_MODEL.id, stopped: out.stopped || undefined };
+    const usedModel = out.stopped === "backup-model" ? FALLBACK_MODEL.id : CHAT_MODEL.id;
+    const meta = { trace: out.trace, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, ms: out.ms, model: usedModel, stopped: out.stopped || undefined, failed: out.failed || undefined, debug: out.debug };
     const saved = await addMessage(thread.id, "assistant", out.answer, meta);
     await recordSpend(email, thread.id, CHAT_MODEL.id, usage);
     send({ type: "done", message: { id: saved?.id, role: "assistant", content: out.answer, meta, createdAt: saved?.createdAt }, allowance: await getAllowance(email) });
