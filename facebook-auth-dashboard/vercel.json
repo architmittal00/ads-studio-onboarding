@@ -88,7 +88,8 @@
       "maxDuration": 120
     },
     "pages/api/chat/send.js": {
-      "maxDuration": 120
+      "maxDuration": 240,
+      "memory": 3008
     }
   }
 }

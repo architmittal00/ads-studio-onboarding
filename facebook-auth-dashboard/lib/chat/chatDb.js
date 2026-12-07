@@ -44,6 +44,14 @@ async function ensureTables(sql) {
       completion_tokens integer not null default 0,
       created_at timestamptz not null default now()
     )`;
+    await sql`create table if not exists chat_images (
+      id text primary key,
+      google_email text not null,
+      thread_id text,
+      mime text not null,
+      data bytea not null,
+      created_at timestamptz not null default now()
+    )`;
     await sql`create index if not exists chat_usage_owner_idx on chat_usage (google_email, created_at desc)`;
   })();
   try { await tablesReady; } catch (err) { tablesReady = null; throw err; }
@@ -153,4 +161,21 @@ export async function deleteThread(email, id) {
   const owned = await sql`delete from chat_threads where id = ${id} and google_email = ${email} returning id`;
   if (owned.length) await sql`delete from chat_messages where thread_id = ${id}`;
   return owned.length > 0;
+}
+
+/** Page screenshots taken by the agent, kept so the answer still shows them when the conversation is reopened. */
+export async function saveImage(email, threadId, mime, buffer) {
+  const sql = await ready();
+  if (!sql) return null;
+  const id = randomUUID();
+  await sql`delete from chat_images where google_email = ${email} and created_at < now() - interval '45 days'`;
+  await sql`insert into chat_images (id, google_email, thread_id, mime, data) values (${id}, ${email}, ${threadId}, ${mime}, decode(${buffer.toString("base64")}, 'base64'))`;
+  return id;
+}
+
+export async function getImage(email, id) {
+  const sql = await ready();
+  if (!sql) return null;
+  const [row] = await sql`select mime, encode(data, 'base64') as b64 from chat_images where id = ${id} and google_email = ${email}`;
+  return row ? { mime: row.mime, buffer: Buffer.from(row.b64, "base64") } : undefined;
 }

@@ -125,8 +125,39 @@ function Table({ v }) {
   );
 }
 
+const SEV = { high: "High", medium: "Medium", low: "Low" };
+
+function Screenshots({ v }) {
+  const order = ["mobile", "desktop"];
+  const shots = [...v.shots].sort((a, b) => order.indexOf(a.device) - order.indexOf(b.device));
+  return (
+    <div className={styles.shotsWrap}>
+      <div className={styles.shots}>
+        {shots.map((s) => (
+          <a key={s.imageId} href={`/api/chat/image?id=${s.imageId}`} target="_blank" rel="noreferrer" className={`${styles.shot} ${s.device === "mobile" ? styles.shotMobile : styles.shotDesktop}`}>
+            <span className={styles.shotTag}>{s.device === "mobile" ? "Phone" : "Desktop"}{s.truncated ? " · first screens" : ""}</span>
+            {/* eslint-disable-next-line @next/next/no-img-element -- private screenshot served by our own API */}
+            <img src={`/api/chat/image?id=${s.imageId}`} alt={`${s.device} screenshot of the page`} loading="lazy" />
+          </a>
+        ))}
+      </div>
+      {v.findings?.length > 0 && (
+        <ol className={styles.findings}>
+          {v.findings.map((f, i) => (
+            <li key={i} className={styles[`find_${f.severity}`]}>
+              <span className={styles.findHead}><b>{f.area}</b><em>{SEV[f.severity]} · {f.device === "both" ? "phone + desktop" : f.device}</em></span>
+              <span>{f.what}</span>
+              {f.fix && <span className={styles.findFix}>Test: {f.fix}</span>}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 export default function Visual({ v }) {
-  const body = v.type === "kpis" ? <Kpis v={v} /> : v.type === "bars" ? <Bars v={v} /> : v.type === "trend" ? <Trend v={v} /> : v.type === "funnel" ? <Funnel v={v} /> : v.type === "table" ? <Table v={v} /> : null;
+  const body = v.type === "kpis" ? <Kpis v={v} /> : v.type === "bars" ? <Bars v={v} /> : v.type === "trend" ? <Trend v={v} /> : v.type === "funnel" ? <Funnel v={v} /> : v.type === "table" ? <Table v={v} /> : v.type === "screenshots" ? <Screenshots v={v} /> : null;
   if (!body) return null;
   return (
     <figure className={styles.visual}>

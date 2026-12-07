@@ -12,14 +12,14 @@ const privateV4 = (ip) => {
   const [a, b] = ip.split(".").map(Number);
   return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
 };
-const privateIp = (ip) => {
+export const privateIp = (ip) => {
   if (net.isIPv4(ip)) return privateV4(ip);
   const v = ip.toLowerCase();
   if (v.startsWith("::ffff:")) return privateV4(v.slice(7));
   return v === "::1" || v === "::" || v.startsWith("fc") || v.startsWith("fd") || v.startsWith("fe8") || v.startsWith("fe9") || v.startsWith("fea") || v.startsWith("feb");
 };
 
-async function assertPublic(url) {
+export async function assertPublic(url) {
   if (url.protocol !== "https:") throw new Error("Only https:// pages can be read");
   const host = url.hostname.replace(/^\[|\]$/g, "");
   if (net.isIP(host) || host === "localhost" || !host.includes(".") || /\.(local|internal|localhost|lan|home|corp)$/i.test(host)) throw new Error("That address is not a public website");
