@@ -1,5 +1,5 @@
 import { TOOL_DEFS, accountMeta, forModel, runTool, todayIn } from "./tools";
-import { CHAT_MODEL, MAX_TURN_USD } from "./models";
+import { CHAT_MODEL, FALLBACK_MODEL, MAX_TURN_USD } from "./models";
 
 // One chat turn: the model answers from read-only Meta tools in a capped loop on an open-weight model via OpenRouter.
 // Spend (OpenRouter's own cost accounting) is accumulated in the caller's `usage` object so it is recorded even if the turn fails.
@@ -33,12 +33,12 @@ const statusFor = (name, a = {}) => {
   return "Working…";
 };
 
-async function complete(messages, withTools) {
+async function complete(messages, withTools, model = CHAT_MODEL.id) {
   const res = await fetch(`${(process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "")}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "HTTP-Referer": process.env.APP_URL || "http://localhost", "X-Title": "Sentinel chat" },
     body: JSON.stringify({
-      model: CHAT_MODEL.id,
+      model,
       messages,
       ...(withTools ? { tools: TOOL_DEFS, tool_choice: "auto" } : {}),
       temperature: 0.2,
@@ -53,6 +53,31 @@ async function complete(messages, withTools) {
   return json;
 }
 
+// Providers differ: content can be a string or a list of parts.
+const textOf = (msg) => {
+  const c = msg?.content;
+  if (typeof c === "string") return c.trim();
+  if (Array.isArray(c)) return c.map((p) => (typeof p === "string" ? p : p?.text || "")).join("").trim();
+  return "";
+};
+
+// What a reply that had no usable text looked like, so a failure can be understood afterwards.
+const peek = (json, model) => {
+  const c = json?.choices?.[0];
+  return { model, finish: c?.finish_reason || null, native: c?.native_finish_reason || null, error: c?.error?.message || null, provider: json?.provider || null, fields: Object.keys(c?.message || {}).join(",") };
+};
+
+const bill = (usage, json, model) => {
+  const u = json.usage || {};
+  const price = model === FALLBACK_MODEL.id ? FALLBACK_MODEL : CHAT_MODEL;
+  usage.requests += 1;
+  usage.promptTokens += u.prompt_tokens || 0;
+  usage.completionTokens += u.completion_tokens || 0;
+  usage.costUsd += typeof u.cost === "number" ? u.cost : ((u.prompt_tokens || 0) * price.in + (u.completion_tokens || 0) * price.out) / 1e6;
+};
+
+const WRAP_UP = "Write your final answer now from the tool results above (or from what you know of this conversation), in the answer format. Do not call tools. If something could not be checked, say so.";
+
 /**
  * history: earlier turns [{role, content}]. budgetUsd: stop calling the model once this much has been spent this turn.
  * usage: caller-owned accumulator { requests, promptTokens, completionTokens, costUsd }.
@@ -65,6 +90,7 @@ export async function runTurn({ token, accountId, history = [], message, budgetU
   const ctx = { token, accountId, today };
   const messages = [{ role: "system", content: system(meta, today) }, ...history, { role: "user", content: message }];
   const trace = [];
+  const debug = [];
   let answer = "";
   let stopped = "";
 
@@ -73,15 +99,15 @@ export async function runTurn({ token, accountId, history = [], message, budgetU
     if (usage.costUsd >= cap) { stopped = "budget"; break; }
     const last = step === MAX_STEPS;
     const json = await complete(messages, !last);
-    const u = json.usage || {};
-    usage.requests += 1;
-    usage.promptTokens += u.prompt_tokens || 0;
-    usage.completionTokens += u.completion_tokens || 0;
-    usage.costUsd += typeof u.cost === "number" ? u.cost : ((u.prompt_tokens || 0) * CHAT_MODEL.in + (u.completion_tokens || 0) * CHAT_MODEL.out) / 1e6;
+    bill(usage, json, CHAT_MODEL.id);
     const msg = json.choices?.[0]?.message || {};
-    if (!msg.tool_calls?.length) { answer = (msg.content || "").trim(); break; }
+    if (!msg.tool_calls?.length) {
+      answer = textOf(msg);
+      if (!answer) debug.push(peek(json, CHAT_MODEL.id));
+      break;
+    }
     // Thinking models need their reasoning handed back with the tool results.
-    messages.push({ role: "assistant", content: msg.content || "", tool_calls: msg.tool_calls, ...(msg.reasoning_details ? { reasoning_details: msg.reasoning_details } : {}) });
+    messages.push({ role: "assistant", content: textOf(msg), tool_calls: msg.tool_calls, ...(msg.reasoning_details ? { reasoning_details: msg.reasoning_details } : {}) });
     const results = await Promise.all(msg.tool_calls.map(async (tc) => {
       let args = {}; try { args = JSON.parse(tc.function.arguments || "{}"); } catch { /* the model sent bad JSON */ }
       onStatus(statusFor(tc.function.name, args));
@@ -94,23 +120,32 @@ export async function runTurn({ token, accountId, history = [], message, budgetU
     messages.push(...results);
     onStatus("Reading the numbers…");
   }
+
+  // No text came back. Ask again without tools, then once more on the backup model, so a person is not left with nothing.
   if (!answer && stopped !== "budget") {
-    // The loop ended without text (the model kept calling tools or came back empty): one last call, no tools, just write it up.
-    try {
-      onStatus("Writing up the answer…");
-      messages.push({ role: "user", content: "Write your final answer now from the tool results above, in the answer format. Do not call tools. If something could not be checked, say so." });
-      const json = await complete(messages, false);
-      const u = json.usage || {};
-      usage.requests += 1; usage.promptTokens += u.prompt_tokens || 0; usage.completionTokens += u.completion_tokens || 0;
-      usage.costUsd += typeof u.cost === "number" ? u.cost : ((u.prompt_tokens || 0) * CHAT_MODEL.in + (u.completion_tokens || 0) * CHAT_MODEL.out) / 1e6;
-      answer = (json.choices?.[0]?.message?.content || "").trim();
-      if (answer) stopped = "wrapped-up";
-    } catch (e) { console.error("chat wrap-up failed:", e?.message); }
+    const plain = messages.map(({ reasoning_details, ...m }) => m); // another model has no use for these
+    const attempts = [{ model: CHAT_MODEL.id, msgs: messages }, { model: FALLBACK_MODEL.id, msgs: plain }];
+    for (const { model, msgs } of attempts) {
+      if (answer || usage.costUsd >= cap + 0.03) break;
+      try {
+        onStatus("Writing up the answer…");
+        const json = await complete([...msgs, { role: "user", content: WRAP_UP }], false, model);
+        bill(usage, json, model);
+        answer = textOf(json.choices?.[0]?.message);
+        if (answer) stopped = model === CHAT_MODEL.id ? "wrapped-up" : "backup-model";
+        else debug.push(peek(json, model));
+      } catch (e) {
+        debug.push({ model, error: String(e?.message || e).slice(0, 160) });
+      }
+    }
   }
+  let failed = false;
   if (!answer) {
+    failed = true;
+    console.error("chat: no answer", JSON.stringify(debug));
     answer = stopped === "budget"
       ? "I ran out of budget for this one question before I could finish. Try asking something narrower (one campaign, or a shorter date range)."
       : "I couldn't put a complete answer together. Please try again or ask it a little differently.";
   }
-  return { answer, stopped, trace, ms: Date.now() - started, account: meta.name };
+  return { answer, stopped, failed, trace, debug: debug.length ? debug : undefined, ms: Date.now() - started, account: meta.name };
 }

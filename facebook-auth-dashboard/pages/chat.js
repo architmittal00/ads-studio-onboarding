@@ -55,9 +55,10 @@ function AssistantFooter({ meta, text }) {
         {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />} {copied ? "Copied" : "Copy"}
       </button>
       {meta && <span className={styles.footMeta}>{cents(meta.costUsd)} · {Math.round((meta.ms || 0) / 1000)}s</span>}
-      {steps.length > 0 && <button type="button" className={styles.footBtn} onClick={() => setOpen(!open)}>{open ? "Hide" : "How I got this"}</button>}
+      {(steps.length > 0 || meta?.debug) && <button type="button" className={styles.footBtn} onClick={() => setOpen(!open)}>{open ? "Hide" : "How I got this"}</button>}
       {open && (
         <ul className={styles.trace}>
+          {meta?.debug?.map((d, i) => <li key={`d${i}`}>Model reply was empty ({[d.model, d.finish, d.error].filter(Boolean).join(" · ")})</li>)}
           {steps.map((s, i) => (
             <li key={i}>{TOOL_LABEL[s.tool] || s.tool}{s.args?.last_n_days ? ` · last ${s.args.last_n_days} days` : ""}{s.args?.level ? ` · ${s.args.level}` : ""}{s.args?.url ? ` · ${String(s.args.url).replace(/^https?:\/\//, "").slice(0, 50)}` : ""}{s.args?.breakdown && s.args.breakdown !== "none" ? ` · by ${String(s.args.breakdown).replace(/_/g, " ")}` : ""}{s.error ? " · failed" : ""}</li>
           ))}
