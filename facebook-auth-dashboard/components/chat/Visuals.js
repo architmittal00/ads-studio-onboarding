@@ -114,12 +114,15 @@ function Funnel({ v }) {
   );
 }
 
+// A cell is always text: an object slipping in from a tool would crash the whole page (React error 31).
+const cell = (x) => (x === null || x === undefined ? "" : typeof x === "object" ? (x.text ?? JSON.stringify(x)) : String(x));
+
 function Table({ v }) {
   return (
     <div className={styles.tblWrap}>
       <table className={styles.tbl}>
         <thead><tr>{v.columns.map((c) => <th key={c.key} style={{ textAlign: c.align || "left" }}>{c.label}</th>)}</tr></thead>
-        <tbody>{v.rows.map((r, i) => <tr key={i}>{v.columns.map((c) => <td key={c.key} style={{ textAlign: c.align || "left" }}>{r[c.key]}</td>)}</tr>)}</tbody>
+        <tbody>{v.rows.map((r, i) => <tr key={i}>{v.columns.map((c) => <td key={c.key} style={{ textAlign: c.align || "left" }}>{cell(r[c.key])}</td>)}</tr>)}</tbody>
       </table>
     </div>
   );

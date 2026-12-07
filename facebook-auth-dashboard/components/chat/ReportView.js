@@ -1,3 +1,4 @@
+import { Component } from "react";
 import ChatMarkdown from "./ChatMarkdown";
 import Visual from "./Visuals";
 import styles from "@/styles/Chat.module.css";
@@ -25,10 +26,16 @@ function Actions({ items }) {
 }
 
 /** One assistant answer: text, charts and the action plan in the order the agent placed them. */
+class Safe extends Component {
+  state = { bad: false };
+  static getDerivedStateFromError() { return { bad: true }; }
+  render() { return this.state.bad ? null : this.props.children; }
+}
+
 export default function ReportView({ blocks }) {
   return (
     <div className={styles.report}>
-      {blocks.map((b, i) => (b.type === "markdown" ? <ChatMarkdown key={i} text={b.text} /> : b.type === "visual" ? <Visual key={i} v={b.visual} /> : b.type === "actions" ? <Actions key={i} items={b.items} /> : null))}
+      {blocks.map((b, i) => (b.type === "markdown" ? <ChatMarkdown key={i} text={b.text} /> : b.type === "visual" ? <Safe key={i}><Visual v={b.visual} /></Safe> : b.type === "actions" ? <Actions key={i} items={b.items} /> : null))}
     </div>
   );
 }
