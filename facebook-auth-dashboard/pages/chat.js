@@ -17,12 +17,14 @@ const SUGGESTIONS = [
   "Where is the biggest drop-off in my funnel right now?",
   "What was changed in the account this week?",
   "Which ad sets wasted money in the last 14 days?",
+  "Where am I losing people between click and purchase, and why?",
+  "Who is adding to cart but not buying: which device or campaign?",
 ];
 
 const usd = (n) => `$${(Number(n) || 0).toFixed(2)}`;
 const cents = (n) => (n < 0.1 ? `${(n * 100).toFixed(1)}¢` : usd(n));
 const clock = (iso) => { try { return new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
-const TOOL_LABEL = { compare_periods: "Compared two periods", get_performance: "Read performance", get_changes: "Checked account changes", list_entities: "Looked up campaigns / ad sets" };
+const TOOL_LABEL = { compare_periods: "Compared two periods", get_performance: "Read performance", get_changes: "Checked account changes", list_entities: "Looked up campaigns / ad sets", read_landing_page: "Read a landing page" };
 
 function UsageMeter({ allowance }) {
   if (!allowance) return null;
@@ -57,7 +59,7 @@ function AssistantFooter({ meta, text }) {
       {open && (
         <ul className={styles.trace}>
           {steps.map((s, i) => (
-            <li key={i}>{TOOL_LABEL[s.tool] || s.tool}{s.args?.last_n_days ? ` · last ${s.args.last_n_days} days` : ""}{s.args?.level ? ` · ${s.args.level}` : ""}{s.args?.breakdown && s.args.breakdown !== "none" ? ` · by ${String(s.args.breakdown).replace(/_/g, " ")}` : ""}{s.error ? " · failed" : ""}</li>
+            <li key={i}>{TOOL_LABEL[s.tool] || s.tool}{s.args?.last_n_days ? ` · last ${s.args.last_n_days} days` : ""}{s.args?.level ? ` · ${s.args.level}` : ""}{s.args?.url ? ` · ${String(s.args.url).replace(/^https?:\/\//, "").slice(0, 50)}` : ""}{s.args?.breakdown && s.args.breakdown !== "none" ? ` · by ${String(s.args.breakdown).replace(/_/g, " ")}` : ""}{s.error ? " · failed" : ""}</li>
           ))}
         </ul>
       )}
@@ -227,7 +229,7 @@ export default function Chat() {
               </div>
             )}
             <div className={styles.composer}>
-              <textarea ref={box} className={styles.input} rows={1} value={input} maxLength={1500} disabled={busy || !!blocked} placeholder={selectedAccountId ? "Ask about performance, spend, funnel, changes…" : "Pick an ad account to start"} onChange={(e) => { setInput(e.target.value); e.target.style.height = "auto"; e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`; }} onKeyDown={onKey} />
+              <textarea ref={box} className={styles.input} rows={1} value={input} maxLength={3000} disabled={busy || !!blocked} placeholder={selectedAccountId ? "Ask about performance, spend, funnel, changes…" : "Pick an ad account to start"} onChange={(e) => { setInput(e.target.value); e.target.style.height = "auto"; e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`; }} onKeyDown={onKey} />
               <button type="button" className={styles.sendBtn} aria-label="Send" disabled={busy || !!blocked || input.trim().length < 2 || !selectedAccountId} onClick={() => send()}><SendIcon size={16} /></button>
             </div>
             <p className={styles.fine}>Answers come from your live Meta data and can still be wrong. Check important numbers in Custom Views.</p>
