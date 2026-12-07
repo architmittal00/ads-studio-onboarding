@@ -12,8 +12,8 @@ WHEN IN DOUBT, off_topic is false.
 Skills: rca (why a metric changed or dropped, diagnose), funnel (conversion leaks, drop-offs), creative (ad creative performance, fatigue, what to test), audit (full AD ACCOUNT review, "how is my account doing"), cro (conversion rate, the website or store, landing/product pages, offers, checkout; "audit my website" is cro, not audit), budget (budget, pacing, scaling, what to pause), general (everything else).
 
 Reply with ONE JSON object and nothing else:
-{"off_topic": false, "skills": ["rca"], "plan": ["3 to 5 short steps (max 9 words each) describing how you will investigate"], "depth": "quick|deep"}
-"depth": "deep" ONLY for an open-ended diagnosis or review of the whole account ("why did ROAS drop", "audit my account", "how is my account doing", "how do I improve overall"). Use "quick" for everything else: a specific question, advice on one thing, a lookup, and every follow-up to a previous answer. The plan must be specific to THIS message, not to the earlier conversation. At most two skills. If off_topic is true, use "skills": [] and "plan": [].`;
+{"off_topic": false, "skills": ["rca"], "plan": ["3 to 5 short steps (max 9 words each) describing how you will investigate"], "shape": "lookup|diagnosis|review|compare|advice|explain|clarify"}
+"shape" is a hint for how the answer should be built: lookup (which/what/how much: a ranked list or a number), diagnosis (why did something change or drop, find the cause), review (audit or review of the whole account, a page, a creative or the funnel), compare (A vs B, before vs after, options), advice (what should I do about X, should I do Y), explain (a concept or metric, or a follow-up asking for clarification), clarify (the question lacks something essential). Pick the closest one. The plan must be specific to THIS message, not to the earlier conversation. At most two skills. If off_topic is true, use "skills": [] and "plan": [].`;
 
 // A message that obviously talks about ads, the store or its numbers is never refused, whatever the classifier says.
 const ON_TOPIC = /\b(ads?|adset|ad set|campaigns?|roas|cpa|cpm|cpc|ctr|cvr|aov|mov|spend|budget|revenue|sales|orders?|purchases?|conversion|funnel|checkout|cart|landing|page|website|store|shop|product|collection|discount|offer|coupon|price|pricing|creative|audience|targeting|pixel|tracking|meta|facebook|instagram|google ads|account|performance|audit|report|metric|kpi|retarget|cold|prospecting|brand|marketing|customers?|traffic|clicks?|impressions?|reach|frequency|fatigue|scale|scaling|pause|test|ab test|a\/b|diagnos|rca|improve|optimi[sz]e|growth)\b/i;
@@ -31,7 +31,16 @@ const guessSkills = (m) => {
   return [];
 };
 
-const guessDepth = (m) => (/audit|how is my account|full diagnos|why .*(drop|fell|dip|change|down)|root cause|rca\b/i.test(String(m)) ? "deep" : "quick");
+const SHAPES = ["lookup", "diagnosis", "review", "compare", "advice", "explain", "clarify"];
+const guessShape = (m) => {
+  const t = String(m).toLowerCase();
+  if (/why .*(drop|fell|dip|change|down|up|low|high)|root cause|rca\b/.test(t)) return "diagnosis";
+  if (/audit|review|how is my account|health/.test(t)) return "review";
+  if (/\bvs\b|versus|compare|better than|difference between/.test(t)) return "compare";
+  if (/should i|what should|how (do|can) i|recommend|suggest|improve/.test(t)) return "advice";
+  if (/what (is|does|are)|meaning|explain/.test(t)) return "explain";
+  return "lookup";
+};
 
 const parse = (text) => {
   const m = String(text || "").match(/\{[\s\S]*\}/);
@@ -49,9 +58,9 @@ export async function route({ message, lastAssistant = "", complete }) {
     if (out.off_topic === true && !ON_TOPIC.test(message)) return { allowed: false, usage: json.usage };
     const skills = (Array.isArray(out.skills) ? out.skills : []).filter((s) => SKILL_IDS.includes(s)).slice(0, 2);
     const plan = (Array.isArray(out.plan) ? out.plan : []).map((s) => String(s).slice(0, 70)).filter(Boolean).slice(0, 5);
-    return { allowed: true, skills: skills.length ? skills : guessSkills(message), plan, depth: out.depth ? (out.depth === "deep" ? "deep" : "quick") : guessDepth(message), usage: json.usage };
+    return { allowed: true, skills: skills.length ? skills : guessSkills(message), plan, shape: SHAPES.includes(out.shape) ? out.shape : guessShape(message), usage: json.usage };
   } catch (e) {
     console.error("chat router failed:", e?.message);
-    return { allowed: true, skills: guessSkills(message), plan: [], depth: guessDepth(message), usage: null };
+    return { allowed: true, skills: guessSkills(message), plan: [], shape: guessShape(message), usage: null };
   }
 }

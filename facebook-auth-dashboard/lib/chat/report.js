@@ -26,18 +26,11 @@ export function parseReport(raw, visuals = []) {
   const byId = new Map(visuals.map((v) => [v.id, v]));
   const parts = text.split(/\[\[(v\d+|#actions)\]\]/g);
   const blocks = [];
-  let used = 0;
   for (let i = 0; i < parts.length; i++) {
     if (i % 2 === 0) { const t = parts[i].trim(); if (t) blocks.push({ type: "markdown", text: t }); continue; }
     if (parts[i] === "#actions") { if (actions.length) blocks.push({ type: "actions", items: actions }); continue; }
     const v = byId.get(parts[i]);
-    if (v) { blocks.push({ type: "visual", visual: v }); used += 1; }
-  }
-  if (!used && visuals.length) {
-    // The agent forgot to place any chart: show the most telling ones right after the headline.
-    const rank = { kpis: 0, funnel: 1, bars: 2, trend: 3, table: 4 };
-    const picked = [...visuals].sort((a, b) => (rank[a.type] ?? 9) - (rank[b.type] ?? 9)).slice(0, 4).map((v) => ({ type: "visual", visual: v }));
-    blocks.splice(blocks.length ? 1 : 0, 0, ...picked);
+    if (v) { blocks.push({ type: "visual", visual: v }); }
   }
   // Screenshots are the evidence the person asked for: never drop them because the agent forgot to place them.
   const shown = new Set(blocks.filter((b) => b.type === "visual").map((b) => b.visual.id));
