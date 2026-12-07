@@ -13,7 +13,7 @@ Skills: rca (why a metric changed or dropped, diagnose), funnel (conversion leak
 
 Reply with ONE JSON object and nothing else:
 {"off_topic": false, "skills": ["rca"], "plan": ["3 to 5 short steps (max 9 words each) describing how you will investigate"], "depth": "quick|deep"}
-Use "deep" for diagnosis, audit and why questions, "quick" for simple lookups. At most two skills. If off_topic is true, use "skills": [] and "plan": [].`;
+"depth": "deep" ONLY for an open-ended diagnosis or review of the whole account ("why did ROAS drop", "audit my account", "how is my account doing", "how do I improve overall"). Use "quick" for everything else: a specific question, advice on one thing, a lookup, and every follow-up to a previous answer. The plan must be specific to THIS message, not to the earlier conversation. At most two skills. If off_topic is true, use "skills": [] and "plan": [].`;
 
 // A message that obviously talks about ads, the store or its numbers is never refused, whatever the classifier says.
 const ON_TOPIC = /\b(ads?|adset|ad set|campaigns?|roas|cpa|cpm|cpc|ctr|cvr|aov|mov|spend|budget|revenue|sales|orders?|purchases?|conversion|funnel|checkout|cart|landing|page|website|store|shop|product|collection|discount|offer|coupon|price|pricing|creative|audience|targeting|pixel|tracking|meta|facebook|instagram|google ads|account|performance|audit|report|metric|kpi|retarget|cold|prospecting|brand|marketing|customers?|traffic|clicks?|impressions?|reach|frequency|fatigue|scale|scaling|pause|test|ab test|a\/b|diagnos|rca|improve|optimi[sz]e|growth)\b/i;
@@ -31,6 +31,8 @@ const guessSkills = (m) => {
   return [];
 };
 
+const guessDepth = (m) => (/audit|how is my account|full diagnos|why .*(drop|fell|dip|change|down)|root cause|rca\b/i.test(String(m)) ? "deep" : "quick");
+
 const parse = (text) => {
   const m = String(text || "").match(/\{[\s\S]*\}/);
   if (!m) return null;
@@ -47,9 +49,9 @@ export async function route({ message, lastAssistant = "", complete }) {
     if (out.off_topic === true && !ON_TOPIC.test(message)) return { allowed: false, usage: json.usage };
     const skills = (Array.isArray(out.skills) ? out.skills : []).filter((s) => SKILL_IDS.includes(s)).slice(0, 2);
     const plan = (Array.isArray(out.plan) ? out.plan : []).map((s) => String(s).slice(0, 70)).filter(Boolean).slice(0, 5);
-    return { allowed: true, skills: skills.length ? skills : guessSkills(message), plan, depth: out.depth === "quick" ? "quick" : "deep", usage: json.usage };
+    return { allowed: true, skills: skills.length ? skills : guessSkills(message), plan, depth: out.depth ? (out.depth === "deep" ? "deep" : "quick") : guessDepth(message), usage: json.usage };
   } catch (e) {
     console.error("chat router failed:", e?.message);
-    return { allowed: true, skills: [], plan: [], depth: "deep", usage: null };
+    return { allowed: true, skills: guessSkills(message), plan: [], depth: guessDepth(message), usage: null };
   }
 }

@@ -182,6 +182,7 @@ export default function Chat() {
     setInput(""); setError("");
     setMessages((m) => [...m, { id: `u${Date.now()}`, role: "user", content: message }]);
     const out = await startSend({ threadId: activeId, accountId: selectedAccountId, accountName, message });
+    if (out?.silent) { setMessages((m) => m.slice(0, -1)); return; } // a double click: the first send is already running
     if (out?.error) {
       setMessages((m) => m.slice(0, -1));
       if (out.error !== "allowance") { setInput(message); setError(out.error); } else setInput(message);
@@ -247,7 +248,7 @@ export default function Chat() {
                   <p className={styles.bgNote}>You can open another conversation or screen. I will keep working and tell you when it is ready.</p>
                   {plan && (
                     <ol className={styles.planList}>
-                      {plan.steps.map((st, i) => <li key={st} className={i < plan.done ? styles.planDone : i === plan.done ? styles.planNow : ""}>{i < plan.done ? <CheckIcon size={12} /> : <span className={styles.planDot} />}{st}</li>)}
+                      {plan.steps.map((st, i) => { const done = Math.min(plan.done, plan.steps.length - 1); return <li key={st} className={i < done ? styles.planDone : i === done ? styles.planNow : ""}>{i < done ? <CheckIcon size={12} /> : <span className={styles.planDot} />}{st}</li>; })}
                     </ol>
                   )}
                 </div>

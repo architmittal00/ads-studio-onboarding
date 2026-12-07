@@ -22,6 +22,7 @@ export function ChatRunsProvider({ children }) {
   const polls = useRef(new Map());
   const tick = useRef(0);
   const savedTitle = useRef(null);
+  const inflight = useRef(new Set()); // sends in this tab not yet answered by the server (guards a double click)
 
   const patch = useCallback((key, p) => setRuns((r) => (r[key] ? { ...r, [key]: { ...r[key], ...p } } : r)), []);
   const drop = useCallback((key) => setRuns((r) => { if (!r[key]) return r; const n = { ...r }; delete n[key]; return n; }), []);
@@ -82,6 +83,8 @@ export function ChatRunsProvider({ children }) {
   const send = useCallback(async ({ threadId, accountId, accountName, message }) => {
     try { localStorage.setItem(USED_KEY, "1"); } catch { /* private mode */ }
     let key = threadId || DRAFT;
+    if (inflight.current.has(key)) return { error: "busy", silent: true };
+    inflight.current.add(key);
     setRuns((r) => ({ ...r, [key]: { text: "Thinking…", plan: null, startedAt: Date.now(), stopping: false } }));
     let finished = false;
     try {
@@ -124,6 +127,7 @@ export function ChatRunsProvider({ children }) {
     } catch {
       if (!finished && key !== DRAFT) watch(key); else drop(key);
     }
+    finally { setTimeout(() => inflight.current.delete(threadId || DRAFT), 1500); }
     return { ok: true };
   }, [drop, finish, patch, watch]);
 
