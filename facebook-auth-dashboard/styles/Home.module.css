@@ -3839,3 +3839,9 @@ button.stat:hover {
   background: var(--purple);
   transition: width 0.3s ease;
 }
+
+/* Ask Sentinel in the side menu: working / answer ready */
+.appNavLink { position: relative; }
+.navSpin { margin-left: auto; width: 10px; height: 10px; border-radius: 50%; border: 2px solid rgba(var(--purple-rgb), 0.3); border-top-color: var(--purple); animation: navSpin 0.8s linear infinite; flex-shrink: 0; }
+.navDot { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
+@keyframes navSpin { to { transform: rotate(360deg); } }

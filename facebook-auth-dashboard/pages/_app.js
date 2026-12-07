@@ -6,6 +6,7 @@ import Script from "next/script";
 import { SessionProvider, useSession } from "next-auth/react";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import { AccountProvider } from "@/components/AccountProvider";
+import { ChatRunsProvider } from "@/components/chat/ChatRuns";
 import { getThemePreference } from "@/lib/clientStorage";
 import { sweepAllKnownCaches } from "@/lib/clientCache";
 import { CLARITY_PROJECT_ID, identifyClarityUser } from "@/lib/clarity";
@@ -179,7 +180,9 @@ export default function App({
       <AccountProvider>
         <main className={plusJakartaSans.variable} style={{ fontFamily: "var(--font-studio)" }}>
           <UserViewsSync>
-            <Component {...pageProps} />
+            <ChatRunsProvider>
+              <Component {...pageProps} />
+            </ChatRunsProvider>
           </UserViewsSync>
         </main>
       </AccountProvider>

@@ -59,21 +59,31 @@ const statusFor = (name, a = {}) => {
   return "Working…";
 };
 
-async function complete(messages, withTools, model = CHAT_MODEL.id, maxTokens = 7000) {
-  const res = await fetch(`${(process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "")}/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "HTTP-Referer": process.env.APP_URL || "http://localhost", "X-Title": "Sentinel chat" },
-    body: JSON.stringify({
-      model,
-      messages,
-      ...(withTools ? { tools: TOOL_DEFS, tool_choice: "auto" } : {}),
-      temperature: 0.2,
-      max_tokens: maxTokens,
-      usage: { include: true },
-      provider: { data_collection: "deny" },
-    }),
-  });
-  const text = await res.text();
+export class Cancelled extends Error {}
+
+async function complete(messages, withTools, model = CHAT_MODEL.id, maxTokens = 7000, signal) {
+  let res;
+  let text;
+  try {
+    res = await fetch(`${(process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "")}/chat/completions`, {
+      signal,
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "HTTP-Referer": process.env.APP_URL || "http://localhost", "X-Title": "Sentinel chat" },
+      body: JSON.stringify({
+        model,
+        messages,
+        ...(withTools ? { tools: TOOL_DEFS, tool_choice: "auto" } : {}),
+        temperature: 0.2,
+        max_tokens: maxTokens,
+        usage: { include: true },
+        provider: { data_collection: "deny" },
+      }),
+    });
+    text = await res.text();
+  } catch (e) {
+    if (signal?.aborted) throw new Cancelled();
+    throw e;
+  }
   let json; try { json = JSON.parse(text); } catch { json = null; }
   if (!res.ok || json?.error) throw new Error(json?.error?.message || `OpenRouter ${res.status}: ${text.slice(0, 200)}`);
   return json;
@@ -108,7 +118,7 @@ const WRAP_UP = "Write your final answer now from the tool results above (or fro
  * history: earlier turns [{role, content}]. budgetUsd: stop calling the model once this much has been spent this turn.
  * usage: caller-owned accumulator { requests, promptTokens, completionTokens, costUsd }.
  */
-export async function runTurn({ token, accountId, email, threadId, history = [], message, budgetUsd, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {} }) {
+export async function runTurn({ token, accountId, email, threadId, history = [], message, budgetUsd, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, signal, shouldStop = () => false }) {
   const started = Date.now();
   const cap = Math.min(budgetUsd ?? MAX_TURN_USD, MAX_TURN_USD);
   const meta = await accountMeta(accountId, token);
@@ -117,7 +127,7 @@ export async function runTurn({ token, accountId, email, threadId, history = [],
 
   // Gate + route: off-topic questions stop here; otherwise pick the skills and show the plan.
   const lastAssistant = [...history].reverse().find((h) => h.role === "assistant")?.content || "";
-  const routed = await route({ message, lastAssistant, complete: (msgs, o) => complete(msgs, false, CHAT_MODEL.id, o?.maxTokens || 350) });
+  const routed = await route({ message, lastAssistant, complete: (msgs, o) => complete(msgs, false, CHAT_MODEL.id, o?.maxTokens || 350, signal) });
   if (routed.usage) bill(usage, { usage: routed.usage }, CHAT_MODEL.id);
   if (!routed.allowed) return { answer: REFUSAL, blocks: [{ type: "markdown", text: REFUSAL }], followups: [], refused: true, trace: [], ms: Date.now() - started, account: meta.name };
   const skills = playbooksFor(routed.skills);
@@ -133,9 +143,10 @@ export async function runTurn({ token, accountId, email, threadId, history = [],
 
   onStatus("Thinking…");
   for (let step = 1; step <= MAX_STEPS; step++) {
+    if (shouldStop()) throw new Cancelled();
     if (usage.costUsd >= cap) { stopped = "budget"; break; }
     const last = step === MAX_STEPS;
-    const json = await complete(messages, !last);
+    const json = await complete(messages, !last, CHAT_MODEL.id, 7000, signal);
     bill(usage, json, CHAT_MODEL.id);
     const msg = json.choices?.[0]?.message || {};
     if (!msg.tool_calls?.length) {
@@ -155,6 +166,7 @@ export async function runTurn({ token, accountId, email, threadId, history = [],
       return { role: "tool", tool_call_id: tc.id, content: out };
     }));
     messages.push(...results);
+    if (shouldStop()) throw new Cancelled();
     round += 1;
     onStep(Math.min(round, plan.length));
     onStatus("Reading the numbers…");
@@ -168,12 +180,13 @@ export async function runTurn({ token, accountId, email, threadId, history = [],
       if (answer || usage.costUsd >= cap + 0.03) break;
       try {
         onStatus("Writing up the answer…");
-        const json = await complete([...msgs, { role: "user", content: WRAP_UP }], false, model);
+        const json = await complete([...msgs, { role: "user", content: WRAP_UP }], false, model, 7000, signal);
         bill(usage, json, model);
         answer = textOf(json.choices?.[0]?.message);
         if (answer) stopped = model === CHAT_MODEL.id ? "wrapped-up" : "backup-model";
         else debug.push(peek(json, model));
       } catch (e) {
+        if (e instanceof Cancelled) throw e;
         debug.push({ model, error: String(e?.message || e).slice(0, 160) });
       }
     }

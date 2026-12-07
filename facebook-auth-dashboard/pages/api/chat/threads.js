@@ -1,9 +1,9 @@
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
-import { chatConfigured, deleteThread, getAllowance, getThread, listThreads } from "@/lib/chat/chatDb";
+import { activeRun, chatConfigured, deleteThread, getAllowance, getThread, listThreads, runningThreadIds } from "@/lib/chat/chatDb";
 
-// GET            -> { threads, allowance }
-// GET ?id=<id>   -> { thread, messages, allowance }
+// GET            -> { threads, running: [thread ids being answered], allowance }
+// GET ?id=<id>   -> { thread, messages, run: {status, plan, step, text} | null, allowance }
 // DELETE ?id=<id> -> { ok }   (spend already counted stays counted)
 // Always scoped to the signed-in Google email.
 export default async function handler(req, res) {
@@ -15,10 +15,10 @@ export default async function handler(req, res) {
   const id = typeof req.query.id === "string" ? req.query.id.slice(0, 64) : "";
   try {
     if (req.method === "GET") {
-      if (!id) return res.status(200).json({ threads: await listThreads(email), allowance: await getAllowance(email) });
+      if (!id) return res.status(200).json({ threads: await listThreads(email), running: await runningThreadIds(email), allowance: await getAllowance(email) });
       const found = await getThread(email, id);
       if (!found) return res.status(404).json({ error: "Conversation not found" });
-      return res.status(200).json({ ...found, allowance: await getAllowance(email) });
+      return res.status(200).json({ ...found, run: await activeRun(email, id), allowance: await getAllowance(email) });
     }
     if (req.method === "DELETE") {
       const origin = req.headers.origin;

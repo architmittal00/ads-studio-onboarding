@@ -52,6 +52,19 @@ async function ensureTables(sql) {
       data bytea not null,
       created_at timestamptz not null default now()
     )`;
+    await sql`create table if not exists chat_runs (
+      id text primary key,
+      thread_id text not null,
+      google_email text not null,
+      status text not null default 'running',
+      plan jsonb,
+      step integer not null default 0,
+      status_text text,
+      stop_requested boolean not null default false,
+      started_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    )`;
+    await sql`create index if not exists chat_runs_owner_idx on chat_runs (google_email, status)`;
     await sql`create index if not exists chat_usage_owner_idx on chat_usage (google_email, created_at desc)`;
   })();
   try { await tablesReady; } catch (err) { tablesReady = null; throw err; }
@@ -151,7 +164,7 @@ export async function addMessage(threadId, role, content, meta = null) {
 export async function recentTurns(threadId, limit = 8) {
   const sql = await ready();
   if (!sql) return [];
-  const rows = await sql`select role, content from chat_messages where thread_id = ${threadId} and coalesce(meta->>'failed', '') <> 'true' and coalesce(meta->>'refused', '') <> 'true' and content not like 'I only %' order by id desc limit ${limit}`;
+  const rows = await sql`select role, content from chat_messages where thread_id = ${threadId} and coalesce(meta->>'failed', '') <> 'true' and coalesce(meta->>'refused', '') <> 'true' and coalesce(meta->>'cancelled', '') <> 'true' and content not like 'I only %' order by id desc limit ${limit}`;
   return rows.reverse().map((r) => ({ role: r.role, content: r.role === "assistant" ? r.content.slice(0, 1800) : r.content }));
 }
 
@@ -178,4 +191,70 @@ export async function getImage(email, id) {
   if (!sql) return null;
   const [row] = await sql`select mime, encode(data, 'base64') as b64 from chat_images where id = ${id} and google_email = ${email}`;
   return row ? { mime: row.mime, buffer: Buffer.from(row.b64, "base64") } : undefined;
+}
+
+// ── background runs: an answer keeps being worked on after the browser tab is closed, and can be stopped ──
+// A run that has not reported progress for this long is treated as dead (the function was killed).
+const STALE = "6 minutes";
+const MAX_ACTIVE_RUNS = 3;
+
+export async function startRun(email, threadId) {
+  const sql = await ready();
+  if (!sql) return null;
+  await sql`update chat_runs set status = 'error', updated_at = now() where status = 'running' and updated_at < now() - interval '6 minutes'`;
+  const [same] = await sql`select id from chat_runs where thread_id = ${threadId} and status = 'running'`;
+  if (same) return { busy: true };
+  const [{ n }] = await sql`select count(*)::int as n from chat_runs where google_email = ${email} and status = 'running'`;
+  if (n >= MAX_ACTIVE_RUNS) return { tooMany: true };
+  const id = randomUUID();
+  await sql`insert into chat_runs (id, thread_id, google_email) values (${id}, ${threadId}, ${email})`;
+  return { id };
+}
+
+export async function patchRun(id, { plan, step, text } = {}) {
+  const sql = await ready();
+  if (!sql) return;
+  await sql`update chat_runs set
+    plan = coalesce(${plan ? JSON.stringify(plan) : null}::jsonb, plan),
+    step = coalesce(${step ?? null}::int, step),
+    status_text = coalesce(${text ?? null}, status_text),
+    updated_at = now() where id = ${id}`;
+}
+
+export async function finishRun(id, status) {
+  const sql = await ready();
+  if (!sql) return;
+  await sql`update chat_runs set status = ${status}, updated_at = now() where id = ${id}`;
+}
+
+export async function stopWasRequested(id) {
+  const sql = await ready();
+  if (!sql) return false;
+  const [r] = await sql`select stop_requested from chat_runs where id = ${id}`;
+  return !!r?.stop_requested;
+}
+
+export async function requestStop(email, threadId) {
+  const sql = await ready();
+  if (!sql) return false;
+  const rows = await sql`update chat_runs set stop_requested = true where thread_id = ${threadId} and google_email = ${email} and status = 'running' returning id`;
+  return rows.length > 0;
+}
+
+/** The answer being worked on for this conversation, if any (a dead one is closed and reported once as failed). */
+export async function activeRun(email, threadId) {
+  const sql = await ready();
+  if (!sql) return null;
+  const [r] = await sql`select id, status, plan, step, status_text, stop_requested, started_at, updated_at < now() - interval '6 minutes' as stale
+    from chat_runs where thread_id = ${threadId} and google_email = ${email} and status = 'running' order by started_at desc limit 1`;
+  if (!r) return null;
+  if (r.stale) { await sql`update chat_runs set status = 'error', updated_at = now() where id = ${r.id}`; return { status: "error" }; }
+  return { status: "running", plan: r.plan, step: r.step, text: r.status_text, stopping: r.stop_requested, startedAt: r.started_at };
+}
+
+export async function runningThreadIds(email) {
+  const sql = await ready();
+  if (!sql) return [];
+  const rows = await sql`select thread_id from chat_runs where google_email = ${email} and status = 'running' and updated_at > now() - interval '6 minutes'`;
+  return rows.map((r) => r.thread_id);
 }
