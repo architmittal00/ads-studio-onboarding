@@ -1,3 +1,4 @@
+import { readPage } from "./pageReader";
 import { graphGet, graphGetAllPages, graphGetInsights } from "../facebookGraph";
 import { fetchActivities } from "../activityLog";
 import { describeChangeDetail } from "../activityChangeDetail";
@@ -107,6 +108,8 @@ export const TOOL_DEFS = [
         properties: {
           level: { type: "string", enum: ["campaign", "adset", "ad"], description: "Which entities to rank. Default campaign." },
           last_n_days: { type: "integer", description: "Length of each period, 1-90. Default 7. Period A ends yesterday; period B is the same length just before it." },
+          since: { type: "string", description: "YYYY-MM-DD: start of period A (optional, with until). Period B is the same length just before it. Use for 'since the 23rd' style questions." },
+          until: { type: "string", description: "YYYY-MM-DD: end of period A (optional)." },
           breakdown: { type: "string", enum: BREAKDOWN_GROUPS.map((g) => g.value), description: "Optional: compare by age_gender, platform_placement, region, impression_device…" },
           top_n: { type: "integer", description: "Entities to return, max 15. Default 8." },
         },
@@ -119,6 +122,14 @@ export const TOOL_DEFS = [
       name: "get_changes",
       description: "What was changed in the ad account (budget edits, status changes, new/edited ads, targeting edits) in the last N days, newest first, with who and what changed from/to.",
       parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-30. Default 7." }, limit: { type: "integer", description: "Max events, up to 60. Default 40." } } },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_landing_page",
+      description: "Reads one public web page (a landing, collection or product page the ads send people to) and returns its title, headings, button texts, prices and what trust/offer elements appear in its text. Use it for conversion-rate (CRO) questions when the person gives a URL. Text only: it cannot see design, images, speed or JavaScript-added content.",
+      parameters: { type: "object", properties: { url: { type: "string", description: "Full https:// address" } }, required: ["url"] },
     },
   },
   {
@@ -174,6 +185,7 @@ export async function runTool(name, args, ctx) {
     const events = (json.data || []).slice(0, Math.min(Number(a.limit) || 40, 60)).map((e) => ({ when: String(e.event_time || "").slice(0, 16).replace("T", " "), who: e.actor_name, what: e.translated_event_type || e.event_type, on: `${e.object_type || ""} ${e.object_name || e.object_id || ""}`.trim(), detail: describeChangeDetail(typeof e.extra_data === "string" ? safeJson(e.extra_data) : e.extra_data) || undefined }));
     return { days, total_events_in_window: (json.data || []).length, shown: events.length, events };
   }
+  if (name === "read_landing_page") return readPage(a.url);
   if (name === "list_entities") {
     const level = a.level === "adset" ? "adset" : "campaign";
     const fields = level === "campaign" ? "id,name,effective_status,objective,daily_budget,lifetime_budget" : "id,name,effective_status,campaign{name},daily_budget,lifetime_budget,optimization_goal";

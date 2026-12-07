@@ -21,7 +21,7 @@ export default async function handler(req, res) {
 
   const { threadId, accountId, accountName, message } = req.body || {};
   const text = typeof message === "string" ? message.trim() : "";
-  if (text.length < 2 || text.length > 1500) return res.status(400).json({ error: "Write a message of 2 to 1500 characters" });
+  if (text.length < 2 || text.length > 3000) return res.status(400).json({ error: "Write a message of 2 to 3000 characters" });
   if (!/^act_\d+$/.test(String(accountId || ""))) return res.status(400).json({ error: "Pick an ad account first" });
 
   let allowance;
