@@ -183,7 +183,7 @@ export async function recentTurns(threadId, limit = 8) {
   const sql = await ready();
   if (!sql) return [];
   const rows = await sql`select role, content from chat_messages where thread_id = ${threadId} and coalesce(meta->>'failed', '') <> 'true' and coalesce(meta->>'refused', '') <> 'true' and coalesce(meta->>'cancelled', '') <> 'true' and content not like 'I only %' order by id desc limit ${limit}`;
-  return rows.reverse().map((r) => ({ role: r.role, content: r.role === "assistant" ? r.content.slice(0, 1800) : r.content }));
+  return rows.reverse().map((r) => ({ role: r.role, content: r.role === "assistant" ? `${r.content.slice(0, 700)}${r.content.length > 700 ? " …(earlier answer, shortened)" : ""}` : r.content }));
 }
 
 export async function deleteThread(email, id) {

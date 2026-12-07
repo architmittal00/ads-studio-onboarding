@@ -1,4 +1,4 @@
-import { TOOL_DEFS, accountMeta, forModel, runTool, todayIn } from "./tools";
+import { TOOL_DEFS, accountMeta, forModel, hostOf, runTool, todayIn, urlsIn } from "./tools";
 import { CHAT_MODEL, FALLBACK_MODEL, MAX_TURN_USD } from "./models";
 import { playbooksFor } from "./skills";
 import { REFUSAL, route } from "./router";
@@ -30,7 +30,7 @@ Account: ${m.name} · currency ${m.currency} · time zone ${m.timezone} · today
 
 SCOPE: the person is inside their ads tool and has picked an ad account, so treat every question as being about that account or their online business and answer it. Questions like "how is my account doing" or "do a full audit" are always in scope: investigate. Never refuse or say you only cover something; an earlier step already checked scope.
 
-THE QUESTION: answer the LATEST message directly: "${String(question).replace(/\s+/g, " ").slice(0, 400)}". Everything you do and write serves that question. A follow-up gets a focused answer to that follow-up that builds on the earlier findings in this conversation; never redo the earlier analysis, re-run the same investigation or repeat the previous report unless asked to. If a specific thing is asked about (trust badges, COD, shipping, one campaign, one ad), look at that specific thing.
+THE QUESTION: answer the LATEST message directly: "${String(question).replace(/\s+/g, " ").slice(0, 400)}". Everything you do and write serves that question. A follow-up gets a focused answer to that follow-up that builds on the earlier findings in this conversation; never redo the earlier analysis, re-run the same investigation or repeat the previous report unless asked to. Your opening "# " line must be a new sentence that answers THIS message; never reuse the headline of an earlier answer. Never guess a web address: only open a page the person gave you, or one returned by get_landing_pages. If the person talks about their website or a page and gave no address, call get_landing_pages to find it; if that finds nothing, ask them for the address and stop. If a specific thing is asked about (trust badges, COD, shipping, one campaign, one ad), look at that specific thing.
 
 HOW YOU WORK
 - Investigate before you answer. Never answer from the first number. Form hypotheses, test them with tools, rule things out, and keep going until you can explain the cause or know what the data cannot show. Call independent tools in the same round. You have at most ${MAX_STEPS - 1} tool rounds.
@@ -61,6 +61,7 @@ const statusFor = (name, a = {}) => {
   if (name === "get_performance") return `Pulling ${a.level || "campaign"} performance${a.breakdown && a.breakdown !== "none" ? ` by ${String(a.breakdown).replace(/_/g, " ")}` : ""}${a.daily ? " day by day" : ""}…`;
   if (name === "get_changes") return "Checking what was changed in the account…";
   if (name === "get_funnel") return `Walking the conversion funnel${a.split_by && a.split_by !== "none" ? ` by ${a.split_by}` : ""}…`;
+  if (name === "get_landing_pages") return "Finding the pages your ads send traffic to…";
   if (name === "review_page_visually") { try { return `Opening ${new URL(a.url).hostname} and taking screenshots…`; } catch { return "Taking screenshots of the page…"; } }
   if (name === "read_landing_page") { try { return `Reading ${new URL(a.url).hostname}…`; } catch { return "Reading the page…"; } }
   if (name === "list_entities") return `Looking up your ${a.level === "adset" ? "ad sets" : "campaigns"}…`;
@@ -131,7 +132,9 @@ export async function runTurn({ token, accountId, email, threadId, history = [],
   const cap = Math.min(budgetUsd ?? MAX_TURN_USD, MAX_TURN_USD);
   const meta = await accountMeta(accountId, token);
   const today = todayIn(meta.timezone);
-  const ctx = { token, accountId, email, threadId, today, currency: meta.currency, visuals: [], bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
+  // Web addresses the person has given in this conversation are the only ones the agent may open (besides the account's own ad pages).
+  const allowedHosts = new Set([...history.filter((h) => h.role === "user").map((h) => h.content), message].flatMap(urlsIn).map(hostOf).filter(Boolean));
+  const ctx = { allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
 
   // Gate + route: off-topic questions stop here; otherwise pick the skills and show the plan.
   const lastAssistant = [...history].reverse().find((h) => h.role === "assistant")?.content || "";
