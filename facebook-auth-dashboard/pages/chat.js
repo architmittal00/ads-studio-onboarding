@@ -24,26 +24,41 @@ const SUGGESTIONS = [
   "Who is adding to cart but not buying: which device or campaign?",
 ];
 
-const usd = (n) => `$${(Number(n) || 0).toFixed(2)}`;
-const cents = (n) => (n < 0.1 ? `${(n * 100).toFixed(1)}¢` : usd(n));
-const clock = (iso) => { try { return new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
+const rel = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); if (m < 60) return `${m} min`; const h = Math.floor(m / 60); if (h < 36) return `${h}h ${m % 60 ? `${m % 60}m` : ""}`.trim(); return `${Math.round(h / 24)} days`; };
+const when = (iso) => { try { const d = new Date(iso); const far = d - Date.now() > 20 * 3600 * 1000; return d.toLocaleString([], far ? { weekday: "short", hour: "numeric", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
 const TOOL_LABEL = { get_funnel: "Walked the funnel", compare_periods: "Compared two periods", get_performance: "Read performance", get_changes: "Checked account changes", list_entities: "Looked up campaigns / ad sets", read_landing_page: "Read a landing page" };
 
 function UsageMeter({ allowance }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
   if (!allowance) return null;
   const bars = [["5 hours", allowance.fiveHour], ["7 days", allowance.week]];
   return (
-    <div className={styles.meter} title="What you can use of the chat. Spend frees up gradually as older questions age out.">
+    <div className={styles.meter} title="How much of your chat allowance you have used. A window starts with your first question after the last one ended, and resets when its time is up.">
       {bars.map(([label, w]) => {
-        const pct = Math.min(100, Math.round((w.used / w.limit) * 100));
+        const left = w.resetsAt ? new Date(w.resetsAt).getTime() - now : 0;
         return (
-          <div key={label} className={styles.meterRow}>
-            <span className={styles.meterLabel}>{label}</span>
-            <span className={styles.meterTrack}><span className={`${styles.meterFill} ${pct >= 90 ? styles.meterHot : ""}`} style={{ width: `${pct}%` }} /></span>
-            <span className={styles.meterNums}>{usd(w.used)} / {usd(w.limit)}</span>
+          <div key={label} className={styles.meterBlock}>
+            <div className={styles.meterRow}>
+              <span className={styles.meterLabel}>{label}</span>
+              <span className={styles.meterTrack}><span className={`${styles.meterFill} ${w.pct >= 90 ? styles.meterHot : ""}`} style={{ width: `${Math.max(w.pct, w.pct > 0 ? 3 : 0)}%` }} /></span>
+              <span className={styles.meterNums}>{w.pct}%</span>
+            </div>
+            <span className={styles.meterSub}>{w.resetsAt && left > 0 ? `Resets ${when(w.resetsAt)} · in ${rel(left)}` : "Starts with your next question"}</span>
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function LimitBanner({ blocked }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
+  const left = blocked.resetsAt ? new Date(blocked.resetsAt).getTime() - now : 0;
+  return (
+    <div className={styles.limit}>
+      You&apos;ve used your {blocked.window === "week" ? "7-day" : "5-hour"} limit. {blocked.resetsAt && left > 0 ? `It resets ${when(blocked.resetsAt)} (in ${rel(left)}).` : "It is about to reset."}
     </div>
   );
 }
@@ -57,7 +72,7 @@ function AssistantFooter({ meta, text }) {
       <button type="button" className={styles.footBtn} onClick={() => { navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {}); }}>
         {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />} {copied ? "Copied" : "Copy"}
       </button>
-      {meta && <span className={styles.footMeta}>{cents(meta.costUsd)} · {Math.round((meta.ms || 0) / 1000)}s</span>}
+      {meta?.ms && <span className={styles.footMeta}>{Math.round((meta.ms || 0) / 1000)}s</span>}
       {(steps.length > 0 || meta?.debug) && <button type="button" className={styles.footBtn} onClick={() => setOpen(!open)}>{open ? "Hide" : "How I got this"}</button>}
       {open && (
         <ul className={styles.trace}>
@@ -85,6 +100,10 @@ export default function Chat() {
   const box = useRef(null);
   // Events that happened before this page mounted (a run that finished while you were on another screen) are not replayed.
   const seenRef = useRef(null);
+  const cache = useRef(new Map()); // conversations already opened: switching back is instant, then refreshed quietly
+  const activeRef = useRef(null);
+  const instantScroll = useRef(false);
+  const [loadingThread, setLoadingThread] = useState(false);
 
   // The answer being worked on for the conversation on screen (it keeps running when you look elsewhere).
   const run = runs[activeId || DRAFT_KEY] || null;
@@ -115,14 +134,17 @@ export default function Chat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount only
   }, []);
   useEffect(() => { setViewing(activeId); return () => setViewing(null); }, [activeId, setViewing]);
-  useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" }); }, [messages, status]);
+  useEffect(() => {
+    const instant = instantScroll.current; instantScroll.current = false;
+    scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: instant ? "auto" : "smooth" });
+  }, [messages, status]);
 
   // A new conversation got its id from the server.
   useEffect(() => {
     if (!lastThread || lastThread.tick <= seenRef.current.thread) return;
     seenRef.current.thread = lastThread.tick;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- adopt the id the server gave the conversation we just started
-    if (!activeId) { setActiveId(lastThread.id); setThreadAccount(lastThread.accountId); }
+    if (!activeId) { activeRef.current = lastThread.id; setActiveId(lastThread.id); setThreadAccount(lastThread.accountId); }
     refreshThreads();
   }, [lastThread, activeId, refreshThreads]);
 
@@ -130,6 +152,7 @@ export default function Chat() {
   useEffect(() => {
     if (!lastDone || lastDone.tick <= seenRef.current.done) return;
     seenRef.current.done = lastDone.tick;
+    cache.current.delete(lastDone.threadId);
     if (lastDone.message && lastDone.threadId === activeId) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- append the finished answer to the open conversation
       setMessages((m) => (m.some((x) => x.id === lastDone.message.id) ? m : [...m, lastDone.message]));
@@ -145,22 +168,43 @@ export default function Chat() {
   }, [lastError, activeId]);
 
   function newChat() {
+    activeRef.current = null; setLoadingThread(false);
     setActiveId(null); setThreadAccount(""); setMessages([]); setError("");
     setTimeout(() => box.current?.focus(), 0);
+  }
+
+  async function loadThread(id) {
+    const r = await fetch(`/api/chat/threads?id=${encodeURIComponent(id)}`);
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "Could not open that conversation");
+    cache.current.set(id, j);
+    return j;
+  }
+
+  function prefetch(id) { if (!cache.current.has(id) && id !== activeRef.current) loadThread(id).catch(() => {}); }
+
+  function show(j) {
+    setThreadAccount(j.thread.accountId); setMessages(j.messages);
+    if (j.thread.accountId && j.thread.accountId !== selectedAccountId) setSelectedAccountId(j.thread.accountId); // a global change: only when it differs
+    if (j.run?.status === "running") watch(j.thread.id, j.run);
+    else if (j.run?.status === "error") setError("The last answer in this conversation did not finish. Please ask again.");
   }
 
   async function openThread(id) {
     if (id === activeId) return;
     setError("");
+    // The conversation is highlighted at once; cached ones show immediately, others show a short loading state.
+    activeRef.current = id; instantScroll.current = true;
+    setActiveId(id);
+    const cached = cache.current.get(id);
+    if (cached) { setLoadingThread(false); show(cached); } else { setMessages([]); setLoadingThread(true); }
     try {
-      const r = await fetch(`/api/chat/threads?id=${encodeURIComponent(id)}`);
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || "Could not open that conversation");
-      setActiveId(j.thread.id); setThreadAccount(j.thread.accountId); setMessages(j.messages); setAllowance(j.allowance);
-      if (j.thread.accountId) setSelectedAccountId(j.thread.accountId);
-      if (j.run?.status === "running") watch(id, j.run);
-      else if (j.run?.status === "error") setError("The last answer in this conversation did not finish. Please ask again.");
-    } catch (e) { setError(e.message); }
+      const j = await loadThread(id);
+      if (activeRef.current !== id) return; // the person moved on while it loaded
+      setLoadingThread(false);
+      if (!cached || JSON.stringify(cached.messages.at(-1)?.id) !== JSON.stringify(j.messages.at(-1)?.id) || cached.messages.length !== j.messages.length) show(j);
+      else if (j.run?.status === "running") watch(id, j.run);
+    } catch (e) { if (activeRef.current === id) { setLoadingThread(false); setError(e.message); } }
   }
 
   async function removeThread(e, id) {
@@ -202,7 +246,7 @@ export default function Chat() {
           <div className={styles.threadList}>
             {threadsLoaded && threads.length === 0 && <p className={styles.railEmpty}>Your conversations will show up here.</p>}
             {threads.map((t) => (
-              <div key={t.id} role="button" tabIndex={0} className={`${styles.thread} ${t.id === activeId ? styles.threadOn : ""}`} onClick={() => openThread(t.id)} onKeyDown={(e) => { if (e.key === "Enter") openThread(t.id); }}>
+              <div key={t.id} role="button" tabIndex={0} className={`${styles.thread} ${t.id === activeId ? styles.threadOn : ""}`} onClick={() => openThread(t.id)} onMouseEnter={() => prefetch(t.id)} onKeyDown={(e) => { if (e.key === "Enter") openThread(t.id); }}>
                 <span className={styles.threadTitle}>{runs[t.id] ? <i className={styles.spin} title="Working on an answer" /> : unread.has(t.id) ? <i className={styles.unreadDot} title="New answer" /> : null}{t.title}</span>
                 <span className={styles.threadSub}>{t.accountName || t.accountId}</span>
                 <button type="button" className={styles.threadDel} aria-label="Delete conversation" onClick={(e) => removeThread(e, t.id)}><CloseIcon size={12} /></button>
@@ -221,7 +265,8 @@ export default function Chat() {
           </header>
 
           <div className={styles.scroll} ref={scroller}>
-            {empty && (
+            {loadingThread && <div className={styles.skel}><i /><i /><i /></div>}
+            {empty && !loadingThread && (
               <div className={styles.hello}>
                 <h1 className={styles.helloTitle}>What do you want to know about {accountName || "your ad account"}?</h1>
                 <p className={styles.helloSub}>Ask in plain words. I investigate your live Meta data like an analyst: what moved, why, where and when, with charts, and a prioritised plan of what to do. I read the account, I never change it. E-commerce and marketing questions only. Tip: tell me what you changed and when (discounts, site revamp) and I will line it up against the data.</p>
@@ -258,11 +303,7 @@ export default function Chat() {
 
           <div className={styles.dock}>
             {error && <div className={styles.err}>{error}</div>}
-            {blocked && (
-              <div className={styles.limit}>
-                You&apos;ve used your {blocked.window === "week" ? "7-day" : "5-hour"} allowance. {blocked.resetsAt ? `More frees up around ${clock(blocked.resetsAt)}.` : ""}
-              </div>
-            )}
+            {blocked && <LimitBanner blocked={blocked} />}
             <div className={styles.composer}>
               <textarea ref={box} className={styles.input} rows={1} value={input} maxLength={3000} disabled={!!blocked} placeholder={selectedAccountId ? "Ask about performance, spend, funnel, changes…" : "Pick an ad account to start"} onChange={(e) => { setInput(e.target.value); e.target.style.height = "auto"; e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`; }} onKeyDown={onKey} />
               {busy

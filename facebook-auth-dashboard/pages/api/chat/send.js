@@ -2,7 +2,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
 import { Cancelled, runTurn } from "@/lib/chat/agent";
 import { CHAT_MODEL, FALLBACK_MODEL, MAX_TURN_USD } from "@/lib/chat/models";
-import { addMessage, chatConfigured, ensureThread, finishRun, getAllowance, patchRun, recentTurns, recordSpend, startRun, stopWasRequested } from "@/lib/chat/chatDb";
+import { addMessage, chatConfigured, ensureThread, finishRun, clientMeta, getAllowance, patchRun, publicAllowance, recentTurns, recordSpend, startRun, stopWasRequested } from "@/lib/chat/chatDb";
 
 // POST { threadId?, accountId, accountName?, message } -> newline-delimited JSON events, so the page can show progress while
 // the model works: {type:"thread"} · {type:"status"} · {type:"done", message, allowance} · {type:"error"}.
@@ -29,7 +29,7 @@ export default async function handler(req, res) {
   let thread;
   try {
     allowance = await getAllowance(email);
-    if (allowance.blocked) return res.status(429).json({ error: "allowance", allowance });
+    if (allowance.blocked) return res.status(429).json({ error: "allowance", allowance: publicAllowance(allowance) });
     thread = await ensureThread(email, { id: threadId, accountId, accountName: String(accountName || "").slice(0, 120), firstMessage: text });
   } catch (err) {
     console.error("chat setup failed:", err?.message);
@@ -77,7 +77,7 @@ export default async function handler(req, res) {
     const saved = await addMessage(thread.id, "assistant", out.answer, meta);
     await recordSpend(email, thread.id, CHAT_MODEL.id, usage);
     finalStatus = "done";
-    send({ type: "done", message: { id: saved?.id, role: "assistant", content: out.answer, meta, createdAt: saved?.createdAt }, allowance: await getAllowance(email) });
+    send({ type: "done", message: { id: saved?.id, role: "assistant", content: out.answer, meta: clientMeta(meta), createdAt: saved?.createdAt }, allowance: publicAllowance(await getAllowance(email)) });
   } catch (e) {
     if (e instanceof Cancelled || stopRequested) {
       // The person pressed Stop: keep a note in the conversation, and count what was already spent.
@@ -86,7 +86,7 @@ export default async function handler(req, res) {
         const meta = { cancelled: true, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, model: CHAT_MODEL.id, blocks: [{ type: "markdown", text: "Stopped. I did not finish this answer." }], followups: [] };
         const saved = await addMessage(thread.id, "assistant", "Stopped. I did not finish this answer.", meta);
         await recordSpend(email, thread.id, CHAT_MODEL.id, usage);
-        send({ type: "done", message: { id: saved?.id, role: "assistant", content: "Stopped. I did not finish this answer.", meta, createdAt: saved?.createdAt }, allowance: await getAllowance(email) });
+        send({ type: "done", message: { id: saved?.id, role: "assistant", content: "Stopped. I did not finish this answer.", meta: clientMeta(meta), createdAt: saved?.createdAt }, allowance: publicAllowance(await getAllowance(email)) });
       } catch (err) { console.error("chat stop save failed:", err?.message); }
     } else {
       console.error("chat turn failed:", e?.message);

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import styles from "@/styles/Chat.module.css";
 
 // The small slice of markdown the model is told to use: headings, "-" and "1." lists, **bold**, `code`, pipe tables.
@@ -13,7 +14,7 @@ function inline(text, key) {
 const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
 const isTableSep = (line) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line);
 
-export default function ChatMarkdown({ text }) {
+function ChatMarkdown({ text }) {
   const lines = String(text || "").replace(/\r/g, "").split("\n");
   const out = [];
   let i = 0;
@@ -61,3 +62,5 @@ export default function ChatMarkdown({ text }) {
   }
   return <div className={styles.md}>{out}</div>;
 }
+
+export default memo(ChatMarkdown);

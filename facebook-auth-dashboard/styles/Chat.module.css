@@ -16,12 +16,14 @@
 .threadDel:hover { color: var(--red); background: var(--card2); }
 
 .meter { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--border); }
-.meterRow { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.meterBlock { display: flex; flex-direction: column; gap: 3px; }
+.meterRow { display: grid; grid-template-columns: 52px minmax(0, 1fr) 34px; align-items: center; gap: 8px; }
+.meterSub { padding-left: 60px; font-size: 10.5px; color: var(--t3); }
 .meterLabel { font-size: 11px; font-weight: 600; color: var(--t3); }
 .meterTrack { height: 6px; border-radius: 20px; background: var(--card2); overflow: hidden; }
 .meterFill { display: block; height: 100%; border-radius: 20px; background: var(--grad); }
 .meterHot { background: var(--amber); }
-.meterNums { font-size: 11px; font-weight: 600; color: var(--t2); font-variant-numeric: tabular-nums; }
+.meterNums { font-size: 11px; font-weight: 700; color: var(--t1); font-variant-numeric: tabular-nums; text-align: right; }
 
 .chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100vh; }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 28px; border-bottom: 1px solid var(--border); }
@@ -213,3 +215,10 @@
 .stopLink:hover:not(:disabled) { color: var(--red); border-color: rgba(var(--red-rgb), 0.4); }
 .stopLink:disabled { opacity: 0.5; cursor: default; }
 .bgNote { margin: 6px 0 0; font-size: 11.5px; color: var(--t3); }
+
+/* loading a conversation */
+.skel { display: flex; flex-direction: column; gap: 14px; }
+.skel i { display: block; height: 70px; border-radius: 14px; background: linear-gradient(90deg, var(--card) 25%, var(--card2) 50%, var(--card) 75%); background-size: 200% 100%; animation: skel 1.2s linear infinite; }
+.skel i:nth-child(1) { width: 55%; height: 44px; margin-left: auto; }
+.skel i:nth-child(3) { height: 110px; }
+@keyframes skel { to { background-position: -200% 0; } }
