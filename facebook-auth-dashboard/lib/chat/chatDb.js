@@ -82,35 +82,52 @@ export const chatConfigured = () => !!db();
 
 const r4 = (n) => Math.round(n * 1e4) / 1e4;
 
-/** Pure: spend and reset time for one rolling window, from this person's ledger rows (oldest first). */
+/**
+ * Pure: one allowance window, from this person's ledger rows (oldest first). A window starts with the first answer after the
+ * previous window ended and ends `ms` later (like a 5-hour session), so the reset time is a single clear moment. With no
+ * answers in a live window there is nothing to reset: the next answer starts one.
+ */
 export function windowState(rows, now, { ms, usd, label }) {
-  const inside = rows.filter((r) => now - r.at < ms);
-  const used = inside.reduce((t, r) => t + r.cost, 0);
-  let resetsAt = null;
-  if (used >= usd) {
-    // The moment enough old spend has aged out for the person to be under the limit again.
-    let left = used;
-    for (const r of inside) {
-      left -= r.cost;
-      if (left < usd) { resetsAt = new Date(r.at + ms).toISOString(); break; }
-    }
-  }
-  return { used: r4(used), limit: usd, remaining: r4(Math.max(usd - used, 0)), label, resetsAt, full: used >= usd };
+  let start = null;
+  for (const r of rows) if (start === null || r.at >= start + ms) start = r.at;
+  const active = start !== null && now < start + ms;
+  const used = active ? rows.filter((r) => r.at >= start).reduce((t, r) => t + r.cost, 0) : 0;
+  return {
+    used: r4(used), limit: usd, remaining: r4(Math.max(usd - used, 0)), label,
+    pct: Math.min(100, Math.round((used / usd) * 100)),
+    resetsAt: active ? new Date(start + ms).toISOString() : null,
+    full: used >= usd,
+  };
 }
 
 export async function getAllowance(email) {
   const sql = await ready();
   if (!sql) return null;
-  const since = new Date(Date.now() - LIMITS.week.ms).toISOString();
+  // Window boundaries chain from earlier answers, so replay a long stretch of history (cheap: one small row per answer).
+  const since = new Date(Date.now() - LIMITS.week.ms * 9).toISOString();
   const rows = (await sql`select cost_usd, created_at from chat_usage where google_email = ${email} and created_at > ${since} order by created_at asc`)
     .map((r) => ({ cost: Number(r.cost_usd), at: new Date(r.created_at).getTime() }));
   const now = Date.now();
   const fiveHour = windowState(rows, now, LIMITS.fiveHour);
   const week = windowState(rows, now, LIMITS.week);
-  const blocked = fiveHour.full || week.full
-    ? { window: week.full && (!fiveHour.full || (week.resetsAt || "") > (fiveHour.resetsAt || "")) ? "week" : "fiveHour", resetsAt: [fiveHour.full && fiveHour.resetsAt, week.full && week.resetsAt].filter(Boolean).sort().pop() }
-    : null;
+  const full = [["fiveHour", fiveHour], ["week", week]].filter(([, w]) => w.full);
+  // Blocked until every full window has reset.
+  const blocked = full.length ? { window: full.sort((x, y) => (y[1].resetsAt || "").localeCompare(x[1].resetsAt || ""))[0][0], resetsAt: full.map(([, w]) => w.resetsAt).filter(Boolean).sort().pop() } : null;
   return { fiveHour, week, blocked, remainingUsd: Math.min(fiveHour.remaining, week.remaining) };
+}
+
+/** Message metadata without what an answer cost: money and token counts are ours, not shown to people. */
+export function clientMeta(meta) {
+  if (!meta) return null;
+  const { costUsd, tokens, model, ...rest } = meta;
+  return rest;
+}
+
+/** What the browser may see: percentages and reset times only. The dollar limits are ours, never shown to people. */
+export function publicAllowance(a) {
+  if (!a) return null;
+  const w = (x) => ({ pct: x.pct, resetsAt: x.resetsAt, full: x.full });
+  return { fiveHour: w(a.fiveHour), week: w(a.week), blocked: a.blocked || null };
 }
 
 export async function recordSpend(email, threadId, model, usage) {
@@ -135,7 +152,7 @@ export async function getThread(email, id) {
   const msgs = await sql`select id, role, content, meta, created_at from chat_messages where thread_id = ${id} order by id asc limit 200`;
   return {
     thread: { id: t.id, accountId: t.account_id, accountName: t.account_name, title: t.title },
-    messages: msgs.map((m) => ({ id: m.id, role: m.role, content: m.content, meta: m.meta || null, createdAt: m.created_at })),
+    messages: msgs.map((m) => ({ id: m.id, role: m.role, content: m.content, meta: clientMeta(m.meta), createdAt: m.created_at })),
   };
 }
 

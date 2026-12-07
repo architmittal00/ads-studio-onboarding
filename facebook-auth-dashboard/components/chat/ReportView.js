@@ -1,4 +1,4 @@
-import { Component } from "react";
+import { Component, memo } from "react";
 import ChatMarkdown from "./ChatMarkdown";
 import Visual from "./Visuals";
 import styles from "@/styles/Chat.module.css";
@@ -32,10 +32,12 @@ class Safe extends Component {
   render() { return this.state.bad ? null : this.props.children; }
 }
 
-export default function ReportView({ blocks }) {
+function ReportView({ blocks }) {
   return (
     <div className={styles.report}>
       {blocks.map((b, i) => (b.type === "markdown" ? <ChatMarkdown key={i} text={b.text} /> : b.type === "visual" ? <Safe key={i}><Visual v={b.visual} /></Safe> : b.type === "actions" ? <Actions key={i} items={b.items} /> : null))}
     </div>
   );
 }
+
+export default memo(ReportView);

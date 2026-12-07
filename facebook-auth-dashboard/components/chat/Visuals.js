@@ -1,3 +1,4 @@
+import { memo } from "react";
 import styles from "@/styles/Chat.module.css";
 
 // Renders the visuals the server builds from tool data (lib/chat/visuals.js). Plain SVG/HTML, tokens only, no chart library.
@@ -159,7 +160,7 @@ function Screenshots({ v }) {
   );
 }
 
-export default function Visual({ v }) {
+function Visual({ v }) {
   const body = v.type === "kpis" ? <Kpis v={v} /> : v.type === "bars" ? <Bars v={v} /> : v.type === "trend" ? <Trend v={v} /> : v.type === "funnel" ? <Funnel v={v} /> : v.type === "table" ? <Table v={v} /> : v.type === "screenshots" ? <Screenshots v={v} /> : null;
   if (!body) return null;
   return (
@@ -170,3 +171,5 @@ export default function Visual({ v }) {
     </figure>
   );
 }
+
+export default memo(Visual);
