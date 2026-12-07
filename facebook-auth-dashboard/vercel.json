@@ -86,9 +86,6 @@
     },
     "pages/api/fb/rules/creative-pool.js": {
       "maxDuration": 120
-    },
-    "pages/api/fb/rca-spike.js": {
-      "maxDuration": 120
     }
   }
 }
