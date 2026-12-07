@@ -26,7 +26,7 @@ const SUGGESTIONS = [
 
 const rel = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); if (m < 60) return `${m} min`; const h = Math.floor(m / 60); if (h < 36) return `${h}h ${m % 60 ? `${m % 60}m` : ""}`.trim(); return `${Math.round(h / 24)} days`; };
 const when = (iso) => { try { const d = new Date(iso); const far = d - Date.now() > 20 * 3600 * 1000; return d.toLocaleString([], far ? { weekday: "short", hour: "numeric", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
-const TOOL_LABEL = { get_funnel: "Walked the funnel", compare_periods: "Compared two periods", get_performance: "Read performance", get_changes: "Checked account changes", list_entities: "Looked up campaigns / ad sets", read_landing_page: "Read a landing page" };
+const TOOL_LABEL = { get_funnel: "Walked the funnel", compare_periods: "Compared two periods", get_performance: "Read performance", get_changes: "Checked account changes", list_entities: "Looked up campaigns / ad sets", read_landing_page: "Read a landing page", get_landing_pages: "Found the pages your ads send traffic to" };
 
 function UsageMeter({ allowance }) {
   const [now, setNow] = useState(() => Date.now());

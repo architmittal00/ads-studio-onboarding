@@ -2,6 +2,7 @@ import { readPage } from "./pageReader";
 import { capturePage } from "./screenshot";
 import { reviewScreens } from "./vision";
 import { saveImage } from "./chatDb";
+import { extractLandingPageLabel, fetchAdDetails, fetchPostLandingUrls } from "../adCreativeDetails";
 import { BENCH, STAGES, barList, dataTable, driverBridge, fmt, kpiCompare, statusOf, trend } from "./visuals";
 import { graphGet, graphGetAllPages, graphGetInsights } from "../facebookGraph";
 import { fetchActivities } from "../activityLog";
@@ -76,6 +77,16 @@ async function scopeFor(ctx, level, period, n = 6) {
   const top = sorted.slice(0, n);
   const covered = top.reduce((t, c) => t + c.spend, 0);
   return { campaignIds: top.map((c) => c.id), scope: `${level}s inside the ${top.length} highest-spend campaigns of ${sorted.length} (${total ? Math.round((covered / total) * 100) : 0}% of spend in this period)` };
+}
+
+// The agent may only open web addresses a person gave in this conversation, or that the account's own ads send traffic to.
+// (A model left alone guesses addresses from the brand name, and opens the wrong site.)
+export const hostOf = (u) => { try { return new URL(String(u)).hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; } };
+export const urlsIn = (text) => String(text || "").match(/https?:\/\/[^\s<>"')\]]+/gi) || [];
+function assertAllowedUrl(ctx, url) {
+  const host = hostOf(url);
+  if (host && ctx.allowedHosts?.has(host)) return;
+  throw new Error("That web address was not given by the person and is not one of the pages this account's ads send traffic to, so I will not open it. Call get_landing_pages to find the real pages, or ask the person for their website address.");
 }
 
 // A visual is registered on the turn and the model is told its id, so it can place it in the answer with [[v1]].
@@ -153,6 +164,14 @@ export const TOOL_DEFS = [
       name: "get_changes",
       description: "What was changed in the ad account (budget edits, status changes, new/edited ads, targeting edits) in the last N days, newest first, with who and what changed from/to.",
       parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-30. Default 7." }, limit: { type: "integer", description: "Max events, up to 60. Default 40." } } },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_landing_pages",
+      description: "The pages this account's ads actually send traffic to (the store's landing, collection and product pages), grouped by URL with spend, purchases and ROAS for the period, best spend first. Use it to find the website to review when the person asks about their website, a page, CRO or conversion and has not given a URL. Never guess a web address: take it from here.",
+      parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 30." }, top_n: { type: "integer", description: "Pages to return, max 15. Default 8." } } },
     },
   },
   {
@@ -291,8 +310,34 @@ export async function runTool(name, args, ctx) {
     const id = addVisual(ctx, dataTable(`Changes in the last ${days} days`, [{ key: "when", label: "When" }, { key: "who", label: "Who" }, { key: "what", label: "What" }, { key: "on", label: "On" }, { key: "detail", label: "Detail" }], events.map((e) => ({ ...e, detail: e.detail || "" })).slice(0, 25)), "Timeline table of account changes");
     return { days, total_events_in_window: (json.data || []).length, shown: events.length, events, visuals: takeListed(ctx), visual_ids: [id] };
   }
-  if (name === "read_landing_page") return readPage(a.url);
+  if (name === "get_landing_pages") {
+    const period = periodOf({ last_n_days: a.last_n_days || 30 }, ctx.today, "a");
+    const adRows = (await insightRows(ctx, "ad", period, { keys: ["spend", "purchases", "revenue"] })).slice(0, 200);
+    const rows = adRows.map((raw) => { const m = deriveRowMetrics(raw, ["spend", "purchases", "revenue"], []); return { id: raw.ad_id, spend: Number(m.spend) || 0, purchases: Number(m.purchases) || 0, revenue: Number(m.revenue) || 0 }; }).sort((x, y) => y.spend - x.spend).slice(0, 120);
+    let details = {};
+    try { details = await fetchAdDetails(rows.map((r) => r.id), ctx.token); } catch { /* landing pages stay unresolved */ }
+    let postUrls = {};
+    try { postUrls = await fetchPostLandingUrls([...new Set(Object.values(details).map((d) => d.postId).filter(Boolean))], ctx.token); } catch { /* soft fail */ }
+    const byUrl = new Map();
+    for (const r of rows) {
+      const d = details[r.id];
+      if (d?.creativeType === "Catalog") continue;
+      const raw = d?.landingUrl || (d?.postId ? postUrls[d.postId] : null);
+      if (!raw) continue;
+      let clean = raw; try { const u = new URL(raw); clean = `${u.origin}${u.pathname}`.replace(/\/+$/, "") || u.origin; } catch { /* keep as is */ }
+      if (!byUrl.has(clean)) byUrl.set(clean, { url: clean, label: extractLandingPageLabel(clean), ads: 0, spend: 0, purchases: 0, revenue: 0 });
+      const g = byUrl.get(clean); g.ads += 1; g.spend += r.spend; g.purchases += r.purchases; g.revenue += r.revenue;
+    }
+    const pages = [...byUrl.values()].sort((x, y) => y.spend - x.spend).slice(0, Math.min(Math.max(Number(a.top_n) || 8, 1), 15)).map((g) => ({ ...g, spend: round(g.spend), revenue: round(g.revenue), roas: g.spend > 0 ? round(g.revenue / g.spend) : null }));
+    for (const g of pages) { const h = hostOf(g.url); if (h) (ctx.allowedHosts ||= new Set()).add(h); }
+    if (!pages.length) return { period, pages: [], note: "No landing page could be resolved from the ads (catalog or boosted-post ads, or none ran). Ask the person for their website address.", visuals: [], visual_ids: [] };
+    const cur = ctx.currency;
+    const id = addVisual(ctx, dataTable(`Pages the ads send traffic to, ${period.since} to ${period.until}`, [{ key: "page", label: "Page" }, { key: "ads", label: "Ads", align: "right" }, { key: "spend", label: "Spend", align: "right" }, { key: "purchases", label: "Purchases", align: "right" }, { key: "roas", label: "ROAS", align: "right" }], pages.map((g) => ({ page: g.url.replace(/^https?:\/\//, "").slice(0, 70), ads: String(g.ads), spend: fmt("money", g.spend, cur), purchases: fmt("num", g.purchases), roas: fmt("x", g.roas) }))), "Table of the pages the ads send traffic to, with spend and ROAS");
+    return { period, pages, visuals: takeListed(ctx), visual_ids: [id] };
+  }
+  if (name === "read_landing_page") { assertAllowedUrl(ctx, a.url); return readPage(a.url); }
   if (name === "review_page_visually") {
+    assertAllowedUrl(ctx, a.url);
     if ((ctx.pagesReviewed = (ctx.pagesReviewed || 0) + 1) > 2) throw new Error("At most two pages can be reviewed in one answer");
     const shots = await capturePage(a.url);
     if (!shots.length) throw new Error("The page could not be opened in a browser (it may block automated visits or be down)");

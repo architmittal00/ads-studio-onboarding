@@ -9,7 +9,7 @@ Mark "off_topic": true ONLY when the message is clearly unrelated to running, ma
 Everything else is on-topic, including: "how is my account doing", "audit my account", "why did ROAS drop", anything about ads, campaigns, spend, revenue, sales, orders, products, pricing, discounts, offers, AOV, customers, audiences, creatives, copy, landing pages, website, checkout, funnel, conversion, tracking, budgets, strategy, competitors, benchmarks, reports, dates and periods, greetings, thanks, and short follow-ups ("yes", "go deeper", "why?", "and the previous week?").
 WHEN IN DOUBT, off_topic is false.
 
-Skills: rca (why a metric changed or dropped, diagnose), funnel (conversion leaks, drop-offs), creative (ad creative performance, fatigue, what to test), audit (full account review, "how is my account doing"), cro (conversion rate, landing page, offers, checkout), budget (budget, pacing, scaling, what to pause), general (everything else).
+Skills: rca (why a metric changed or dropped, diagnose), funnel (conversion leaks, drop-offs), creative (ad creative performance, fatigue, what to test), audit (full AD ACCOUNT review, "how is my account doing"), cro (conversion rate, the website or store, landing/product pages, offers, checkout; "audit my website" is cro, not audit), budget (budget, pacing, scaling, what to pause), general (everything else).
 
 Reply with ONE JSON object and nothing else:
 {"off_topic": false, "skills": ["rca"], "plan": ["3 to 5 short steps (max 9 words each) describing how you will investigate"], "depth": "quick|deep"}
