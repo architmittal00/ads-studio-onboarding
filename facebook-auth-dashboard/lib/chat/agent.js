@@ -1,0 +1,100 @@
+import { TOOL_DEFS, accountMeta, forModel, runTool, todayIn } from "./tools";
+import { CHAT_MODEL, MAX_TURN_USD } from "./models";
+
+// One chat turn: the model answers from read-only Meta tools in a capped loop on an open-weight model via OpenRouter.
+// Spend (OpenRouter's own cost accounting) is accumulated in the caller's `usage` object so it is recorded even if the turn fails.
+
+const MAX_STEPS = 8;
+
+const system = (m, today) => `You are Sentinel's ads copilot: a sharp Meta Ads analyst chatting with a marketer about their ad account.
+Account: ${m.name} · currency ${m.currency} · time zone ${m.timezone} · today is ${today}.
+
+How to work:
+- Use the tools to get real numbers; never invent or estimate a figure. Every number you state must come from a tool result in this conversation.
+- Answer exactly what was asked, in the shortest useful form. A simple question gets a short answer; "why did X change" gets a diagnosis. If the question is not about ads or this account, say briefly that you only help with the ad account.
+- You can read performance, structure and change history. You cannot change anything in the account: if asked to pause, edit or launch, say so and point to the Sentinel screen that does it (Custom Views for edits, Launch Ad / Bulk Launch Ads for launching).
+- For "why did X change": start with compare_periods (it compares the last N days with the N before and does the maths), drill into the biggest movers or a breakdown (placement, age_gender, region), and check get_changes only if an edit could plausibly explain it.
+- Decompose before concluding. ROAS = AOV x purchase conversion rate. Four drivers: CPM (cost of reach), CTR (creative/audience quality), click-to-purchase conversion (site/offer), AOV (basket size). Name which moved and by how much.
+- Read direction carefully: a LOWER cost per purchase is better, a HIGHER CPM is worse. A negative % change means the metric fell. State which period a number belongs to.
+- Break-even logic: with target ROAS R, you need AOV / cost-per-purchase >= R. If AOV is low, a ROAS target can be unreachable at current CPA; say so with the numbers.
+- Money is in ${m.currency}. Rates are percentages. If the data cannot answer, say so plainly. Use at most ${MAX_STEPS - 1} tool rounds and call independent tools in the same round.
+
+Format: short, scannable markdown. Lead with the answer. Use **bold** for key numbers, "-" bullets, and a small table only when comparing several rows. For diagnoses end with **What to do** (2-3 concrete actions). No preamble, no restating the question.`;
+
+const statusFor = (name, a = {}) => {
+  const n = Number(a.last_n_days) || 7;
+  if (name === "compare_periods") return `Comparing the last ${n} days with the ${n} before${a.breakdown && a.breakdown !== "none" ? ` by ${String(a.breakdown).replace(/_/g, " ")}` : ""}…`;
+  if (name === "get_performance") return `Pulling ${a.level || "campaign"} performance${a.breakdown && a.breakdown !== "none" ? ` by ${String(a.breakdown).replace(/_/g, " ")}` : ""}${a.daily ? " day by day" : ""}…`;
+  if (name === "get_changes") return "Checking what was changed in the account…";
+  if (name === "list_entities") return `Looking up your ${a.level === "adset" ? "ad sets" : "campaigns"}…`;
+  return "Working…";
+};
+
+async function complete(messages, withTools) {
+  const res = await fetch(`${(process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "")}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "HTTP-Referer": process.env.APP_URL || "http://localhost", "X-Title": "Sentinel chat" },
+    body: JSON.stringify({
+      model: CHAT_MODEL.id,
+      messages,
+      ...(withTools ? { tools: TOOL_DEFS, tool_choice: "auto" } : {}),
+      temperature: 0.2,
+      max_tokens: 1800,
+      usage: { include: true },
+      provider: { data_collection: "deny" },
+    }),
+  });
+  const text = await res.text();
+  let json; try { json = JSON.parse(text); } catch { json = null; }
+  if (!res.ok || json?.error) throw new Error(json?.error?.message || `OpenRouter ${res.status}: ${text.slice(0, 200)}`);
+  return json;
+}
+
+/**
+ * history: earlier turns [{role, content}]. budgetUsd: stop calling the model once this much has been spent this turn.
+ * usage: caller-owned accumulator { requests, promptTokens, completionTokens, costUsd }.
+ */
+export async function runTurn({ token, accountId, history = [], message, budgetUsd, usage, onStatus = () => {} }) {
+  const started = Date.now();
+  const cap = Math.min(budgetUsd ?? MAX_TURN_USD, MAX_TURN_USD);
+  const meta = await accountMeta(accountId, token);
+  const today = todayIn(meta.timezone);
+  const ctx = { token, accountId, today };
+  const messages = [{ role: "system", content: system(meta, today) }, ...history, { role: "user", content: message }];
+  const trace = [];
+  let answer = "";
+  let stopped = "";
+
+  onStatus("Thinking…");
+  for (let step = 1; step <= MAX_STEPS; step++) {
+    if (usage.costUsd >= cap) { stopped = "budget"; break; }
+    const last = step === MAX_STEPS;
+    const json = await complete(messages, !last);
+    const u = json.usage || {};
+    usage.requests += 1;
+    usage.promptTokens += u.prompt_tokens || 0;
+    usage.completionTokens += u.completion_tokens || 0;
+    usage.costUsd += typeof u.cost === "number" ? u.cost : ((u.prompt_tokens || 0) * CHAT_MODEL.in + (u.completion_tokens || 0) * CHAT_MODEL.out) / 1e6;
+    const msg = json.choices?.[0]?.message || {};
+    if (!msg.tool_calls?.length) { answer = (msg.content || "").trim(); break; }
+    // Thinking models need their reasoning handed back with the tool results.
+    messages.push({ role: "assistant", content: msg.content || "", tool_calls: msg.tool_calls, ...(msg.reasoning_details ? { reasoning_details: msg.reasoning_details } : {}) });
+    const results = await Promise.all(msg.tool_calls.map(async (tc) => {
+      let args = {}; try { args = JSON.parse(tc.function.arguments || "{}"); } catch { /* the model sent bad JSON */ }
+      onStatus(statusFor(tc.function.name, args));
+      const t0 = Date.now();
+      let out; let error = "";
+      try { out = forModel(await runTool(tc.function.name, args, ctx)); } catch (e) { error = e.message; out = JSON.stringify({ error: error.slice(0, 300) }); }
+      trace.push({ tool: tc.function.name, args, ms: Date.now() - t0, error: error ? error.slice(0, 200) : undefined });
+      return { role: "tool", tool_call_id: tc.id, content: out };
+    }));
+    messages.push(...results);
+    onStatus("Reading the numbers…");
+  }
+  if (!answer) {
+    answer = stopped === "budget"
+      ? "I ran out of budget for this one question before I could finish. Try asking something narrower (one campaign, or a shorter date range)."
+      : "I couldn't put a complete answer together. Please try again or ask it a little differently.";
+  }
+  return { answer, stopped, trace, ms: Date.now() - started, account: meta.name };
+}

@@ -1,0 +1,66 @@
+import { getServerSession } from "next-auth/next";
+import { authOptions } from "../auth/[...nextauth]";
+import { runTurn } from "@/lib/chat/agent";
+import { CHAT_MODEL, MAX_TURN_USD } from "@/lib/chat/models";
+import { addMessage, chatConfigured, ensureThread, getAllowance, recentTurns, recordSpend } from "@/lib/chat/chatDb";
+
+// POST { threadId?, accountId, accountName?, message } -> newline-delimited JSON events, so the page can show progress while
+// the model works: {type:"thread"} · {type:"status"} · {type:"done", message, allowance} · {type:"error"}.
+// The owner is the session's Google email; the spend allowance (see lib/chat/models.js) is checked before the model is called
+// and every cent actually spent is written to the ledger, even when the turn fails half way.
+export default async function handler(req, res) {
+  if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
+  const session = await getServerSession(req, res, authOptions);
+  const email = session?.googleEmail ? String(session.googleEmail).toLowerCase() : null;
+  if (!email || !session?.accessToken) return res.status(401).json({ error: "Sign in to use the chat" });
+  const origin = req.headers.origin;
+  if (origin && new URL(origin).host !== req.headers.host) return res.status(403).json({ error: "Cross-site request" });
+  if (process.env.CHAT_DISABLED === "1") return res.status(503).json({ error: "The chat is switched off right now" });
+  if (!process.env.OPENROUTER_API_KEY) return res.status(503).json({ error: "The chat is not set up yet (missing model key)" });
+  if (!chatConfigured()) return res.status(503).json({ error: "The chat database is not configured" });
+
+  const { threadId, accountId, accountName, message } = req.body || {};
+  const text = typeof message === "string" ? message.trim() : "";
+  if (text.length < 2 || text.length > 1500) return res.status(400).json({ error: "Write a message of 2 to 1500 characters" });
+  if (!/^act_\d+$/.test(String(accountId || ""))) return res.status(400).json({ error: "Pick an ad account first" });
+
+  let allowance;
+  let thread;
+  try {
+    allowance = await getAllowance(email);
+    if (allowance.blocked) return res.status(429).json({ error: "allowance", allowance });
+    thread = await ensureThread(email, { id: threadId, accountId, accountName: String(accountName || "").slice(0, 120), firstMessage: text });
+  } catch (err) {
+    console.error("chat setup failed:", err?.message);
+    return res.status(500).json({ error: "Could not reach the chat database" });
+  }
+  if (thread === undefined) return res.status(404).json({ error: "Conversation not found" });
+
+  res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" });
+  const send = (o) => { try { res.write(`${JSON.stringify(o)}\n`); } catch { /* the browser went away */ } };
+  send({ type: "thread", id: thread.id, accountId: thread.accountId });
+
+  const usage = { requests: 0, promptTokens: 0, completionTokens: 0, costUsd: 0 };
+  try {
+    const history = threadId ? await recentTurns(thread.id) : [];
+    await addMessage(thread.id, "user", text);
+    const out = await runTurn({
+      token: session.accessToken,
+      accountId: thread.accountId,
+      history,
+      message: text,
+      budgetUsd: Math.min(MAX_TURN_USD, allowance.remainingUsd),
+      usage,
+      onStatus: (s) => send({ type: "status", text: s }),
+    });
+    const meta = { trace: out.trace, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, ms: out.ms, model: CHAT_MODEL.id, stopped: out.stopped || undefined };
+    const saved = await addMessage(thread.id, "assistant", out.answer, meta);
+    await recordSpend(email, thread.id, CHAT_MODEL.id, usage);
+    send({ type: "done", message: { id: saved?.id, role: "assistant", content: out.answer, meta, createdAt: saved?.createdAt }, allowance: await getAllowance(email) });
+  } catch (e) {
+    console.error("chat turn failed:", e?.message);
+    try { await recordSpend(email, thread.id, CHAT_MODEL.id, usage); } catch { /* ledger write failed */ }
+    send({ type: "error", error: "Something went wrong while answering. Please try again.", detail: String(e?.message || e).slice(0, 200) });
+  }
+  res.end();
+}

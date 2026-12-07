@@ -1,0 +1,16 @@
+// The model behind the chat is OUR choice, never the user's. USD per 1M tokens, used only if OpenRouter returns no cost.
+// Override with env CHAT_MODEL_ID (any OpenRouter id that supports tool calls) without a deploy of code changes.
+export const CHAT_MODEL = {
+  id: process.env.CHAT_MODEL_ID || "qwen/qwen3-235b-a22b-2507",
+  in: 0.14,
+  out: 0.8,
+};
+
+// What one person may spend (OpenRouter cost, USD) in a rolling window. Env overrides are for tuning, not users.
+const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
+export const LIMITS = {
+  fiveHour: { label: "5 hours", ms: 5 * 3600 * 1000, usd: num(process.env.CHAT_LIMIT_5H_USD, 1) },
+  week: { label: "7 days", ms: 7 * 24 * 3600 * 1000, usd: num(process.env.CHAT_LIMIT_WEEK_USD, 15) },
+};
+// Most one answer may cost, whatever is left of the allowance.
+export const MAX_TURN_USD = 0.1;
