@@ -253,7 +253,6 @@ export default function Chat() {
               <textarea ref={box} className={styles.input} rows={1} value={input} maxLength={3000} disabled={busy || !!blocked} placeholder={selectedAccountId ? "Ask about performance, spend, funnel, changes…" : "Pick an ad account to start"} onChange={(e) => { setInput(e.target.value); e.target.style.height = "auto"; e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`; }} onKeyDown={onKey} />
               <button type="button" className={styles.sendBtn} aria-label="Send" disabled={busy || !!blocked || input.trim().length < 2 || !selectedAccountId} onClick={() => send()}><SendIcon size={16} /></button>
             </div>
-            <p className={styles.fine}>Answers come from your live Meta data and can still be wrong. Check important numbers in Custom Views.</p>
           </div>
         </section>
       </div>
