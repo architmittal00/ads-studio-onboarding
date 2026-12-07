@@ -287,7 +287,7 @@ export async function runTool(name, args, ctx) {
     const days = Math.min(Math.max(Number(a.last_n_days) || 7, 1), 30);
     const untilUnix = Math.floor(Date.now() / 1000);
     const json = await fetchActivities(ctx.accountId, ctx.token, { sinceUnix: untilUnix - days * 86400, untilUnix, fields: "actor_name,event_type,event_time,object_id,object_name,object_type,extra_data,translated_event_type", limit: 200 });
-    const events = (json.data || []).slice(0, Math.min(Number(a.limit) || 40, 60)).map((e) => ({ when: String(e.event_time || "").slice(0, 16).replace("T", " "), who: e.actor_name, what: e.translated_event_type || e.event_type, on: `${e.object_type || ""} ${e.object_name || e.object_id || ""}`.trim(), detail: describeChangeDetail(typeof e.extra_data === "string" ? safeJson(e.extra_data) : e.extra_data) || undefined }));
+    const events = (json.data || []).slice(0, Math.min(Number(a.limit) || 40, 60)).map((e) => ({ when: String(e.event_time || "").slice(0, 16).replace("T", " "), who: e.actor_name, what: e.translated_event_type || e.event_type, on: `${e.object_type || ""} ${e.object_name || e.object_id || ""}`.trim(), detail: describeChangeDetail(typeof e.extra_data === "string" ? safeJson(e.extra_data) : e.extra_data)?.text || undefined }));
     const id = addVisual(ctx, dataTable(`Changes in the last ${days} days`, [{ key: "when", label: "When" }, { key: "who", label: "Who" }, { key: "what", label: "What" }, { key: "on", label: "On" }, { key: "detail", label: "Detail" }], events.map((e) => ({ ...e, detail: e.detail || "" })).slice(0, 25)), "Timeline table of account changes");
     return { days, total_events_in_window: (json.data || []).length, shown: events.length, events, visuals: takeListed(ctx), visual_ids: [id] };
   }
