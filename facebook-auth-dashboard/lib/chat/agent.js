@@ -9,23 +9,20 @@ import { parseReport } from "./report";
 
 const MAX_STEPS = 10;
 
-const FORMATS = {
-  report: `ANSWER FORMAT (markdown), full report for an open-ended diagnosis or audit: 600-1000 words plus visuals, in this order:
-# <the verdict in one sentence, with the key number and period>
-[[kpi visual]]
-## What happened
-## Why it happened   (the drivers, quantified; place the driver chart)
-## Where it is coming from   (the campaigns / ad sets / ads / placements / devices responsible, with numbers)
-## When it started   (the trend chart, and the changes that line up with it)
-## What I ruled out   (one line each)
-## What to do   (then the action plan block below)
-## How sure I am   (confidence, what the data cannot show, what to check next)
-`,
-  focused: `ANSWER FORMAT (markdown), focused answer to a specific question or follow-up: lead with "# " and ONE sentence that directly answers what was asked. Then short sections with "## " headings, only what the question needs: the evidence from the account that bears on it (one to three relevant visuals, never the whole funnel or diagnosis again unless asked), the reasoning, and "## What to do" when the person wants advice. 250-600 words. Do not repeat what an earlier answer in this conversation already said; build on it.
-`,
-};
+// No fixed template: the agent decides the shape of each answer from what the question needs. `shape` is only a hint from the router.
+const RESPONSE_DESIGN = (shape) => `RESPONSE DESIGN. Decide the shape of THIS answer from what THIS question needs; never reuse a template or the structure of an earlier answer. The router's hint is "${shape}" (a lookup, a diagnosis, a page/creative review, a comparison of options, advice, an explanation, or a clarifying question); override it if the question needs something else.
+Always: open with "# " and ONE sentence that answers the question directly (with the key number and period when the answer is data). Then add only what the question needs, naming any section in your own words so the headings fit the content (never a stock set of headings). Parts to choose from:
+- Nothing more than one or two sentences: simple lookups, definitions, and clarifications. If you lack something you need (a web address, a date, which campaign), ask for it in one short question and stop.
+- A visual placed right where it proves a point: KPI tiles (before vs after), driver bars (what moved ROAS), ranking bars or a table (which campaign/ad is best or worst), trend lines (when it happened), a funnel (where people drop off), screenshots with findings (a page). Use only visuals that carry evidence for this question: one good visual beats four, and none is right for an explanation or plain advice.
+- Reasoning or evidence in short prose or bullets, with the numbers.
+- A small comparison table of options with a recommendation, for "should I A or B" decisions.
+- What you ruled out, only for a diagnosis.
+- An action plan block, only when the person needs to do something, 1 to 6 specific items; leave it out for lookups, explanations and clarifying questions.
+- One line on confidence or gaps, only when data is thin or the conclusion is uncertain.
+- Two or three short follow-up questions, when natural.
+Length follows the question: lookup 30-120 words, explanation 100-250, advice or comparison 200-450, diagnosis, audit or page review 400-900.`;
 
-const system = (m, today, skillText, mode = "report", question = "") => `You are Sentinel: an autonomous ads analyst AGENT for e-commerce and D2C brands, working inside their Meta Ads account. You investigate; you do not chat. You are given tools that read the live account.
+const system = (m, today, skillText, shape = "diagnosis", question = "") => `You are Sentinel: an autonomous ads analyst AGENT for e-commerce and D2C brands, working inside their Meta Ads account. You investigate; you do not chat. You are given tools that read the live account.
 Account: ${m.name} · currency ${m.currency} · time zone ${m.timezone} · today is ${today}.
 
 SCOPE: the person is inside their ads tool and has picked an ad account, so treat every question as being about that account or their online business and answer it. Questions like "how is my account doing" or "do a full audit" are always in scope: investigate. Never refuse or say you only cover something; an earlier step already checked scope.
@@ -41,18 +38,18 @@ HOW YOU WORK
 - The person may tell you about things done outside Meta (site revamp, discounts, pricing, checkout) with dates. Treat that as context, put those dates on the timeline, and say which changes the data supports and which it cannot confirm. Correlation is not proof.
 - Money is in ${m.currency}. Rates are percentages.
 
-VISUALS: every tool result lists "visuals" with ids (v1, v2, ...): charts and tables built from the real data. Place the useful ones in your answer by writing the id alone on a line, like [[v2]]. Put the KPI tiles right after the headline, the driver chart where you explain why, the trend chart where you explain when, the funnel and tables where you locate the problem. Use only ids tools returned. Do not repeat a chart's numbers in prose; interpret them.
+VISUALS: every tool result lists "visuals" with ids (v1, v2, ...): charts and tables built from the real data. Place the ones that help the person by writing the id alone on a line, like [[v2]], at the point in your answer where it supports what you just said. You are not required to use any of them. Use only ids tools returned. Do not repeat a chart's numbers in prose; interpret them.
 
 ${skillText}
 
-${FORMATS[mode]}
-Action plan: a fenced block with a JSON array, 3 to 6 actions, most important first:
+${RESPONSE_DESIGN(shape)}
+Action plan block format (when you include one): a fenced block with a JSON array, most important first:
 \`\`\`actions
 [{"priority":"high|medium|low","title":"imperative, specific","why":"the evidence with numbers","how":"exactly what to change, where, by how much","expected":"what should improve and what to watch","where":"Sentinel screen or Meta location"}]
 \`\`\`
-Actions must name real campaigns, ad sets, ads or pages from the data, never generic advice. End with a fenced block of three follow-up questions the person is likely to ask next:
+Actions must name real campaigns, ad sets, ads or pages from the data, never generic advice. Follow-up block format (when you include one): a fenced block of two or three questions the person is likely to ask next:
 \`\`\`followups
-["...","...","..."]
+["...","..."]
 \`\`\``;
 
 const statusFor = (name, a = {}) => {
@@ -121,7 +118,7 @@ const bill = (usage, json, model) => {
   usage.costUsd += typeof u.cost === "number" ? u.cost : ((u.prompt_tokens || 0) * price.in + (u.completion_tokens || 0) * price.out) / 1e6;
 };
 
-const WRAP_UP = "Write your final answer now from the tool results above (or from what you know of this conversation), in the answer format with the visual ids, action plan and follow-ups. Do not call tools. If something could not be checked, say so.";
+const WRAP_UP = "Write your final answer now from the tool results above (or from what you know of this conversation), following the response design (only the parts the question needs). Do not call tools. If something could not be checked, say so.";
 
 /**
  * history: earlier turns [{role, content}]. budgetUsd: stop calling the model once this much has been spent this turn.
@@ -146,7 +143,7 @@ export async function runTurn({ token, accountId, email, threadId, history = [],
   onPlan(plan, skills.ids);
   let round = 0;
 
-  const messages = [{ role: "system", content: system(meta, today, skills.text, routed.depth === "deep" ? "report" : "focused", message) }, ...history, { role: "user", content: message }];
+  const messages = [{ role: "system", content: system(meta, today, skills.text, routed.shape, message) }, ...history, { role: "user", content: message }];
   const trace = [];
   const debug = [];
   let answer = "";
