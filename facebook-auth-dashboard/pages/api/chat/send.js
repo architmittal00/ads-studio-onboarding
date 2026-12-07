@@ -52,9 +52,11 @@ export default async function handler(req, res) {
       budgetUsd: Math.min(MAX_TURN_USD, allowance.remainingUsd),
       usage,
       onStatus: (s) => send({ type: "status", text: s }),
+      onPlan: (steps, skills) => send({ type: "plan", steps, skills }),
+      onStep: (n) => send({ type: "step", n }),
     });
     const usedModel = out.stopped === "backup-model" ? FALLBACK_MODEL.id : CHAT_MODEL.id;
-    const meta = { trace: out.trace, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, ms: out.ms, model: usedModel, stopped: out.stopped || undefined, failed: out.failed || undefined, debug: out.debug };
+    const meta = { trace: out.trace, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, ms: out.ms, model: usedModel, stopped: out.stopped || undefined, failed: out.failed || undefined, debug: out.debug, blocks: out.blocks, followups: out.followups, skills: out.skills, refused: out.refused || undefined };
     const saved = await addMessage(thread.id, "assistant", out.answer, meta);
     await recordSpend(email, thread.id, CHAT_MODEL.id, usage);
     send({ type: "done", message: { id: saved?.id, role: "assistant", content: out.answer, meta, createdAt: saved?.createdAt }, allowance: await getAllowance(email) });

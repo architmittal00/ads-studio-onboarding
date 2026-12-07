@@ -1,4 +1,5 @@
 import { readPage } from "./pageReader";
+import { BENCH, STAGES, barList, dataTable, driverBridge, fmt, kpiCompare, statusOf, trend } from "./visuals";
 import { graphGet, graphGetAllPages, graphGetInsights } from "../facebookGraph";
 import { fetchActivities } from "../activityLog";
 import { describeChangeDetail } from "../activityChangeDetail";
@@ -11,7 +12,7 @@ const FUNNEL_KEYS = ["spend", "impressions", "clicks", "ctr", "cpc", "cpm", "fre
 const ROW_KEYS = ["spend", "impressions", "clicks", "ctr", "cpc", "cpm", "frequency", "purchases", "revenue", "roas", "cost_per_purchase", "aov", "landing_page_views", "add_to_cart", "initiate_checkout"];
 const NAME_FIELD = { campaign: "campaign_name", adset: "adset_name", ad: "ad_name" };
 const ID_FIELD = { campaign: "campaign_id", adset: "adset_id", ad: "ad_id" };
-const MAX_TOOL_CHARS = 7000;
+const MAX_TOOL_CHARS = 12000;
 
 const round = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 100) / 100 : v ?? null);
 const roundObj = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, round(v)]));
@@ -74,6 +75,15 @@ async function scopeFor(ctx, level, period, n = 6) {
   return { campaignIds: top.map((c) => c.id), scope: `${level}s inside the ${top.length} highest-spend campaigns of ${sorted.length} (${total ? Math.round((covered / total) * 100) : 0}% of spend in this period)` };
 }
 
+// A visual is registered on the turn and the model is told its id, so it can place it in the answer with [[v1]].
+const addVisual = (ctx, visual, what) => {
+  const id = `v${ctx.visuals.length + 1}`;
+  ctx.visuals.push({ ...visual, id });
+  (ctx.listed ||= []).push({ id, what });
+  return id;
+};
+const takeListed = (ctx) => { const l = ctx.listed || []; ctx.listed = []; return l; };
+
 const pctChange = (a, b) => (typeof a === "number" && typeof b === "number" && b !== 0 ? round(((a - b) / Math.abs(b)) * 100) : null);
 
 export const TOOL_DEFS = [
@@ -90,7 +100,8 @@ export const TOOL_DEFS = [
           since: { type: "string", description: "YYYY-MM-DD (optional, with until)" },
           until: { type: "string", description: "YYYY-MM-DD (optional)" },
           breakdown: { type: "string", enum: BREAKDOWN_GROUPS.map((g) => g.value), description: "Slice the rows by this dimension. Default none." },
-          daily: { type: "boolean", description: "One row per day (a trend). Default false." },
+          daily: { type: "boolean", description: "One row per day (a trend chart of spend, ROAS, purchases, CPM). Default false." },
+          mark_dates: { type: "array", description: "With daily: dates to mark on the chart, e.g. changes the person told you about.", items: { type: "object", properties: { date: { type: "string", description: "YYYY-MM-DD" }, label: { type: "string" } }, required: ["date"] } },
           sort_by: { type: "string", description: "Metric to rank rows by. Default spend." },
           top_n: { type: "integer", description: "Rows to return, max 25. Default 12." },
         },
@@ -112,6 +123,23 @@ export const TOOL_DEFS = [
           until: { type: "string", description: "YYYY-MM-DD: end of period A (optional)." },
           breakdown: { type: "string", enum: BREAKDOWN_GROUPS.map((g) => g.value), description: "Optional: compare by age_gender, platform_placement, region, impression_device…" },
           top_n: { type: "integer", description: "Entities to return, max 15. Default 8." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_funnel",
+      description: "The conversion funnel (impressions, clicks, landing page views, add to cart, initiate checkout, purchases) for a period, with every stage rate, the benchmark, a healthy/acceptable/problem status, the biggest leak ranked, and the money wasted on the click→page-view leak. Optionally the same funnel for the previous period of equal length, and a split by campaign or device. Use it for conversion/CRO questions.",
+      parameters: {
+        type: "object",
+        properties: {
+          last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 14." },
+          since: { type: "string", description: "YYYY-MM-DD (optional, with until)" },
+          until: { type: "string", description: "YYYY-MM-DD (optional)" },
+          compare: { type: "boolean", description: "Also return the previous period of equal length. Default true." },
+          split_by: { type: "string", enum: ["none", "campaign", "device"], description: "Show each stage rate per campaign or per device. Default none." },
         },
       },
     },
@@ -150,7 +178,25 @@ export async function runTool(name, args, ctx) {
     const { campaignIds, scope } = await scopeFor(ctx, level, period);
     const raws = await insightRows(ctx, level, period, { breakdown: a.breakdown, keys: level === "account" && !a.breakdown ? FUNNEL_KEYS : ROW_KEYS, daily: !!a.daily, campaignIds });
     const keys = level === "account" && !a.breakdown ? FUNNEL_KEYS : ROW_KEYS;
-    return { period, level, ...(scope ? { scope } : {}), breakdown: a.breakdown || "none", rows_in_data: raws.length, totals: totalsOf(raws, keys), rows: topRows(raws, level, { keys, top_n: a.top_n, sort_by: a.sort_by, breakdown: a.breakdown || "none" }) };
+    const rows = topRows(raws, level, { keys, top_n: a.top_n, sort_by: a.sort_by, breakdown: a.breakdown || "none" });
+    const cur = ctx.currency;
+    if (a.daily) {
+      // one point per day (sum across rows of the same day), so a campaign-level daily pull still plots the account trend
+      const byDay = new Map();
+      for (const raw of raws) { const d = raw.date_start; (byDay.get(d) || byDay.set(d, []).get(d)).push(raw); }
+      const days = [...byDay.keys()].sort();
+      const daily = days.map((d) => ({ d, m: aggregateRowMetrics(byDay.get(d).map((row) => ({ row, customEvents: [] })), ["spend", "revenue", "purchases", "roas", "cpm", "ctr"], []) }));
+      const mk = (name, key, kind) => ({ name, key, fmt: kind, points: daily.map((x) => ({ x: x.d, y: Number.isFinite(Number(x.m[key])) ? Math.round(Number(x.m[key]) * 100) / 100 : null })) });
+      const markers = (Array.isArray(a.mark_dates) ? a.mark_dates : []).filter((m) => /^\d{4}-\d{2}-\d{2}$/.test(String(m?.date))).slice(0, 8).map((m) => ({ date: m.date, label: String(m.label || "").slice(0, 40) }));
+      const id = addVisual(ctx, trend(`Day by day, ${period.since} to ${period.until}`, [mk("Spend", "spend", "money"), mk("ROAS", "roas", "x"), mk("Purchases", "purchases", "num"), mk("CPM", "cpm", "money")], markers), "Daily trend of spend, ROAS, purchases and CPM");
+      return { period, level, breakdown: a.breakdown || "none", days: days.length, totals: totalsOf(raws, keys), daily: daily.map((x) => ({ date: x.d, spend: round(x.m.spend), roas: round(x.m.roas), purchases: round(x.m.purchases), cpm: round(x.m.cpm) })), visuals: takeListed(ctx), visual_ids: [id] };
+    }
+    const sortKey = a.sort_by && keys.includes(a.sort_by) ? a.sort_by : "spend";
+    const metricKind = { roas: "x", ctr: "pct", cpm: "money", cpc: "money", cost_per_purchase: "money", aov: "money", spend: "money", revenue: "money" }[sortKey] || "num";
+    const bars = barList(`${level === "account" ? "Account" : level[0].toUpperCase() + level.slice(1) + "s"} by ${sortKey.replace(/_/g, " ")}${a.breakdown && a.breakdown !== "none" ? `, by ${String(a.breakdown).replace(/_/g, " ")}` : ""}`, rows.slice(0, 12).map((r) => ({ label: r.name, value: Number(r[sortKey]) || 0, text: fmt(metricKind, r[sortKey], cur) })), { note: scope || `${period.since} to ${period.until}` });
+    const tbl = dataTable("Detail", [{ key: "name", label: "Name" }, { key: "spend", label: "Spend", align: "right" }, { key: "roas", label: "ROAS", align: "right" }, { key: "purchases", label: "Purchases", align: "right" }, { key: "cpa", label: "Cost / purchase", align: "right" }, { key: "ctr", label: "CTR", align: "right" }, { key: "cpm", label: "CPM", align: "right" }], rows.slice(0, 15).map((r) => ({ name: r.name, spend: fmt("money", r.spend, cur), roas: fmt("x", r.roas), purchases: fmt("num", r.purchases), cpa: fmt("money", r.cost_per_purchase, cur), ctr: fmt("pct", r.ctr), cpm: fmt("money", r.cpm, cur) })), scope || `${period.since} to ${period.until}`);
+    const ids = [addVisual(ctx, bars, `Ranking chart of the ${rows.length} rows`), addVisual(ctx, tbl, "Table with spend, ROAS, purchases, cost per purchase, CTR, CPM")];
+    return { period, level, ...(scope ? { scope } : {}), breakdown: a.breakdown || "none", rows_in_data: raws.length, totals: totalsOf(raws, keys), rows, visuals: takeListed(ctx), visual_ids: ids };
   }
   if (name === "compare_periods") {
     const level = ["campaign", "adset", "ad"].includes(a.level) ? a.level : "campaign";
@@ -174,16 +220,65 @@ export async function runTool(name, args, ctx) {
     const entities = [...names].map((n) => {
       const x = mA.get(n) || {}; const y = mB.get(n) || {};
       const d = (k) => (Number(x[k]) || 0) - (Number(y[k]) || 0);
-      return { name: n, spend_a: round(x.spend || 0), spend_b: round(y.spend || 0), spend_delta: round(d("spend")), purchases_a: round(x.purchases || 0), purchases_b: round(y.purchases || 0), revenue_delta: round(d("revenue")), roas_a: round(x.roas), roas_b: round(y.roas), cpa_a: round(x.cost_per_purchase), cpa_b: round(y.cost_per_purchase), ctr_a: round(x.ctr), ctr_b: round(y.ctr), cpm_a: round(x.cpm), cpm_b: round(y.cpm), _size: Math.abs(d("spend")) + Math.abs(d("revenue")) * 0.1 };
+      return { name: n, spend_a: round(x.spend || 0), spend_b: round(y.spend || 0), spend_delta: round(d("spend")), purchases_a: round(x.purchases || 0), purchases_b: round(y.purchases || 0), revenue_delta: round(d("revenue")), roas_a: round(x.roas), roas_b: round(y.roas), cpa_a: round(x.cost_per_purchase), cpa_b: round(y.cost_per_purchase), ctr_a: round(x.ctr), ctr_b: round(y.ctr), cpm_a: round(x.cpm), cpm_b: round(y.cpm), freq_a: round(x.frequency), freq_b: round(y.frequency), _size: Math.abs(d("spend")) + Math.abs(d("revenue")) * 0.1 };
     }).sort((p, q) => q._size - p._size).slice(0, Math.min(Math.max(Number(a.top_n) || 8, 1), 15)).map(({ _size, ...rest }) => rest);
-    return { period_a: pa, period_b: pb, account_a: tA, account_b: tB, account_pct_change_a_vs_b: change, level, ...(scope ? { scope } : {}), breakdown, biggest_movers: entities, entities_seen: names.size };
+    const cur = ctx.currency;
+    const withCvr = (t) => ({ ...t, cvr: Number(t.clicks) > 0 ? (Number(t.purchases) / Number(t.clicks)) * 100 : null });
+    const ids = [];
+    ids.push(addVisual(ctx, kpiCompare(`Account, ${pa.since} to ${pa.until} vs ${pb.since} to ${pb.until}`, withCvr(tA), withCvr(tB), cur, [`${pa.since} to ${pa.until}`, `${pb.since} to ${pb.until}`]), "Headline KPIs for both periods with % change"));
+    const bridge = driverBridge(tA, tB);
+    if (bridge) ids.push(addVisual(ctx, bridge.visual, "Bar chart splitting the ROAS change between AOV, click→purchase rate, CTR and CPM"));
+    const mrows = entities.map((e) => ({ name: e.name, spend: `${fmt("money", e.spend_a, cur)} (${e.spend_delta >= 0 ? "+" : ""}${fmt("money", e.spend_delta, cur)})`, roas: `${fmt("x", e.roas_a)} vs ${fmt("x", e.roas_b)}`, cpa: `${fmt("money", e.cpa_a, cur)} vs ${fmt("money", e.cpa_b, cur)}`, ctr: `${fmt("pct", e.ctr_a)} vs ${fmt("pct", e.ctr_b)}`, cpm: `${fmt("money", e.cpm_a, cur)} vs ${fmt("money", e.cpm_b, cur)}`, freq: `${fmt("num", e.freq_a)} vs ${fmt("num", e.freq_b)}` }));
+    ids.push(addVisual(ctx, dataTable(`Biggest movers (${level}${breakdown !== "none" ? `, by ${breakdown.replace(/_/g, " ")}` : ""})`, [{ key: "name", label: "Name" }, { key: "spend", label: "Spend (change)", align: "right" }, { key: "roas", label: "ROAS now vs before", align: "right" }, { key: "cpa", label: "Cost / purchase", align: "right" }, { key: "ctr", label: "CTR", align: "right" }, { key: "cpm", label: "CPM", align: "right" }, { key: "freq", label: "Frequency", align: "right" }], mrows, scope || undefined), "Table of the entities that moved most, now vs before"));
+    return { period_a: pa, period_b: pb, account_a: tA, account_b: tB, account_pct_change_a_vs_b: change, ...(bridge ? { roas_change_drivers_pp: bridge.contributions_pp, roas_change_total_pct: bridge.total_roas_change_pct } : { roas_change_drivers_pp: "not computable (a period has no purchases)" }), level, ...(scope ? { scope } : {}), breakdown, biggest_movers: entities, entities_seen: names.size, visuals: takeListed(ctx), visual_ids: ids };
+  }
+  if (name === "get_funnel") {
+    const pa = periodOf({ ...a, last_n_days: a.last_n_days || 14 }, ctx.today, "a");
+    const pb = periodOf({ ...a, last_n_days: a.last_n_days || 14 }, ctx.today, "b");
+    const cur = ctx.currency;
+    const keys = ["impressions", "clicks", "landing_page_views", "add_to_cart", "initiate_checkout", "purchases", "spend", "cpc"];
+    const stageRates = (t) => {
+      const v = (k) => Number(t[k]) || 0;
+      const rate = (n, d) => (d > 0 ? Math.round((n / d) * 10000) / 100 : null);
+      const hasLpv = v("landing_page_views") > 0;
+      const r = { ctr: rate(v("clicks"), v("impressions")), click_lpv: hasLpv ? rate(v("landing_page_views"), v("clicks")) : null, lpv_atc: rate(v("add_to_cart"), hasLpv ? v("landing_page_views") : v("clicks")), atc_ic: rate(v("initiate_checkout"), v("add_to_cart")), ic_purchase: rate(v("purchases"), v("initiate_checkout")), overall_click_to_purchase: rate(v("purchases"), v("clicks")) };
+      return { hasLpv, r };
+    };
+    const tidy = (t) => { const o = {}; for (const k of keys) o[k] = round(Number(t[k]) || 0); return o; };
+    const accA = totalsOf(await insightRows(ctx, "account", pa, { keys: FUNNEL_KEYS }), FUNNEL_KEYS);
+    const { hasLpv, r } = stageRates(accA);
+    const accB = a.compare === false ? null : totalsOf(await insightRows(ctx, "account", pb, { keys: FUNNEL_KEYS }), FUNNEL_KEYS);
+    const prev = accB ? stageRates(accB).r : null;
+    const stageDefs = [["ctr", "impressions", "clicks"], ["click_lpv", "clicks", "landing_page_views"], ["lpv_atc", hasLpv ? "landing_page_views" : "clicks", "add_to_cart"], ["atc_ic", "add_to_cart", "initiate_checkout"], ["ic_purchase", "initiate_checkout", "purchases"]];
+    const leaks = stageDefs.filter(([k]) => r[k] !== null).map(([k]) => {
+      const b = BENCH[k];
+      const gap = Math.max(b.healthy - r[k], 0) / b.healthy; // how far below healthy, relative
+      return { stage: b.label, rate_pct: r[k], previous_rate_pct: prev ? prev[k] : null, benchmark: b.text, status: statusOf(r[k], b), severity: Math.round(gap * 100) };
+    }).sort((x, y) => y.severity - x.severity);
+    const wasted = hasLpv ? round(((Number(accA.clicks) || 0) - (Number(accA.landing_page_views) || 0)) * (Number(accA.cpc) || (Number(accA.spend) / Math.max(Number(accA.clicks) || 1, 1)))) : null;
+    const stagesViz = STAGES.filter((s) => s.key !== "landing_page_views" || hasLpv).map((s, i, arr) => {
+      const rateKey = { clicks: "ctr", landing_page_views: "click_lpv", add_to_cart: "lpv_atc", initiate_checkout: "atc_ic", purchases: "ic_purchase" }[s.key];
+      return { label: s.label, value: Number(accA[s.key]) || 0, text: fmt("num", accA[s.key]), rate: rateKey ? fmt("pct", r[rateKey]) : "", benchmark: rateKey ? BENCH[rateKey].text : "", status: rateKey ? statusOf(r[rateKey], BENCH[rateKey]) : "" };
+    });
+    const ids = [];
+    ids.push(addVisual(ctx, { type: "funnel", title: `Conversion funnel, ${pa.since} to ${pa.until}`, stages: stagesViz, note: hasLpv ? undefined : "Landing page views are not tracked on this account, so the click → page view step is left out." }, "Funnel chart with stage rates, benchmarks and status"));
+    let splitInfo = null;
+    const split = a.split_by === "campaign" || a.split_by === "device" ? a.split_by : "none";
+    if (split !== "none") {
+      const raws = split === "campaign" ? await insightRows(ctx, "campaign", pa, { keys }) : await insightRows(ctx, "account", pa, { keys, breakdown: "impression_device" });
+      const rows = raws.map((raw) => { const t = aggregateRowMetrics([{ row: raw, customEvents: [] }], keys, []); const sr = stageRates(t); return { name: split === "campaign" ? raw.campaign_name : raw.impression_device, spend: Number(t.spend) || 0, clicks: Number(t.clicks) || 0, r: sr.r, purchases: Number(t.purchases) || 0 }; }).filter((x) => x.spend > 0).sort((p, q) => q.spend - p.spend).slice(0, 12);
+      splitInfo = rows.map((x) => ({ name: x.name, spend: round(x.spend), clicks: x.clicks, ctr: x.r.ctr, click_to_lpv: x.r.click_lpv, lpv_to_atc: x.r.lpv_atc, atc_to_checkout: x.r.atc_ic, checkout_to_purchase: x.r.ic_purchase, purchases: x.purchases }));
+      ids.push(addVisual(ctx, dataTable(`Funnel by ${split}`, [{ key: "name", label: split === "campaign" ? "Campaign" : "Device" }, { key: "spend", label: "Spend", align: "right" }, { key: "ctr", label: "CTR", align: "right" }, { key: "clk", label: "Click → page view", align: "right" }, { key: "atc", label: "Page view → cart", align: "right" }, { key: "ic", label: "Cart → checkout", align: "right" }, { key: "pur", label: "Checkout → purchase", align: "right" }], rows.map((x) => ({ name: x.name, spend: fmt("money", x.spend, cur), ctr: fmt("pct", x.r.ctr), clk: fmt("pct", x.r.click_lpv), atc: fmt("pct", x.r.lpv_atc), ic: fmt("pct", x.r.atc_ic), pur: fmt("pct", x.r.ic_purchase) }))), `Funnel stage rates for each ${split}`));
+    }
+    return { period: pa, previous_period: accB ? pb : null, volumes: tidy(accA), previous_volumes: accB ? tidy(accB) : null, stage_rates_pct: r, previous_stage_rates_pct: prev, landing_page_views_tracked: hasLpv, leaks_ranked_worst_first: leaks, money_wasted_between_click_and_page_view: wasted, ...(splitInfo ? { split_by: split, split: splitInfo } : {}), visuals: takeListed(ctx), visual_ids: ids };
   }
   if (name === "get_changes") {
     const days = Math.min(Math.max(Number(a.last_n_days) || 7, 1), 30);
     const untilUnix = Math.floor(Date.now() / 1000);
     const json = await fetchActivities(ctx.accountId, ctx.token, { sinceUnix: untilUnix - days * 86400, untilUnix, fields: "actor_name,event_type,event_time,object_id,object_name,object_type,extra_data,translated_event_type", limit: 200 });
     const events = (json.data || []).slice(0, Math.min(Number(a.limit) || 40, 60)).map((e) => ({ when: String(e.event_time || "").slice(0, 16).replace("T", " "), who: e.actor_name, what: e.translated_event_type || e.event_type, on: `${e.object_type || ""} ${e.object_name || e.object_id || ""}`.trim(), detail: describeChangeDetail(typeof e.extra_data === "string" ? safeJson(e.extra_data) : e.extra_data) || undefined }));
-    return { days, total_events_in_window: (json.data || []).length, shown: events.length, events };
+    const id = addVisual(ctx, dataTable(`Changes in the last ${days} days`, [{ key: "when", label: "When" }, { key: "who", label: "Who" }, { key: "what", label: "What" }, { key: "on", label: "On" }, { key: "detail", label: "Detail" }], events.map((e) => ({ ...e, detail: e.detail || "" })).slice(0, 25)), "Timeline table of account changes");
+    return { days, total_events_in_window: (json.data || []).length, shown: events.length, events, visuals: takeListed(ctx), visual_ids: [id] };
   }
   if (name === "read_landing_page") return readPage(a.url);
   if (name === "list_entities") {

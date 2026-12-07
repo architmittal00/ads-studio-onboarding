@@ -35,8 +35,15 @@ export default function ChatMarkdown({ text }) {
       );
       continue;
     }
-    const heading = line.match(/^#{1,4}\s+(.*)$/);
-    if (heading) { out.push(<p key={out.length} className={styles.mdHeading}>{inline(heading[1], out.length)}</p>); i += 1; continue; }
+    const heading = line.match(/^(#{1,4})\s+(.*)$/);
+    if (heading) { out.push(<p key={out.length} className={heading[1].length === 1 ? styles.mdH1 : styles.mdHeading}>{inline(heading[2], out.length)}</p>); i += 1; continue; }
+    if (/^>\s?/.test(line)) {
+      const quote = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) { quote.push(lines[i].replace(/^>\s?/, "")); i += 1; }
+      out.push(<blockquote key={out.length} className={styles.mdQuote}>{inline(quote.join(" "), out.length)}</blockquote>);
+      continue;
+    }
+    if (/^---+$/.test(line.trim())) { out.push(<hr key={out.length} className={styles.mdRule} />); i += 1; continue; }
     const bullet = /^\s*[-*•]\s+/;
     const numbered = /^\s*\d+[.)]\s+/;
     if (bullet.test(line) || numbered.test(line)) {
@@ -49,7 +56,7 @@ export default function ChatMarkdown({ text }) {
       continue;
     }
     const para = [];
-    while (i < lines.length && lines[i].trim() && !/^#{1,4}\s/.test(lines[i]) && !bullet.test(lines[i]) && !numbered.test(lines[i]) && !(lines[i].includes("|") && isTableSep(lines[i + 1] || ""))) { para.push(lines[i]); i += 1; }
+    while (i < lines.length && lines[i].trim() && !/^#{1,4}\s/.test(lines[i]) && !/^>\s?/.test(lines[i]) && !bullet.test(lines[i]) && !numbered.test(lines[i]) && !(lines[i].includes("|") && isTableSep(lines[i + 1] || ""))) { para.push(lines[i]); i += 1; }
     out.push(<p key={out.length} className={styles.mdPara}>{inline(para.join(" "), out.length)}</p>);
   }
   return <div className={styles.md}>{out}</div>;
