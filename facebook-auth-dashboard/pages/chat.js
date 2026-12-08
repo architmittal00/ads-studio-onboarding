@@ -11,7 +11,7 @@ import AccountContext from "@/components/chat/AccountContext";
 import { DICTATION_LANGS, useDictation } from "@/components/chat/useDictation";
 import { useAccounts } from "@/components/AccountProvider";
 import { DRAFT_KEY, useChatRuns } from "@/components/chat/ChatRuns";
-import { ChatIcon, CheckIcon, CloseIcon, CopyIcon, MicIcon, PlusIcon, SendIcon, StopIcon } from "@/components/icons";
+import { ChatIcon, CheckIcon, CloseIcon, CopyIcon, HistoryIcon, MicIcon, PlusIcon, SendIcon, StopIcon } from "@/components/icons";
 import styles from "@/styles/Chat.module.css";
 
 const SUGGESTIONS = [
@@ -123,6 +123,7 @@ export default function Chat() {
   const instantScroll = useRef(false);
   const [loadingThread, setLoadingThread] = useState(false);
   const [ctxOpen, setCtxOpen] = useState(false);
+  const [histOpen, setHistOpen] = useState(false);
   const [ctxCount, setCtxCount] = useState(null);
   const inputRef = useRef("");
   const dictation = useDictation({ getText: () => inputRef.current, setText: (t) => setInput(t) });
@@ -281,12 +282,13 @@ export default function Chat() {
     <Layout>
       <Head><title>Ask Sentinel</title></Head>
       <div className={styles.shell}>
-        <aside className={styles.rail}>
-          <button type="button" className={styles.newBtn} onClick={newChat}><PlusIcon size={14} /> New chat</button>
+        {histOpen && <div className={styles.railScrim} onClick={() => setHistOpen(false)} />}
+        <aside className={`${styles.rail} ${histOpen ? styles.railOpen : ""}`}>
+          <button type="button" className={styles.newBtn} onClick={() => { newChat(); setHistOpen(false); }}><PlusIcon size={14} /> New chat</button>
           <div className={styles.threadList}>
             {threadsLoaded && threads.length === 0 && <p className={styles.railEmpty}>Your conversations will show up here.</p>}
             {threads.map((t) => (
-              <div key={t.id} role="button" tabIndex={0} className={`${styles.thread} ${t.id === activeId ? styles.threadOn : ""}`} onClick={() => openThread(t.id)} onMouseEnter={() => prefetch(t.id)} onKeyDown={(e) => { if (e.key === "Enter") openThread(t.id); }}>
+              <div key={t.id} role="button" tabIndex={0} className={`${styles.thread} ${t.id === activeId ? styles.threadOn : ""}`} onClick={() => { openThread(t.id); setHistOpen(false); }} onMouseEnter={() => prefetch(t.id)} onKeyDown={(e) => { if (e.key === "Enter") openThread(t.id); }}>
                 <span className={styles.threadTitle}>{runs[t.id] ? <i className={styles.spin} title="Working on an answer" /> : unread.has(t.id) ? <i className={styles.unreadDot} title="New answer" /> : null}{t.title}</span>
                 <span className={styles.threadSub}>{[t.accountName || t.accountId, stamp(t.updatedAt)].filter(Boolean).join(" · ")}</span>
                 <button type="button" className={styles.threadDel} aria-label="Delete conversation" onClick={(e) => removeThread(e, t.id)}><CloseIcon size={12} /></button>
@@ -298,6 +300,7 @@ export default function Chat() {
 
         <section className={styles.chat}>
           <header className={styles.head}>
+            <button type="button" className={styles.histBtn} aria-label="Conversations" onClick={() => setHistOpen(true)}><HistoryIcon size={16} />{Object.keys(runs).length > 0 || unread.size > 0 ? <i className={styles.unreadDot} /> : null}</button>
             <div className={styles.headTitle}><ChatIcon size={16} /> Ask Sentinel</div>
             <button type="button" className={styles.ctxBtn} disabled={!selectedAccountId} onClick={() => setCtxOpen(true)} title="What Sentinel knows about this account: shared with your team">Account context{ctxCount ? <b>{ctxCount}</b> : null}</button>
             <div className={styles.headAcct}>

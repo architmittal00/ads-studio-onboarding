@@ -205,7 +205,7 @@ function Waterfall({ v }) {
   const Y = (x) => PT + (1 - (x - lo) / ((hi - lo) || 1)) * (H - PT - PB);
   const bw = (W - PL * 2) / bars.length;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className={styles.wfSvg} role="img" aria-label={v.title}>
+    <div className={styles.svgScroll}><svg viewBox={`0 0 ${W} ${H}`} className={styles.wfSvg} role="img" aria-label={v.title}>
       {bars.map((b, i) => {
         const x = PL + i * bw + bw * 0.18; const w = bw * 0.64; const y1 = Y(Math.max(b.from, b.to)); const y2 = Y(Math.min(b.from, b.to));
         return (
@@ -216,7 +216,7 @@ function Waterfall({ v }) {
           </g>
         );
       })}
-    </svg>
+    </svg></div>
   );
 }
 
@@ -228,7 +228,7 @@ function Quadrant({ v }) {
   const top = [...v.points].sort((a, b) => b.x - a.x).slice(0, 4);
   return (
     <div>
-      <svg viewBox={`0 0 ${W} ${H}`} className={styles.quadSvg} role="img" aria-label={v.title}>
+      <div className={styles.svgScroll}><svg viewBox={`0 0 ${W} ${H}`} className={styles.quadSvg} role="img" aria-label={v.title}>
         <line x1={P} x2={W - 8} y1={Y(v.avgRoas)} y2={Y(v.avgRoas)} className={styles.quadLine} />
         <line x1={X(v.midX)} x2={X(v.midX)} y1={8} y2={H - P} className={styles.quadLine} />
         <text x={P + 4} y={Y(v.avgRoas) + 12} className={styles.quadTxt}>account average ROAS {v.avgRoas}x</text>
@@ -238,7 +238,7 @@ function Quadrant({ v }) {
         {top.map((p) => <text key={`t${p.name}`} x={X(p.x) + 9} y={Y(p.y) + 4} className={styles.quadTxt}>{p.name.length > 22 ? `${p.name.slice(0, 21)}…` : p.name}</text>)}
         <text x={W / 2} y={H - 4} textAnchor="middle" className={styles.quadAxis}>spend →</text>
         <text x={10} y={H / 2} className={styles.quadAxis} transform={`rotate(-90 10 ${H / 2})`} textAnchor="middle">ROAS →</text>
-      </svg>
+      </svg></div>
       <div className={styles.legend}>{Object.entries(QUAD).map(([k, [name]]) => <span key={k} className={styles.legendItem}><i className={`${styles.swatch} ${styles[`dotbg_${k}`]}`} />{name} ({v.points.filter((p) => p.quad === k).length})</span>)}</div>
     </div>
   );
