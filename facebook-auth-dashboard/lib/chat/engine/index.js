@@ -8,7 +8,7 @@ import { saveFact } from "../chatDb";
 import { headlineOf, stripUngrounded, ungroundedQuotes } from "../grounding";
 import { parseReport } from "../report";
 import { buildGist } from "./gist";
-import { claimIssues, contractIssues, entitiesFromResults, refersBack, routeOverride, softenClaims } from "./guards";
+import { claimIssues, contractIssues, entitiesFromResults, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -86,6 +86,10 @@ export async function runChatTurn(params) {
   const tUnderstand = Date.now() - mark;
   if (u.offTopic && !ON_TOPIC.test(message)) return reply(REFUSAL, { refused: true });
   u.intent = routeOverride(message, u.intent); // a safety net over the model's classification: delivery-only questions are delivery questions
+  // "these five ad sets" with nothing remembered to point at: ask which ones, never guess.
+  if (history.length && !lastEntities?.items?.length && strongRefersBack(message) && !["site_audit", "explain_concept", "save_context"].includes(u.intent)) {
+    return reply("I do not have a list from my previous answer to match that to. Tell me which ad sets, campaigns or ads you mean (or ask for a ranking first, for example the top 5 ad sets by spend) and I will look them up.", { intent: u.intent });
+  }
   // "these five ad sets": the question points at what the last answer showed, so it is about exactly those (never a fresh ranking).
   if (lastEntities?.items?.length && refersBack(message) && !["site_audit", "explain_concept", "save_context", "what_if"].includes(u.intent)) {
     u.intent = "entity_followup";
