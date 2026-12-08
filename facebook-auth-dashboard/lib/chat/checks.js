@@ -1,4 +1,4 @@
-import { EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
+import { EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
 import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric } from "./engine/understand";
 import { buildGist } from "./engine/gist";
@@ -88,6 +88,11 @@ export const CHECKS = [
   { name: "a fresh question does not inherit", run: () => (inheritFrame("Which campaign has the most spend?", { intent: "performance_lookup", slots: { level: "campaign", metric: "spend", last_n_days: null } }, { intent: "performance_lookup", slots: { last_n_days: 7, metric: "reach", level: "adset" } }).inherited.length === 0 ? null : "inherited") },
   { name: "breaking the last answer down keeps its metric and period", run: () => { const r = inheritFrame("break that down by device", { intent: "breakdown_analysis", slots: { metric: "ctr", dimensions: ["device"], last_n_days: null } }, { intent: "performance_lookup", slots: { metric: "roas", last_n_days: 14, level: "campaign" } }); return r.slots.metric === "roas" && r.slots.last_n_days === 14 ? null : bag(r); } },
   { name: "a stated date range is carried as a pair", run: () => { const r = inheritFrame("and the same for ad sets?", { intent: "lifecycle", slots: { level: "adset" } }, { intent: "lifecycle", slots: { since: "2026-11-23", until: "2026-12-07", level: "campaign" } }); return r.slots.since === "2026-11-23" && r.slots.until === "2026-12-07" && r.slots.level === "adset" ? null : bag(r); } },
+  // ── "Should I shift budget from the ASC+ ABO campaign to the Interest ABO campaign?" was answered with "how much: a percentage or an amount?" ──
+  { name: "a shift with no amount defaults to the 10% step", run: () => { const m = scenarioMove({ from: "a", to: "b" }, 65817); return m?.defaulted === true && Math.round(m.moved) === 6582 ? null : bag(m); } },
+  { name: "a stated percent is used as given", run: () => { const m = scenarioMove({ shift_pct: 25 }, 1000); return m?.defaulted === false && m.moved === 250 ? null : bag(m); } },
+  { name: "a stated amount is capped at the source's spend", run: () => { const m = scenarioMove({ amount: 5000 }, 1000); return m?.defaulted === false && m.moved === 1000 ? null : bag(m); } },
+  { name: "a source with no spend cannot be moved from", run: () => (scenarioMove({}, 0) === null ? null : "moved") },
 ];
 
 export function runChecks() {

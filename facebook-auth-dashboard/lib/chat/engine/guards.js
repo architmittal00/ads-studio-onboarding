@@ -95,6 +95,17 @@ export function inheritFrame(message, u, last) {
   return { slots: s, inherited };
 }
 
+// ── "Should I shift budget from A to B?" names both sides but no amount: answer with a standard first step instead of asking for a number ──
+export const DEFAULT_SHIFT_PCT = 10;
+/** The budget a scenario moves: an amount or percent the person gave, else the standard 10% test step (defaulted: true). null when the source has no spend. */
+export function scenarioMove(slots, fromSpend) {
+  const spend = Number(fromSpend) || 0;
+  if (!(spend > 0)) return null;
+  if (slots?.amount > 0) return { moved: Math.min(slots.amount, spend), defaulted: false };
+  if (slots?.shift_pct > 0) return { moved: (spend * Math.min(slots.shift_pct, 100)) / 100, defaulted: false };
+  return { moved: (spend * DEFAULT_SHIFT_PCT) / 100, defaulted: true };
+}
+
 // ── what metric is being asked about ─────────────────────────────────────────────────────────
 const ASK = [
   ["frequency", /\bfrequen|how often (do )?(people|they)|seeing (my |our )?ads (too )?(often|repeatedly)|too often|repeat(ed)? (view|impression)/i],
