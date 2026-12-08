@@ -621,11 +621,24 @@ async function runToolInner(name, args, ctx) {
     const focus = /^\d{4}-\d{2}-\d{2}$/.test(String(a.focus_date || "")) ? new Date(`${a.focus_date}T00:00:00Z`).getTime() : null;
     const near = (e) => (focus === null ? -new Date(String(e.when).slice(0, 10)).getTime() : Math.abs(new Date(String(e.when).slice(0, 10)).getTime() - focus));
     const kept = people.length > cap ? [...people].sort((x, y) => weight[kindOf(y)] - weight[kindOf(x)] || near(x) - near(y)).slice(0, cap).sort((x, y) => String(x.when).localeCompare(String(y.when))) : people;
+    // For the model: edits grouped by day, person and kind of change (a bulk edit of 12 ad set budgets is one line with a count and examples), ranked the
+    // same way, so a long list cannot be cut off at its early dates by the evidence size limit.
+    const gmap = new Map();
+    for (const e of people) {
+      const d = String(e.when).slice(0, 10); const k = `${d}|${e.who}|${e.what}`;
+      const g = gmap.get(k) || { date: d, who: e.who, what: e.what, count: 0, kind: kindOf(e), times: [], examples: [] };
+      g.count += 1; g.times.push(String(e.when).slice(11, 16));
+      if (g.examples.length < 3) g.examples.push({ on: String(e.on).replace(/^(CAMPAIGN|ADSET|ADGROUP|AD) /i, "").slice(0, 60), ...(e.detail ? { detail: String(e.detail).slice(0, 90) } : {}) });
+      gmap.set(k, g);
+    }
+    const nearG = (g) => (focus === null ? -new Date(g.date).getTime() : Math.abs(new Date(g.date).getTime() - focus));
+    const groups = [...gmap.values()].sort((x, y) => weight[y.kind] - weight[x.kind] || nearG(x) - nearG(y)).slice(0, 36).sort((x, y) => x.date.localeCompare(y.date) || x.times[0].localeCompare(y.times[0]))
+      .map((g) => ({ date: g.date, who: g.who, what: g.what, count: g.count, between: g.times.length > 1 ? `${[...g.times].sort()[0]}-${[...g.times].sort().slice(-1)[0]}` : g.times[0], examples: g.examples }));
     const byDay = {};
     for (const e of people) { const d = String(e.when).slice(0, 10); byDay[d] = (byDay[d] || 0) + 1; }
-    const coverage = { since: sinceD, until: untilD, edits_by_people: people.length, edits_by_kind: kinds, automatic_meta_events_not_listed: systemCount, listed: kept.length, cut: people.length > cap, edits_per_day: byDay };
+    const coverage = { since: sinceD, until: untilD, edits_by_people: people.length, edits_by_kind: kinds, automatic_meta_events_not_listed: systemCount, groups_listed: groups.length, listed: kept.length, cut: people.length > cap, edits_per_day: byDay };
     const id = addVisual(ctx, dataTable(`Changes made by people, ${sinceD} to ${untilD}`, [{ key: "when", label: "When" }, { key: "who", label: "Who" }, { key: "what", label: "What" }, { key: "on", label: "On" }, { key: "detail", label: "Detail" }], kept.slice(-25), `${people.length} edit${people.length === 1 ? "" : "s"} by people in this window${systemCount ? `; ${systemCount} automatic Meta events (ads delivered, review results) are not listed` : ""}${people.length > kept.length ? `; budget, bid, targeting and campaign edits come first, ${kept.length} of ${people.length} are listed` : ""}${kept.length > 25 ? `; the last 25 of those are shown here` : ""}.`), "Timeline table of the edits people made in the account");
-    return { window: { since: sinceD, until: untilD }, coverage, events: kept, visuals: takeListed(ctx), visual_ids: [id] };
+    return { window: { since: sinceD, until: untilD }, coverage, edit_groups: groups, visuals: takeListed(ctx), visual_ids: [id] };
   }
   if (name === "remember_fact") {
     const c = cleanFactValue(a.key, a.value);
