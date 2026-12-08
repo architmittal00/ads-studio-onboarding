@@ -8,9 +8,10 @@ import AccountSelect from "@/components/AccountSelect";
 import ChatMarkdown from "@/components/chat/ChatMarkdown";
 import ReportView from "@/components/chat/ReportView";
 import AccountContext from "@/components/chat/AccountContext";
+import { DICTATION_LANGS, useDictation } from "@/components/chat/useDictation";
 import { useAccounts } from "@/components/AccountProvider";
 import { DRAFT_KEY, useChatRuns } from "@/components/chat/ChatRuns";
-import { ChatIcon, CheckIcon, CloseIcon, CopyIcon, PlusIcon, SendIcon, StopIcon } from "@/components/icons";
+import { ChatIcon, CheckIcon, CloseIcon, CopyIcon, MicIcon, PlusIcon, SendIcon, StopIcon } from "@/components/icons";
 import styles from "@/styles/Chat.module.css";
 
 const SUGGESTIONS = [
@@ -123,6 +124,8 @@ export default function Chat() {
   const [loadingThread, setLoadingThread] = useState(false);
   const [ctxOpen, setCtxOpen] = useState(false);
   const [ctxCount, setCtxCount] = useState(null);
+  const inputRef = useRef("");
+  const dictation = useDictation({ getText: () => inputRef.current, setText: (t) => setInput(t) });
   const [ctxData, setCtxData] = useState(null); // the account's shared context, fetched when the account is picked so the dialog opens instantly
 
   // The answer being worked on for the conversation on screen (it keeps running when you look elsewhere).
@@ -162,6 +165,11 @@ export default function Chat() {
     }).catch(() => {});
     return () => { off = true; };
   }, [selectedAccountId]);
+  useEffect(() => {
+    inputRef.current = input;
+    const el = box.current;
+    if (el) { el.style.height = "auto"; el.style.height = `${Math.min(el.scrollHeight, 160)}px`; }
+  }, [input]);
   useEffect(() => { setViewing(activeId); return () => setViewing(null); }, [activeId, setViewing]);
   useEffect(() => {
     const instant = instantScroll.current; instantScroll.current = false;
@@ -252,7 +260,7 @@ export default function Chat() {
   async function send(text) {
     const message = (text ?? input).trim();
     if (busy || message.length < 2 || !selectedAccountId || blocked) return;
-    setInput(""); setError("");
+    dictation.stop(true); setInput(""); setError("");
     setMessages((m) => [...m, { id: `u${Date.now()}`, role: "user", content: message }]);
     const out = await startSend({ threadId: activeId, accountId: selectedAccountId, accountName, message });
     if (out?.silent) { setMessages((m) => m.slice(0, -1)); return; } // a double click: the first send is already running
@@ -334,8 +342,16 @@ export default function Chat() {
           <div className={styles.dock}>
             {error && <div className={styles.err}>{error}</div>}
             {blocked && <LimitBanner blocked={blocked} />}
+            {dictation.error && <div className={styles.err}>{dictation.error}</div>}
+            {dictation.listening && <div className={styles.listening}><span className={styles.recDot} />Listening… speak now, then press the mic again or Send</div>}
             <div className={styles.composer}>
-              <textarea ref={box} className={styles.input} rows={1} value={input} maxLength={3000} disabled={!!blocked} placeholder={selectedAccountId ? "Ask about performance, spend, funnel, changes…" : "Pick an ad account to start"} onChange={(e) => { setInput(e.target.value); e.target.style.height = "auto"; e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`; }} onKeyDown={onKey} />
+              <textarea ref={box} className={styles.input} rows={1} value={input} maxLength={3000} readOnly={dictation.listening} disabled={!!blocked} placeholder={selectedAccountId ? "Ask about performance, spend, funnel, changes…" : "Pick an ad account to start"} onChange={(e) => { setInput(e.target.value); e.target.style.height = "auto"; e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`; }} onKeyDown={onKey} />
+              {dictation.supported && (
+                <span className={styles.micGroup}>
+                  <button type="button" className={`${styles.micBtn} ${dictation.listening ? styles.micOn : ""}`} aria-label={dictation.listening ? "Stop voice input" : "Speak your question"} aria-pressed={dictation.listening} title={dictation.listening ? "Stop listening" : "Speak your question: it is typed into the box"} disabled={!!blocked} onClick={dictation.toggle}><MicIcon size={16} /></button>
+                  <button type="button" className={styles.micLang} title={`Speaking in ${DICTATION_LANGS.find((l) => l.code === dictation.lang)?.name}. Click to switch.`} disabled={dictation.listening} onClick={() => dictation.setLang(DICTATION_LANGS[(DICTATION_LANGS.findIndex((l) => l.code === dictation.lang) + 1) % DICTATION_LANGS.length].code)}>{DICTATION_LANGS.find((l) => l.code === dictation.lang)?.label}</button>
+                </span>
+              )}
               {busy
                 ? <button type="button" className={`${styles.sendBtn} ${styles.stopBtn}`} aria-label="Stop" title="Stop this answer" disabled={run?.stopping} onClick={() => stop(activeId || DRAFT_KEY)}><StopIcon size={14} /></button>
                 : <button type="button" className={styles.sendBtn} aria-label="Send" disabled={!!blocked || input.trim().length < 2 || !selectedAccountId} onClick={() => send()}><SendIcon size={16} /></button>}
