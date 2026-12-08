@@ -106,6 +106,10 @@ export function scenarioMove(slots, fromSpend) {
   return { moved: (spend * DEFAULT_SHIFT_PCT) / 100, defaulted: true };
 }
 
+/** A name matches what a person typed when every word of it appears in the name, whatever the separators ("Interest ABO 3 NOV" finds "..._Interest_ABO_3_NOV_2026"). */
+const words = (t) => String(t || "").toLowerCase().split(/[^a-z0-9+]+/).filter(Boolean);
+export const nameHas = (name, text) => { const w = words(text); if (!w.length) return true; const hay = ` ${words(name).join(" ")} `; return w.every((x) => hay.includes(x)); };
+
 // ── which columns a follow-up about listed items asks for: a table of facts the person did not ask for is noise ──
 /** Extra columns (beyond the item's name) the question asks for: campaign (parent), status, launched, spend, roas. Empty: no table, the written answer is enough. */
 export function entityColumns(question) {

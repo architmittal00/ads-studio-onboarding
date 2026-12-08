@@ -6,7 +6,7 @@ import { DIMENSIONS, INCREMENTS, LEVELS, METRIC_HELP, runQuery, validateSpec } f
 import { FACT_KEYS, FACT_KEY_IDS, cleanFactValue } from "./accountContext";
 import { extractLandingPageLabel, fetchAdDetails, fetchPostLandingUrls } from "../adCreativeDetails";
 import { WEEKDAYS, creativeGrid, heatmap, weekdayOf } from "./widgets";
-import { createdIn, rankCartCohorts } from "./engine/guards";
+import { createdIn, nameHas, rankCartCohorts } from "./engine/guards";
 import { BENCH, DELIVERY_KPI, STAGES, barList, dataTable, detectBreak, driverBridge, fmt, kpiCompare, movers, quadrant, segmentCards, statusOf, trend } from "./visuals";
 import { graphGet, graphGetAllPages, graphGetInsights } from "../facebookGraph";
 import { fetchActivities } from "../activityLog";
@@ -765,7 +765,7 @@ async function runToolInner(name, args, ctx) {
     const wantIds = Array.isArray(a.ids) && a.ids.length ? new Set(a.ids.map(String)) : null;
     const wantNames = Array.isArray(a.names) && a.names.length ? new Set(a.names.map((x) => String(x).toLowerCase())) : null;
     const active = windowed || wantIds || wantNames ? false : a.only_active !== false;
-    const named = (e) => (!a.name_contains || String(e.name).toLowerCase().includes(String(a.name_contains).toLowerCase())) && (!wantIds && !wantNames ? true : (wantIds && wantIds.has(String(e.id))) || (wantNames && wantNames.has(String(e.name).toLowerCase())));
+    const named = (e) => nameHas(e.name, a.name_contains) && (!wantIds && !wantNames ? true : (wantIds && wantIds.has(String(e.id))) || (wantNames && wantNames.has(String(e.name).toLowerCase())));
     let items = (res.data || []).filter((e) => (!active || e.effective_status === "ACTIVE") && named(e)).map((e) => ({ id: e.id, name: e.name, status: e.effective_status, created: String(e.created_time || "").slice(0, 10), ...(e.objective ? { objective: e.objective } : {}), ...(e.campaign?.name ? { campaign: e.campaign.name } : {}), ...(e.adset?.name ? { ad_set: e.adset.name } : {}), ...(e.optimization_goal ? { goal: e.optimization_goal } : {}), budget: e.daily_budget ? `${Math.round(Number(e.daily_budget) / 100)}/day` : e.lifetime_budget ? `${Math.round(Number(e.lifetime_budget) / 100)} lifetime` : "set at campaign level" }));
     if (windowed) {
       const until = /^\d{4}-\d{2}-\d{2}$/.test(String(a.created_until || "")) ? a.created_until : ctx.today;
