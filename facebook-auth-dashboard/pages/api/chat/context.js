@@ -33,10 +33,12 @@ export default async function handler(req, res) {
     const origin = req.headers.origin;
     if (origin && new URL(origin).host !== req.headers.host) return res.status(403).json({ error: "Cross-site request" });
   }
-  if (!(await canUseAccount(email, account, session.accessToken))) return res.status(403).json({ error: "You do not have access to this ad account" });
+  // The access proof (a Meta call, cached) and the database read run side by side; nothing is returned unless access is proven.
+  const [allowed, preread] = await Promise.all([canUseAccount(email, account, session.accessToken), req.method === "GET" ? listFacts(account, email).catch(() => null) : null]);
+  if (!allowed) return res.status(403).json({ error: "You do not have access to this ad account" });
 
   try {
-    if (req.method === "GET") return res.status(200).json({ facts: await listFacts(account, email), keys: FACT_KEY_IDS.map((k) => ({ key: k, ...FACT_KEYS[k] })) });
+    if (req.method === "GET") return res.status(200).json({ facts: preread || await listFacts(account, email), keys: FACT_KEY_IDS.map((k) => ({ key: k, ...FACT_KEYS[k] })) });
     if (req.method === "POST") {
       const { key, value, eventDate } = req.body || {};
       const c = cleanFactValue(key, value);

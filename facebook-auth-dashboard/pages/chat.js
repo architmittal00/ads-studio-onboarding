@@ -123,6 +123,7 @@ export default function Chat() {
   const [loadingThread, setLoadingThread] = useState(false);
   const [ctxOpen, setCtxOpen] = useState(false);
   const [ctxCount, setCtxCount] = useState(null);
+  const [ctxData, setCtxData] = useState(null); // the account's shared context, fetched when the account is picked so the dialog opens instantly
 
   // The answer being worked on for the conversation on screen (it keeps running when you look elsewhere).
   const run = runs[activeId || DRAFT_KEY] || null;
@@ -152,6 +153,15 @@ export default function Chat() {
     seenRef.current = { done: lastDone?.tick || 0, thread: lastThread?.tick || 0, error: lastError?.tick || 0 };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount only
   }, []);
+  useEffect(() => {
+    if (!selectedAccountId) return undefined;
+    let off = false;
+    fetch(`/api/chat/context?account=${encodeURIComponent(selectedAccountId)}`).then((r) => (r.ok ? r.json() : null)).then((j) => {
+      if (off || !j) return;
+      setCtxData({ account: selectedAccountId, facts: j.facts, keys: j.keys }); setCtxCount(j.facts.length);
+    }).catch(() => {});
+    return () => { off = true; };
+  }, [selectedAccountId]);
   useEffect(() => { setViewing(activeId); return () => setViewing(null); }, [activeId, setViewing]);
   useEffect(() => {
     const instant = instantScroll.current; instantScroll.current = false;
@@ -333,7 +343,7 @@ export default function Chat() {
           </div>
         </section>
       </div>
-      {ctxOpen && selectedAccountId && <AccountContext accountId={selectedAccountId} accountName={accountName} onClose={() => setCtxOpen(false)} onChange={setCtxCount} />}
+      {ctxOpen && selectedAccountId && <AccountContext accountId={selectedAccountId} accountName={accountName} initial={ctxData?.account === selectedAccountId ? ctxData : null} onClose={() => setCtxOpen(false)} onChange={setCtxCount} />}
     </Layout>
   );
 }
