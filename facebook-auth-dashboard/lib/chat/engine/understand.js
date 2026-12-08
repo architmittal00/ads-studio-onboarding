@@ -10,6 +10,7 @@ export const INTENTS = {
   account_health: "how is the AD ACCOUNT doing overall, audit/review the ad account, what is working and not",
   funnel_diagnosis: "where people drop off between click and purchase, funnel, add-to-cart vs checkout vs purchase, device differences",
   performance_lookup: "which / what / how much: a ranked list or a number (top campaigns, ad sets or ads by spend, ROAS, purchases, CPA...)",
+  breakdown_analysis: "a metric CUT by a dimension of the audience or delivery: by device, age, gender, placement, region or country; or whether a change or lift is specific to a segment",
   creative_review: "ad creatives: fatigue, winners and losers, what to refresh or test",
   budget_advice: "should I raise, cut or move budget; what to scale or pause",
   explain_concept: "what does a metric or term mean, how does something work (no account data needed)",
@@ -31,6 +32,7 @@ Slots to fill (only what the message states; otherwise null or omit; never inven
 - site_audit: {"url": address of the page or site if the message gives one}
 - why_changed: {"metric": one of ${METRICS.join("|")}, "last_n_days": integer, "since": "YYYY-MM-DD", "until": "YYYY-MM-DD"} (since/until only when the message names dates)
 - account_health, funnel_diagnosis, creative_review: {"last_n_days": integer}
+- breakdown_analysis: {"metric": "ctr|cpm|roas|spend|purchases|cost_per_purchase", "dimensions": up to two of device|age|gender|placement|region|country, "last_n_days": integer, "since": "YYYY-MM-DD", "until": "YYYY-MM-DD", "compare": true when the message is about a change, lift, drop or difference over time}
 - performance_lookup: {"level": "campaign|adset|ad", "metric": "spend|roas|purchases|cost_per_purchase|ctr|cpm|revenue", "order": "top|bottom", "top_n": integer, "last_n_days": integer, "breakdown": "none|platform_placement|age_gender|region|impression_device"}
 - budget_advice: {"entity_name": the campaign / ad set the question is about, if named, "last_n_days": integer}
 - explain_concept: {"topic": short phrase}
@@ -54,6 +56,10 @@ export function cleanSlots(intent, raw = {}) {
   if (intent === "site_audit") return { url: typeof s.url === "string" && s.url.trim() ? s.url.trim().slice(0, 300) : null };
   if (intent === "why_changed") return { metric: oneOf(String(s.metric || "").toLowerCase(), METRICS) || "roas", ...base, since: isoDate(s.since), until: isoDate(s.until) };
   if (intent === "performance_lookup") return { level: oneOf(s.level, ["campaign", "adset", "ad"]) || "campaign", metric: oneOf(s.metric, ["spend", "roas", "purchases", "cost_per_purchase", "ctr", "cpm", "revenue"]) || "spend", order: s.order === "bottom" ? "bottom" : "top", top_n: clampInt(s.top_n, 1, 15) || 5, ...base, breakdown: oneOf(s.breakdown, ["none", "platform_placement", "age_gender", "region", "impression_device"]) || "none" };
+  if (intent === "breakdown_analysis") {
+    const dims = (Array.isArray(s.dimensions) ? s.dimensions : [s.dimension]).map((d) => String(d || "").toLowerCase()).filter((d) => ["device", "age", "gender", "placement", "region", "country"].includes(d));
+    return { metric: oneOf(s.metric, ["ctr", "cpm", "roas", "spend", "purchases", "cost_per_purchase"]) || "ctr", dimensions: [...new Set(dims)].slice(0, 2).length ? [...new Set(dims)].slice(0, 2) : ["device"], ...base, since: isoDate(s.since), until: isoDate(s.until), compare: s.compare !== false };
+  }
   if (intent === "budget_advice") return { entity_name: typeof s.entity_name === "string" && s.entity_name.trim() ? s.entity_name.trim().slice(0, 120) : null, ...base };
   if (intent === "explain_concept") return { topic: String(s.topic || "").slice(0, 80) };
   return base;
