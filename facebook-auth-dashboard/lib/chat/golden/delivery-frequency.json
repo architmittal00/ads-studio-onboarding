@@ -1,0 +1,83 @@
+{
+ "name": "delivery question: the headline number is frequency, not ROAS",
+ "capture": {
+  "v": 1,
+  "question": "Were there any ad delivery or frequency changes after 23 Nov?",
+  "today": "2026-12-08",
+  "account": "Studio Bagru",
+  "currency": "INR",
+  "intent": "delivery_check",
+  "slots": {
+   "since": "2026-11-23",
+   "last_n_days": null
+  },
+  "results": [
+   {
+    "name": "compare_periods",
+    "args": {
+     "level": "campaign"
+    },
+    "data": {
+     "period_a": {
+      "since": "2026-11-23",
+      "until": "2026-12-07"
+     },
+     "period_b": {
+      "since": "2026-11-08",
+      "until": "2026-11-22"
+     },
+     "account_a": {
+      "roas": 3.4,
+      "cost_per_purchase": 434,
+      "spend": 98000,
+      "frequency": 1.9,
+      "impressions": 410000,
+      "cpm": 239
+     },
+     "account_b": {
+      "roas": 3.6,
+      "cost_per_purchase": 410,
+      "spend": 88000,
+      "frequency": 1.7,
+      "impressions": 380000,
+      "cpm": 231
+     },
+     "account_pct_change_a_vs_b": {
+      "roas": -5.5,
+      "cost_per_purchase": 5.9,
+      "spend": 11.4,
+      "frequency": 11.8,
+      "impressions": 7.9,
+      "cpm": 3.5
+     },
+     "biggest_movers": []
+    }
+   }
+  ],
+  "visuals": [],
+  "items": [
+   {
+    "label": "Comparing the two periods"
+   }
+  ],
+  "gaps": [],
+  "notes": [],
+  "computed": {},
+  "ledger": [
+   {
+    "label": "Comparing",
+    "tool": "compare_periods",
+    "window": "2026-11-23 to 2026-12-07 vs 2026-11-08 to 2026-11-22",
+    "since": "2026-11-23",
+    "until": "2026-12-07"
+   }
+  ],
+  "answer": "# Frequency rose 11.8% to 1.9 after 23 Nov while impressions grew 7.9%.\n\nPeople saw the ads more often: impressions per person went from 1.7 to 1.9."
+ },
+ "expect": {
+  "statLabel": "Frequency",
+  "noContractIssues": true,
+  "noClaimIssues": true,
+  "noDraftTalk": true
+ }
+}

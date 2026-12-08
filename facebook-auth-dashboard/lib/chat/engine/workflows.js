@@ -1,4 +1,5 @@
 import { addVisual, hostOf, runTool } from "../tools";
+import { GRID_METRICS } from "../metrics";
 import { dataTable, fmt } from "../visuals";
 import { fatigueMeters, scorecard, whatIfSlider } from "../widgets";
 import { detectBreak } from "../visuals";
@@ -496,7 +497,7 @@ async function analyze(run, { emit }) {
     return { fallback: true };
   }
   emit(0);
-  const GRID_METRIC = ["purchases", "roas", "ctr", "cpm", "cost_per_purchase", "spend"];
+  const GRID_METRIC = GRID_METRICS;
   const gridFor = (q) => {
     const m = (q.metrics || []).find((x) => GRID_METRIC.includes(x)) || (q.breakdown === "hour" ? "purchases" : "roas");
     const n = Number(q.time?.last_n_days) || (q.time?.since && q.time?.until ? daysBetween(q.time.since, q.time.until) : 0);

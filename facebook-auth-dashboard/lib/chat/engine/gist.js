@@ -1,12 +1,11 @@
 import { fmt } from "../visuals";
+import { FMT, LABEL } from "../metrics";
 import { STAT_SPEC, familyOfLabel, metricsAsked } from "./guards";
 
 // The "at a glance" layer: a verdict card (the answer's one line, one big number with its change, how sure we are, what was covered) and
 // the few widgets that carry the story for this kind of question. Built in code from what the workflow actually found, so someone with
 // ten seconds gets the gist from the widgets and reads the text below only for the why. Nothing here is written by the model except the
 // headline sentence itself.
-const FMT = { frequency: "num", impressions: "num", reach: "num", spend: "money", revenue: "money", cpc: "money", cpm: "money", aov: "money", cost_per_purchase: "money", roas: "x", ctr: "pct", cvr_rate: "pct" };
-const LABEL = { frequency: "Frequency", reach: "People reached", spend: "Spend", revenue: "Revenue", cpc: "CPC", cpm: "CPM", aov: "AOV", cost_per_purchase: "Cost per purchase", roas: "ROAS", ctr: "CTR", purchases: "Purchases", impressions: "Impressions" };
 const day = (iso) => { const [, m, d] = String(iso).split("-"); return `${Number(d)} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(m) - 1] || ""}`; };
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
 const short = (s, n = 30) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : String(s));

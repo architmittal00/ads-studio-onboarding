@@ -11,7 +11,7 @@ import { cleanDo, executeAction, proposeFromChat, resolveActions } from "../acti
 import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
-import { claimIssues, contractIssues, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { claimIssues, contractIssues, draftTalk, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -206,6 +206,7 @@ export async function runChatTurn(params) {
     if (bad.length) answer = answer.replace(line, stripUngrounded(line, bad));
   }
 
+  if (!failed) { const dt = draftTalk(answer); if (dt) checks.push({ check: "draft_talk", reason: dt }); }
   onAction({ id: "check", label: "Checked the answer", state: "done", ms: Date.now() - mark });
   const report = failed ? { blocks: [{ type: "markdown", text: answer }], followups: [] } : parseReport(answer, ctx.visuals);
   // "Do it" buttons: an action item the writer tied to a named campaign / ad set / ad becomes runnable only when that item is found by id in the evidence.
@@ -214,6 +215,7 @@ export async function runChatTurn(params) {
     for (const b of report.blocks) if (b.type === "actions") b.items = await resolveActions(b.items, run.results, byName);
   }
   // The at-a-glance layer goes on top; the written answer stays below it, without the headline (the card has it) and without repeating the charts already shown.
+  let gistOut = null;
   if (!failed) {
     const headline = (String(answer).match(/^#\s+(.+)$/m) || [])[1] || "";
     const build = () => buildGist({ intent: u.intent, headline: headline.replace(/\*\*/g, ""), run, visuals: ctx.visuals, account: meta.name, currency: meta.currency });
@@ -224,6 +226,7 @@ export async function runChatTurn(params) {
     const shown = new Set(gist.items.map((v) => v.id));
     const body = report.blocks.filter((b) => !(b.type === "visual" && shown.has(b.visual.id))).map((b, i) => (i === 0 && b.type === "markdown" ? { ...b, text: b.text.replace(/^#\s+.+\n?/m, "").trim() } : b)).filter((b) => b.type !== "markdown" || b.text);
     report.blocks = [{ type: "gist", verdict: gist.verdict, items: gist.items }, ...body];
+    gistOut = gist;
   }
   // Follow-up suggestions are part of every answer: if the writer left them out, one tiny call (or a per-intent default) supplies them.
   if (!failed && report.followups.length < 2) {
@@ -241,5 +244,8 @@ export async function runChatTurn(params) {
   const memo = [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", ctx.reviewed?.length ? `pages reviewed with screenshots: ${[...new Set(ctx.reviewed)].join(", ")}` : "", run.notes.find((n) => n.startsWith("Website under review")) || "", savedNow.length ? `saved to the account context: ${savedNow.join("; ")}` : ""].filter(Boolean).join(" | ");
   // What this answer showed, remembered for the next question ("these five", "the first one"). A follow-up about them keeps the same set.
   const entities = u.intent === "entity_followup" ? run.slots.refs : entitiesFromResults(run.results);
-  return { memo, entities, frame: u.intent === "entity_followup" ? undefined : frameOf(u), answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
+  // What this answer was built from, kept for replay (lib/chat/replay.js): never sent to the browser.
+  const dropViz = (d) => { if (!d || typeof d !== "object" || Array.isArray(d)) return d; const { visuals, ...rest } = d; void visuals; return rest; };
+  const capture = failed ? null : { v: 1, question: message, today, account: meta.name, currency: meta.currency, intent: u.intent, slots: u.slots, results: run.results.map((r) => ({ name: r.name, args: r.args, data: dropViz(r.data) })), visuals: ctx.visuals, items: run.items, gaps: run.gaps, notes: run.notes, computed: run.computed, ledger: run.ledger, answer, verdict: gistOut?.verdict || null, widgets: (gistOut?.items || []).map((v) => ({ type: v.type, title: v.title || "" })), checks };
+  return { capture, memo, entities, frame: u.intent === "entity_followup" ? undefined : frameOf(u), answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
 }

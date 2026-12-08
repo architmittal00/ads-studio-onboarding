@@ -1,3 +1,5 @@
+import { ASK_PATTERNS, BREAKDOWN_METRICS, CART_LEAK_RE, DELIVERY_METRICS, LOOKUP_METRICS, STAT_SPEC, TREND_METRICS, WHY_METRICS } from "../metrics";
+
 // Guards that apply to EVERY answer, whatever the question type: what each data step really covered (the coverage ledger), shortening evidence
 // without hiding its ends, checking the answer's claims of absence against that coverage, and checking that the headline answers the metric and
 // period the person asked about. Pure functions (no model, no network), so lib/chat/checks.js can test them with the real failures.
@@ -54,7 +56,7 @@ const PERIOD_NAMED = /\b(last|past|previous|this|next)\s+(\d+\s+)?(day|week|mont
 const LEVEL_NAMED = /\b(campaigns?|ad ?sets?|ads)\b/i;
 const DIMENSION_NAMED = /\b(device|iphone|android|ipad|desktop|mobile|age|gender|placement|region|country|state)s?\b/i;
 const FRAME_INTENTS = new Set(["delivery_check", "lifecycle", "why_changed", "account_health", "funnel_diagnosis", "performance_lookup", "breakdown_analysis", "segment_trend", "creative_review", "budget_advice", "explore"]);
-const METRIC_OK = { why_changed: ["roas", "cpa", "spend", "revenue", "purchases", "cvr", "aov", "ctr", "cpm"], performance_lookup: ["spend", "roas", "purchases", "cost_per_purchase", "ctr", "cpm", "revenue", "frequency", "impressions", "reach"], breakdown_analysis: ["ctr", "cpm", "roas", "spend", "purchases", "cost_per_purchase"], segment_trend: ["roas", "aov", "ctr", "cpm", "cost_per_purchase", "spend", "purchases"] };
+const METRIC_OK = { why_changed: WHY_METRICS, performance_lookup: LOOKUP_METRICS, breakdown_analysis: BREAKDOWN_METRICS, segment_trend: TREND_METRICS };
 const toKey = (m) => (m === "cpa" ? "cost_per_purchase" : m);
 /** What this answer was about, remembered for the next question: its intent and the period, metric, level and cut it used. null when it was not a data answer. */
 export function frameOf(u) {
@@ -122,8 +124,12 @@ export function entityColumns(question) {
   return cols;
 }
 
+// ── draft talk: the writer thinking aloud inside the answer ("Wait, I need to correct the framing") is never part of an answer ──
+const DRAFT_RE = /(^|\n|[.!?]\s+)(wait\b|hold on\b|let me (re-?rank|re-?do|redo|correct|recalculate|recompute|fix)|i need to (correct|redo|fix|re-?rank)|oops\b|actually,? (the|i|that|this)\b|scratch that)[^\n]{0,120}/i;
+/** The first sentence that reads like the writer correcting itself, or null. */
+export function draftTalk(answer) { const m = String(answer || "").match(DRAFT_RE); return m ? m[0].replace(/^[.!?\s]+/, "").slice(0, 140) : null; }
+
 // ── carts that do not become purchases: the metric is the cart-to-purchase rate across cohorts, never the number of carts ──
-const CART_LEAK_RE = /add(s|ed|ing)?[- ]to[- ]cart[^.?!]{0,60}\b(not|without|but|never|don['’]?t|doesn['’]?t|fail(s|ed)?|no)\b[^.?!]{0,30}\b(buy\w*|bought|purchas\w*|convert\w*|check ?out)\b|cart[- ]?abandon\w*|abandon\w*[- ]carts?|\batc\b[^.?!]{0,12}\b(to|→|->|vs|versus)\b[^.?!]{0,12}\b(purchase|conversion|buy)|cart[- ]to[- ]purchase|carts?\b[^.?!]{0,25}\b(don['’]?t|do not|never|not)\b[^.?!]{0,15}\b(convert|buy|purchase)/i;
 export const CART_LEAK_Q = CART_LEAK_RE;
 /**
  * Cohorts (a device, an age group, a campaign, an ad set...) ranked by how many carts they lose against the ACCOUNT's own cart-to-purchase rate.
@@ -142,22 +148,8 @@ export function rankCartCohorts(cohorts, account, { minCarts = 30, minShare = 0.
 }
 
 // ── what metric is being asked about ─────────────────────────────────────────────────────────
-const ASK = [
-  ["frequency", /\bfrequen|how often (do )?(people|they)|seeing (my |our )?ads (too )?(often|repeatedly)|too often|repeat(ed)? (view|impression)/i],
-  ["impressions", /\bimpressions?\b|\bdeliver(y|ed|ing)\b/i],
-  ["reach", /\breach\b|people reached|unique (people|users)/i],
-  ["ctr", /\bctr\b|click[- ]?through/i],
-  ["cpm", /\bcpm\b|cost of reach|cost per (1,?000|thousand) impressions/i],
-  ["roas", /\broas\b|return on (ad )?spend/i],
-  ["cost_per_purchase", /\bcpa\b|cost per (purchase|acquisition|order|result|sale)|\bcac\b/i],
-  ["aov", /\baov\b|average order value|order value|basket size/i],
-  ["spend", /\b(ad )?spend\b|\bspent\b/i],
-  ["purchases", /\bpurchases?\b|\borders\b|\bconversions?\b/i],
-  ["revenue", /\brevenue\b|purchase value/i],
-  ["cart_to_purchase", CART_LEAK_RE],
-  ["cvr", /conversion rate|\bcvr\b|click[- ]to[- ]purchase/i],
-];
-export const DELIVERY_FAMILY = new Set(["frequency", "impressions", "reach"]);
+const ASK = ASK_PATTERNS;
+export const DELIVERY_FAMILY = DELIVERY_METRICS;
 
 /** The metrics a question names, in the order it names them. */
 export function metricsAsked(question) {
@@ -172,7 +164,7 @@ const NOT_PLAIN_RANKING = /\bin the name\b|\bnamed\b|\bcontaining\b|\bweek by we
 export function lookupFromText(question, base = {}) {
   const q = String(question || "");
   const level = /\bad ?sets?\b/i.test(q) ? "adset" : /\bads\b|\bad\b/i.test(q) ? "ad" : "campaign";
-  const asked = metricsAsked(q).filter((k) => ["spend", "roas", "purchases", "cost_per_purchase", "ctr", "cpm", "revenue", "frequency", "impressions", "reach"].includes(k));
+  const asked = metricsAsked(q).filter((k) => LOOKUP_METRICS.includes(k));
   const n = q.match(/\b(top|best|worst|highest|lowest|biggest|largest)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i);
   const days = q.match(/\b(?:last|past)\s+(\d+)\s+days?\b/i);
   return { ...base, level, metric: asked[0] || base.metric || "spend", order: /\b(worst|lowest|least|bottom)\b/i.test(q) ? "bottom" : "top", top_n: n ? (NUM_WORDS[n[2].toLowerCase()] || Number(n[2])) : base.top_n, last_n_days: days ? Number(days[1]) : base.last_n_days };
@@ -188,12 +180,7 @@ export function routeOverride(question, intent) {
   return /\b(chang|increase|decrease|drop|rose|rise|risen|went|up|down|after|since|before|vs|versus|compared|trend|gone|gotten|getting|too often|high|higher|lower)\b/i.test(question) ? "delivery_check" : intent;
 }
 
-export const STAT_SPEC = {
-  roas: { label: "ROAS", kind: "x", dir: 1 }, cost_per_purchase: { label: "Cost per purchase", kind: "money", dir: -1 }, ctr: { label: "CTR", kind: "pct", dir: 1 },
-  cpm: { label: "CPM", kind: "money", dir: -1 }, aov: { label: "AOV", kind: "money", dir: 1 }, spend: { label: "Spend", kind: "money", dir: 0 },
-  purchases: { label: "Purchases", kind: "num", dir: 1 }, revenue: { label: "Revenue", kind: "money", dir: 1 }, frequency: { label: "Frequency", kind: "num", dir: -1 },
-  impressions: { label: "Impressions", kind: "num", dir: 0 }, reach: { label: "People reached", kind: "num", dir: 0 },
-};
+export { STAT_SPEC };
 /** The metric family a card label stands for ("Cost per purchase" -> cost_per_purchase), or null when it is not a plain metric. */
 export function familyOfLabel(label) {
   const l = String(label || "").toLowerCase();
