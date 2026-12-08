@@ -14,7 +14,7 @@ import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
 import { bindFacts } from "./facts";
-import { accountScalarFrame, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { accountScalarFrame, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -97,16 +97,18 @@ export async function runChatTurn(params) {
   if (history.length && !lastEntities?.items?.length && strongRefersBack(message) && !["site_audit", "explain_concept", "save_context", "take_action"].includes(u.intent)) {
     return reply("I do not have a list from my previous answer to match that to. Tell me which ad sets, campaigns or ads you mean (or ask for a ranking first, for example the top 5 ad sets by spend) and I will look them up.", { intent: u.intent });
   }
+  // Does this question continue the last topic or switch to another? Earlier context (items, level, metric, period, cut) is carried only into a continuation.
+  const ctxShift = contextShift(message, { lastFrame, lastEntities });
   // "these five ad sets": the question points at what the last answer showed, so it is about exactly those (never a fresh ranking).
-  if (lastEntities?.items?.length && refersBack(message) && !["site_audit", "explain_concept", "save_context", "what_if", "take_action"].includes(u.intent)) {
+  if (lastEntities?.items?.length && ctxShift.carry && refersBack(message) && !["site_audit", "explain_concept", "save_context", "what_if", "take_action"].includes(u.intent)) {
     u.intent = "entity_followup";
     u.slots = { ...u.slots, refs: lastEntities, last_n_days: u.slots?.last_n_days || 14 };
   }
   // "and last week?", "what about CTR?": a follow-up that does not state its own period, metric, level or cut keeps the last answer's.
-  const carried = inheritFrame(message, u, lastFrame);
+  const carried = inheritFrame(message, u, ctxShift.mode === "continue" ? lastFrame : ctxShift.mode === "switch" && ctxShift.shape ? shapeOnly(lastFrame) : null);
   u.slots = carried.slots;
   // "What is the account-level blended cost per purchase and ROAS for 1-7 Dec?": the account's own number(s), not a ranking of campaigns.
-  const acctFrame = !pending?.ask && !["site_audit", "explain_concept", "save_context", "take_action", "entity_followup"].includes(u.intent) ? accountScalarFrame(message, today) : null;
+  const acctFrame = !pending?.ask && !["site_audit", "explain_concept", "save_context", "take_action", "entity_followup"].includes(u.intent) ? accountScalarFrame(message, today, lastFrame) : null;
   if (acctFrame) { u.intent = "account_metrics"; u.slots = { ...u.slots, ...acctFrame }; }
   act({ id: "understood", label: `Understood this as ${INTENT_LABEL[u.intent] || specFor(u.intent)?.label || "a question"}`, state: "done", ms: tUnderstand });
 
@@ -164,7 +166,7 @@ export async function runChatTurn(params) {
   }
 
   const wf = WORKFLOWS[u.intent];
-  const run = { results: [], ledger: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, gaps: [], notes: carried.inherited.length ? [`Carried over from the previous question because this one did not state its own: ${carried.inherited.join(", ")}. Say so in one short line so the person can correct it.`] : [], facts: accountFacts, slots: u.slots, events: u.events };
+  const run = { results: [], ledger: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, gaps: [], notes: [...(carried.inherited.length ? [`Carried over from the previous question because this one did not state its own: ${carried.inherited.join(", ")}. Say so in one short line so the person can correct it.`] : []), ...(ctxShift.mode === "switch" ? [`This question moves to a different scope than the previous answer (${ctxShift.switched.join(", ")}). Do not reuse the earlier items or their numbers.`] : [])], facts: accountFacts, slots: u.slots, events: u.events };
   const emit = () => stopCheck();
   mark = Date.now();
   const res = await wf.run(run, { emit });
@@ -305,6 +307,6 @@ export async function runChatTurn(params) {
   const entities = u.intent === "entity_followup" ? run.slots.refs : entitiesFromResults(run.results);
   // What this answer was built from, kept for replay (lib/chat/replay.js): never sent to the browser.
   const dropViz = (d) => { if (!d || typeof d !== "object" || Array.isArray(d)) return d; const { visuals, ...rest } = d; void visuals; return rest; };
-  const capture = failed ? null : { v: 1, question: message, today, account: meta.name, currency: meta.currency, intent: u.intent, slots: u.slots, results: run.results.map((r) => ({ name: r.name, args: r.args, data: dropViz(r.data) })), visuals: ctx.visuals, items: run.items, gaps: run.gaps, notes: run.notes, computed: run.computed, ledger: run.ledger, answer, verdict: gistOut?.verdict || null, widgets: (gistOut?.items || []).map((v) => ({ type: v.type, title: v.title || "" })), checks, qframe };
+  const capture = failed ? null : { v: 1, question: message, today, account: meta.name, currency: meta.currency, intent: u.intent, slots: u.slots, results: run.results.map((r) => ({ name: r.name, args: r.args, data: dropViz(r.data) })), visuals: ctx.visuals, items: run.items, gaps: run.gaps, notes: run.notes, computed: run.computed, ledger: run.ledger, answer, verdict: gistOut?.verdict || null, widgets: (gistOut?.items || []).map((v) => ({ type: v.type, title: v.title || "" })), checks, qframe, context: ctxShift };
   return { capture, memo, entities, frame: u.intent === "entity_followup" ? undefined : frameOf(u), answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
 }
