@@ -28,7 +28,7 @@ export function takeCount(question, items) {
 export function entitiesFromResults(results, { max = 12, top = null } = {}) {
   for (const r of results) {
     const d = r.data || {};
-    if (r.name === "get_performance" && !r.args?.daily && !r.args?.breakdown && ["campaign", "adset", "ad"].includes(r.args?.level) && d.rows?.length) {
+    if (r.name === "get_performance" && !r.args?.daily && (!r.args?.breakdown || r.args.breakdown === "none") && ["campaign", "adset", "ad"].includes(r.args?.level) && d.rows?.length) {
       return { level: r.args.level, items: d.rows.slice(0, top || max).map((x) => ({ ...(x.id ? { id: String(x.id) } : {}), name: x.name })) };
     }
   }
