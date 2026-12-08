@@ -246,7 +246,7 @@ async function segmentTrend(run, { emit }) {
     ]);
   } else {
     await Promise.all([
-      call(run, "The metrics over time, by segment", "get_segment_trend", { dimension: s.dimension, segments: s.segments, last_n_days: days, bucket: s.bucket || undefined }),
+      call(run, "The metrics over time, by segment", "get_segment_trend", { dimension: s.dimension, segments: s.segments, last_n_days: days, bucket: s.bucket || undefined, metrics: s.metrics?.length ? s.metrics.filter((m) => ["roas", "aov", "ctr", "cpm"].includes(m)) : ["roas"] }),
       call(run, "The same segments, this period vs the one before", "get_breakdown", { dimension: s.dimension, compare: true, last_n_days: days }, { quiet: true }),
     ]);
   }

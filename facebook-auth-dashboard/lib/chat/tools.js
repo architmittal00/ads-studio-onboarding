@@ -198,6 +198,7 @@ export const TOOL_DEFS = [
           segments: { type: "array", items: { type: "string" }, description: "Names to follow, e.g. [\"iphone\", \"android\"]. Empty = the three biggest by spend." },
           last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 30." },
           bucket: { type: "string", enum: ["week", "day"], description: "Default week (day for 14 days or less)." },
+          metrics: { type: "array", items: { type: "string", enum: ["roas", "aov", "ctr", "cpm"] }, description: "Which metrics to DRAW (the numbers for all are returned). Default roas." },
         },
         required: ["dimension"],
       },
@@ -469,9 +470,10 @@ export async function runTool(name, args, ctx) {
     });
     const FMT = { roas: ["ROAS", "x"], aov: ["AOV", "money"], ctr: ["CTR", "pct"], cpm: ["CPM", "money"], cost_per_purchase: ["Cost per purchase", "money"], spend: ["Spend", "money"] };
     const ids = [];
-    for (const k of ["roas", "aov", "ctr", "cpm"]) {
+    const drawn = (Array.isArray(a.metrics) ? a.metrics : []).filter((m) => ["roas", "aov", "ctr", "cpm"].includes(m));
+    for (const k of (drawn.length ? drawn : ["roas"])) {
       const lines = series.filter((x) => x.points.length > 1).map((x) => ({ name: x.segment, key: k, fmt: FMT[k][1], group: FMT[k][0], points: x.points.map((p) => ({ x: p.x, y: p[k] })) }));
-      if (lines.length) ids.push(addVisual(ctx, trend(`${FMT[k][0]} ${bucket === "week" ? "week by week" : "day by day"}, ${period.since} to ${period.until}`, lines, [], bucket === "week" ? "Each point is one full 7-day block ending on that date; part-weeks are left out." : undefined), `${FMT[k][0]} over time for ${series.map((x) => x.segment).join(" vs ")}`));
+      if (lines.length) ids.push(addVisual(ctx, { ...trend(`${FMT[k][0]} ${bucket === "week" ? "week by week" : "day by day"}, ${period.since} to ${period.until}`, lines, [], bucket === "week" ? "Each point is one full 7-day block ending on that date; part-weeks are left out." : undefined), must: true }, `${FMT[k][0]} over time for ${series.map((x) => x.segment).join(" vs ")}`));
     }
     return { dimension: dim, period, bucket, segments: series, note: bucket === "week" ? "Weekly blocks end on the date shown; blocks with fewer than 4 days are dropped." : undefined, visuals: takeListed(ctx), visual_ids: ids };
   }
