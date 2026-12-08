@@ -5,6 +5,7 @@ import { checkReplay, replayCapture } from "./replay";
 import { decideEntity, fatigueScore, premiseCheck } from "./engine/analyzers";
 import { rankCandidates, decide, pickCandidate } from "./catalog";
 import { rankRows, valueOf } from "./resultset";
+import { ADD_TO_CART_TYPES, pickAnyActionValue } from "../insightsMetrics";
 import { bindFacts, factsForRanking, factsForDecision } from "./engine/facts";
 import { pickVisuals, visualMetrics } from "./engine/gist";
 import { CART_LEAK_Q, unboundNumbers, rankFrameFromText, stripMarkdownTables, removeDraftTalk, DECIDE_Q, claimsFromText, mentionsFromText, draftTalk, nameHas, rankCartCohorts, EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
@@ -187,6 +188,9 @@ export const CHECKS = [
   { name: "a chart's metrics are read from its title and columns", run: () => { const a = visualMetrics({ type: "fatigue", title: "Creative fatigue meter", columns: [{ label: "Frequency" }, { label: "CTR" }, { label: "CPM" }] }); return a.has("frequency") && a.has("ctr") && a.has("cpm") ? null : bag([...a]); } },
   { name: "supporting charts about other metrics are dropped when the question names a metric", run: () => { const vs = [{ type: "creatives", title: "Your ads, by spend" , id: "a" }, { type: "fatigue", title: "Creative fatigue meter", columns: [{ label: "Frequency" }, { label: "CTR" }], id: "b" }, { type: "movers", title: "What moved most (ad)", columns: [{ label: "ROAS" }], id: "c" }, { type: "table", title: "Cart → purchase by ad", id: "d" }]; const kept = pickVisuals("creative_review", vs, ["cart_to_purchase"]).map((v) => v.id); return !kept.includes("b") && !kept.includes("c") && !kept.includes("a") && kept.includes("d") ? null : bag(kept); } },
   { name: "with no asked metric every chart stays", run: () => { const vs = [{ type: "fatigue", title: "Creative fatigue meter", id: "b" }, { type: "creatives", title: "Your ads", id: "a" }]; return pickVisuals("creative_review", vs, []).length === 2 ? null : "dropped"; } },
+  // ── "Which ads inside the Interest ABO campaign have the worst cart-to-purchase rate?": 99 add to carts in the ads against 2,015 on the campaign ──
+  { name: "add to carts use the preferred action type, whatever order Meta lists them in", run: () => { const entries = [{ action_type: "add_to_cart", value: "9" }, { action_type: "offsite_conversion.fb_pixel_add_to_cart", value: "9" }, { action_type: "omni_add_to_cart", value: "40" }]; return pickAnyActionValue(entries, ADD_TO_CART_TYPES) === 40 ? null : pickAnyActionValue(entries, ADD_TO_CART_TYPES); } },
+  { name: "the next type is used when the preferred one is missing", run: () => (pickAnyActionValue([{ action_type: "offsite_conversion.fb_pixel_add_to_cart", value: "7" }], ADD_TO_CART_TYPES) === 7 && pickAnyActionValue([], ADD_TO_CART_TYPES) === 0 && pickAnyActionValue(null, ADD_TO_CART_TYPES) === 0 ? null : "wrong") },
 ];
 
 /** Golden answers (recorded real runs): each is replayed through today's display code. A knownFailing case must still fail; when it passes, the flag is stale. */

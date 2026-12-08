@@ -60,8 +60,13 @@ export function getBreakdownGroup(value) {
 // expanding lib/metrics.js's already-shipped, purchase-specific helpers.
 export function pickAnyActionValue(entries, actionTypes) {
   if (!entries) return 0;
-  const match = entries.find((entry) => actionTypes.includes(entry.action_type));
-  return match ? parseFloat(match.value) : 0;
+  // The types are listed in order of preference (omni_* first: pixel + catalog + app together). Taking whichever entry Meta happens to list first made the
+  // same event count differently from one ad to the next (an ad listing the pixel-only variant first showed a fraction of its real add to carts).
+  for (const type of actionTypes) {
+    const match = entries.find((entry) => entry.action_type === type);
+    if (match) return parseFloat(match.value);
+  }
+  return 0;
 }
 
 export const ADD_TO_CART_TYPES = ["omni_add_to_cart", "add_to_cart", "offsite_conversion.fb_pixel_add_to_cart"];
