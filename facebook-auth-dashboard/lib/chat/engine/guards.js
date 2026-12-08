@@ -126,6 +126,7 @@ export function entityColumns(question) {
 
 // ── a decision about one named item ("Should I pause X given its frequency is rising?") ──
 export const DECIDE_Q = /\bshould i (pause|stop|turn (it )?off|kill|switch (it )?off|scale|increase|raise|cut|reduce|decrease|keep|boost)\b|\b(is it|would it be) (worth|better|wise) (to )?(pausing|scaling|pause|scale|keeping|cutting)\b|\b(pause|scale) (it|this|that)\b.*\?/i;
+export const PAUSE_Q = /\b(pause|stop|turn (it )?off|kill|switch (it )?off)\b/i;
 const STOP_WORDS = new Set(["the", "my", "this", "that", "our", "campaign", "ad", "adset", "set", "ads", "campaigns"]);
 /**
  * The names a question points at, read from its own words: an identifier written as one token with underscores or pipes (prs_Jackets_pre_ces_CAT_cee_3Nov),
