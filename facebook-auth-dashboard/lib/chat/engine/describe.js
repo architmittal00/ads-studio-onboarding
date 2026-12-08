@@ -12,6 +12,7 @@ export function describe(name, a = {}) {
     case "compare_periods": return `Comparing ${span(a)} with the period before it${a.breakdown && a.breakdown !== "none" ? `, by ${words(a.breakdown)}` : ""} (${a.level || "campaign"}s)`;
     case "get_performance": return a.daily ? `Plotting the account day by day, ${span(a)}` : `Ranking ${a.level || "campaign"}s by ${words(a.sort_by || "spend")}, ${span(a)}${a.breakdown && a.breakdown !== "none" ? `, by ${words(a.breakdown)}` : ""}`;
     case "get_funnel": return `Walking the conversion funnel, ${span(a)}${a.split_by && a.split_by !== "none" ? `, split by ${a.split_by}` : ""}`;
+    case "get_segment_trend": return `Following ${(a.segments && a.segments.length ? a.segments.join(" and ") : "the biggest " + words(a.dimension) + "s")} over ${span(a)}, ${a.bucket === "day" ? "day" : "week"} by ${a.bucket === "day" ? "day" : "week"}`;
     case "get_breakdown": return `Splitting ${span(a)} by ${words(a.dimension)}${a.compare === false ? "" : " and comparing with the period before"}`;
     case "get_changes": return `Reading the account's change history (last ${a.last_n_days || 7} days)`;
     case "get_landing_pages": return "Finding the pages your ads send traffic to";

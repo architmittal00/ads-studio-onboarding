@@ -10,8 +10,9 @@ export const INTENTS = {
   account_health: "how is the AD ACCOUNT doing overall, audit/review the ad account, what is working and not",
   funnel_diagnosis: "where people drop off between click and purchase, funnel, add-to-cart vs checkout vs purchase, device differences",
   performance_lookup: "which / what / how much: a ranked list or a number of CAMPAIGNS, AD SETS or ADS (by spend, ROAS, purchases, CPA...); NOT device, age, placement or region, which are breakdown_analysis",
-  breakdown_analysis: "a metric CUT by a dimension of the audience or delivery (device, age, gender, placement, region, country), including \"which placement / device / age / region has the best or worst CTR, ROAS...\", or whether a change or lift is specific to a segment",
+  breakdown_analysis: "a metric CUT by a dimension of the audience or delivery (device, age, gender, placement, region, country), including \"which placement / device / age / region has the best or worst CTR, ROAS...\", or whether a change or lift is specific to a segment (a snapshot split, NOT a trend over time: for movement over time use segment_trend)",
   what_if: "a scenario / what-if calculation: if I move or shift or cut or add X% or an amount of budget from one segment (device, age, placement, region) or campaign to another, what would revenue / purchases / ROAS do",
+  segment_trend: "how a metric MOVES OVER TIME (trend, week by week, over the last N days, has it improved or fallen, direction) for a segment such as a device, age group, placement or country, alone or comparing segments (iPhone vs Android), or for the whole account",
   creative_review: "ad creatives: fatigue, winners and losers, what to refresh or test",
   budget_advice: "should I raise, cut or move budget; what to scale or pause",
   explain_concept: "what does a metric or term mean, how does something work (no account data needed)",
@@ -35,6 +36,7 @@ Slots to fill (only what the message states; otherwise null or omit; never inven
 - account_health, funnel_diagnosis, creative_review: {"last_n_days": integer}
 - breakdown_analysis: {"metric": "ctr|cpm|roas|spend|purchases|cost_per_purchase", "dimensions": up to two of device|age|gender|placement|region|country, "last_n_days": integer, "since": "YYYY-MM-DD", "until": "YYYY-MM-DD", "compare": true when the message is about a change, lift, drop or difference over time}
 - performance_lookup: {"level": "campaign|adset|ad", "metric": "spend|roas|purchases|cost_per_purchase|ctr|cpm|revenue", "order": "top|bottom", "top_n": integer, "last_n_days": integer, "breakdown": "none|platform_placement|age_gender|region|impression_device"}
+- segment_trend: {"metrics": list of roas|aov|ctr|cpm|cost_per_purchase|spend|purchases, "dimension": "device|age|gender|placement|country|none" (none = the whole account; iphone/android/ipad/desktop mean device), "segments": names asked about e.g. ["iphone","android"], "last_n_days": integer, "bucket": "week|day"}
 - what_if: {"dimension": "device|age|gender|placement|region|country|campaign|adset", "from": name of the segment/campaign money moves FROM, "to": name of the one it moves TO, "shift_pct": number (percent of the source's budget), "amount": number (money amount if given instead of a percent), "last_n_days": integer}
 - budget_advice: {"entity_name": the campaign / ad set the question is about, if named, "last_n_days": integer}
 - explain_concept: {"topic": short phrase}
@@ -61,6 +63,11 @@ export function cleanSlots(intent, raw = {}) {
   if (intent === "breakdown_analysis") {
     const dims = (Array.isArray(s.dimensions) ? s.dimensions : [s.dimension]).map((d) => String(d || "").toLowerCase()).filter((d) => ["device", "age", "gender", "placement", "region", "country"].includes(d));
     return { metric: oneOf(s.metric, ["ctr", "cpm", "roas", "spend", "purchases", "cost_per_purchase"]) || "ctr", dimensions: [...new Set(dims)].slice(0, 2).length ? [...new Set(dims)].slice(0, 2) : ["device"], ...base, since: isoDate(s.since), until: isoDate(s.until), compare: s.compare !== false };
+  }
+  if (intent === "segment_trend") {
+    const metrics = (Array.isArray(s.metrics) ? s.metrics : [s.metric]).map((m) => String(m || "").toLowerCase()).filter((m) => ["roas", "aov", "ctr", "cpm", "cost_per_purchase", "spend", "purchases"].includes(m));
+    const dim = String(s.dimension || "").toLowerCase();
+    return { metrics: [...new Set(metrics)].slice(0, 3), dimension: ["device", "age", "gender", "placement", "country", "none"].includes(dim) ? dim : "device", segments: (Array.isArray(s.segments) ? s.segments : []).map((x) => String(x).slice(0, 40)).filter(Boolean).slice(0, 4), ...base, bucket: s.bucket === "day" ? "day" : s.bucket === "week" ? "week" : null };
   }
   if (intent === "what_if") {
     const pct = Number(s.shift_pct); const amt = Number(s.amount);

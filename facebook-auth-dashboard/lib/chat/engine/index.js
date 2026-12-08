@@ -14,7 +14,7 @@ import { write } from "./writer";
 // A turn, end to end:  understand → (coded workflow → one narrow write → checks)  |  ask for a missing input  |  explore (the old free agent).
 // The model is only ever asked a narrow question: classify this message / write this answer from this evidence / does it answer the question.
 
-const INTENT_LABEL = { site_audit: "a website audit", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
+const INTENT_LABEL = { site_audit: "a website audit", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
 
 const DEFAULT_FOLLOWUPS = {
   site_audit: ["Which of these changes should I test first?", "How does the cart page compare?", "What is my mobile checkout rate?"],

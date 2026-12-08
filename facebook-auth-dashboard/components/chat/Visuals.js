@@ -85,11 +85,44 @@ function Line({ s, markers, xs }) {
   );
 }
 
+// Several segments on one chart (iPhone vs Android): shared scale, one colour per line, a legend with each line's latest value.
+function MultiLine({ title, lines, xs }) {
+  const W = 640; const H = 120; const P = 8;
+  const all = lines.flatMap((l) => l.points.map((p) => p.y).filter((y) => y !== null && y !== undefined));
+  if (all.length < 2) return null;
+  const lo = Math.min(...all); const hi = Math.max(...all); const span = hi - lo || 1;
+  const X = (i) => P + (i / Math.max(xs.length - 1, 1)) * (W - P * 2);
+  const Y = (y) => H - P - ((y - lo) / span) * (H - P * 2);
+  const idx = new Map(xs.map((x, i) => [x, i]));
+  return (
+    <div className={styles.lineBox}>
+      <div className={styles.lineHead}><span className={styles.lineName}>{title}</span><span className={styles.lineRange}>{label(lo, lines[0].fmt)} – {label(hi, lines[0].fmt)}</span></div>
+      <svg viewBox={`0 0 ${W} ${H}`} className={styles.lineSvg} style={{ height: 110 }} preserveAspectRatio="none" role="img" aria-label={title}>
+        {lines.map((l, k) => {
+          const d = l.points.filter((p) => p.y !== null && p.y !== undefined).map((p, i) => `${i === 0 ? "M" : "L"}${X(idx.get(p.x)).toFixed(1)},${Y(p.y).toFixed(1)}`).join(" ");
+          return <path key={l.name} d={d} className={`${styles.multiPath} ${styles[`lc${k % 3}`]}`} vectorEffect="non-scaling-stroke" />;
+        })}
+      </svg>
+      <div className={styles.legend}>
+        {lines.map((l, k) => { const pts = l.points.filter((p) => p.y !== null && p.y !== undefined); const last = pts[pts.length - 1]; const first = pts[0]; return (
+          <span key={l.name} className={styles.legendItem}><i className={`${styles.swatch} ${styles[`sw${k % 3}`]}`} />{l.name}<b>{label(first?.y, l.fmt)} → {label(last?.y, l.fmt)}</b></span>
+        ); })}
+      </div>
+    </div>
+  );
+}
+
 function Trend({ v }) {
   const xs = [...new Set(v.series.flatMap((s) => s.points.map((p) => p.x)))].sort();
+  const groups = new Map();
+  const singles = [];
+  for (const s of v.series) { if (s.group) groups.set(s.group, [...(groups.get(s.group) || []), s]); else singles.push(s); }
   return (
     <div>
-      <div className={styles.lines}>{v.series.map((s) => <Line key={s.name} s={s} markers={v.markers} xs={xs} />)}</div>
+      <div className={styles.lines}>
+        {[...groups.entries()].map(([g, lines]) => <MultiLine key={g} title={g} lines={lines} xs={xs} />)}
+        {singles.map((s) => <Line key={s.name} s={s} markers={v.markers} xs={xs} />)}
+      </div>
       <div className={styles.axis}><span>{short(xs[0])}</span>{(v.markers || []).map((m) => <span key={m.date} className={styles.markTag}>┆ {short(m.date)} {m.label}</span>)}<span>{short(xs[xs.length - 1])}</span></div>
     </div>
   );
