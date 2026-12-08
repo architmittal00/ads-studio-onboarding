@@ -233,7 +233,7 @@ export const TOOL_DEFS = [
     function: {
       name: "get_changes",
       description: "Edits people made in the ad account (budget edits, status changes, new/edited ads, targeting edits), oldest first, over the last N days or a window of dates, with who and what changed from/to. Meta's own automatic events are counted, not listed. The result's `coverage` says how many edits fell in the window and per day: only say a change did not happen if the window covers its date.",
-      parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-60. Default 7." }, since: { type: "string", description: "YYYY-MM-DD (with until): a window of dates instead of the last N days" }, until: { type: "string" }, limit: { type: "integer", description: "Max events listed, up to 80." } } },
+      parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-60. Default 7." }, since: { type: "string", description: "YYYY-MM-DD (with until): a window of dates instead of the last N days" }, until: { type: "string" }, limit: { type: "integer", description: "Max events listed, up to 80." }, focus_date: { type: "string", description: "YYYY-MM-DD: when more edits exist than fit, list those nearest this date" } } },
     },
   },
   {
@@ -321,7 +321,7 @@ async function runToolInner(name, args, ctx) {
       const mk = (name, key, kind) => ({ name, key, fmt: kind, points: daily.map((x) => ({ x: x.d, y: Number.isFinite(Number(x.m[key])) ? Math.round(Number(x.m[key]) * 100) / 100 : null })) });
       const markers = (Array.isArray(a.mark_dates) ? a.mark_dates : []).filter((m) => /^\d{4}-\d{2}-\d{2}$/.test(String(m?.date))).slice(0, 8).map((m) => ({ date: m.date, label: String(m.label || "").slice(0, 40) }));
       const breakKey = lines[0] === "spend" && !wanted.length ? "roas" : lines.includes("roas") ? "roas" : lines[0];
-      const brk = detectBreak(daily.map((x) => Number(x.m[breakKey])));
+      const brk = a.mark_break === false ? null : detectBreak(daily.map((x) => Number(x.m[breakKey])));
       const breakName = (DAILY[breakKey] || [breakKey])[0].replace(/ \(that day\)/, "");
       const withBreak = brk ? [...markers, { date: daily[brk.index].d, label: `${breakName} ${brk.effectPct > 0 ? "up" : "down"} ${Math.abs(brk.effectPct)}% from here`, kind: "break" }] : markers;
       const id = addVisual(ctx, trend(`Day by day, ${period.since} to ${period.until}`, lines.map((k) => mk(DAILY[k][0], k, DAILY[k][1])), withBreak), `Daily trend of ${lines.map((k) => DAILY[k][0].toLowerCase()).join(", ")}, with the detected break point and the dates you gave`);
@@ -612,11 +612,19 @@ async function runToolInner(name, args, ctx) {
     const people = all.filter((e) => !isSystem(e)).sort((x, y) => String(x.when).localeCompare(String(y.when)));
     const systemCount = all.length - people.length;
     const cap = Math.min(Math.max(Number(a.limit) || 60, 10), 80);
-    const kept = people.length > cap ? people.slice(-cap) : people; // if there are too many, the most recent are kept and the result says so
+    // When there are more edits than fit, keep the ones that can move delivery or results (budgets, bids, targeting, schedule, campaign and ad set status)
+    // before individual ad edits, and among equals those nearest the date the question is about (else the most recent). Counts by kind cover them all.
+    const kindOf = (e) => (/budget|bid|target|audience|schedule|optimi|placement|objective|spend limit/i.test(e.what) ? "budget_bid_targeting" : /^(campaign|adset|ad_set)/i.test(e.on) || /campaign|ad set/i.test(e.what) ? "campaign_or_ad_set" : "ads");
+    const weight = { budget_bid_targeting: 3, campaign_or_ad_set: 2, ads: 1 };
+    const kinds = { budget_bid_targeting: 0, campaign_or_ad_set: 0, ads: 0 };
+    for (const e of people) kinds[kindOf(e)] += 1;
+    const focus = /^\d{4}-\d{2}-\d{2}$/.test(String(a.focus_date || "")) ? new Date(`${a.focus_date}T00:00:00Z`).getTime() : null;
+    const near = (e) => (focus === null ? -new Date(String(e.when).slice(0, 10)).getTime() : Math.abs(new Date(String(e.when).slice(0, 10)).getTime() - focus));
+    const kept = people.length > cap ? [...people].sort((x, y) => weight[kindOf(y)] - weight[kindOf(x)] || near(x) - near(y)).slice(0, cap).sort((x, y) => String(x.when).localeCompare(String(y.when))) : people;
     const byDay = {};
     for (const e of people) { const d = String(e.when).slice(0, 10); byDay[d] = (byDay[d] || 0) + 1; }
-    const coverage = { since: sinceD, until: untilD, edits_by_people: people.length, automatic_meta_events_not_listed: systemCount, listed: kept.length, cut: people.length > cap, edits_per_day: byDay };
-    const id = addVisual(ctx, dataTable(`Changes made by people, ${sinceD} to ${untilD}`, [{ key: "when", label: "When" }, { key: "who", label: "Who" }, { key: "what", label: "What" }, { key: "on", label: "On" }, { key: "detail", label: "Detail" }], kept.slice(-25), `${people.length} edit${people.length === 1 ? "" : "s"} by people in this window${systemCount ? `; ${systemCount} automatic Meta events (ads delivered, review results) are not listed` : ""}${people.length > 25 ? `; the latest 25 are shown` : ""}.`), "Timeline table of the edits people made in the account");
+    const coverage = { since: sinceD, until: untilD, edits_by_people: people.length, edits_by_kind: kinds, automatic_meta_events_not_listed: systemCount, listed: kept.length, cut: people.length > cap, edits_per_day: byDay };
+    const id = addVisual(ctx, dataTable(`Changes made by people, ${sinceD} to ${untilD}`, [{ key: "when", label: "When" }, { key: "who", label: "Who" }, { key: "what", label: "What" }, { key: "on", label: "On" }, { key: "detail", label: "Detail" }], kept.slice(-25), `${people.length} edit${people.length === 1 ? "" : "s"} by people in this window${systemCount ? `; ${systemCount} automatic Meta events (ads delivered, review results) are not listed` : ""}${people.length > kept.length ? `; budget, bid, targeting and campaign edits come first, ${kept.length} of ${people.length} are listed` : ""}${kept.length > 25 ? `; the last 25 of those are shown here` : ""}.`), "Timeline table of the edits people made in the account");
     return { window: { since: sinceD, until: untilD }, coverage, events: kept, visuals: takeListed(ctx), visual_ids: [id] };
   }
   if (name === "remember_fact") {
