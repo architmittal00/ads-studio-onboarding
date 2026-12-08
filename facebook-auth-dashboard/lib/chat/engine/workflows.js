@@ -239,13 +239,15 @@ const slug = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 async function whatIf(run, { emit }) {
   const s = run.slots;
   const dim = s.dimension || "device";
+  // "Current ROAS" is not one day: a rate from a single day is noise, so a scenario uses at least a week (default 14 days).
+  const days = s.last_n_days && s.last_n_days >= 7 ? s.last_n_days : 14;
   const list = ["device", "age", "gender", "placement", "region", "country"];
   let segments = [];
   if (list.includes(dim)) {
-    const r = await call(run, "Segments, current period", "get_breakdown", { dimension: dim, last_n_days: s.last_n_days || 14, compare: false });
+    const r = await call(run, "Segments, current period", "get_breakdown", { dimension: dim, last_n_days: days, compare: false });
     segments = (r?.segments || []).map((x) => ({ name: x.segment, spend: num(x.spend), roas: num(x.roas), purchases: num(x.purchases), cpa: num(x.cost_per_purchase) }));
   } else {
-    const r = await call(run, "Campaigns, current period", "get_performance", { level: dim === "adset" ? "adset" : "campaign", last_n_days: s.last_n_days || 14, sort_by: "spend", top_n: 25 });
+    const r = await call(run, "Campaigns, current period", "get_performance", { level: dim === "adset" ? "adset" : "campaign", last_n_days: days, sort_by: "spend", top_n: 25 });
     segments = (r?.rows || []).map((x) => ({ name: x.name, spend: num(x.spend), roas: num(x.roas), purchases: num(x.purchases), cpa: num(x.cost_per_purchase) }));
   }
   emit(0);
@@ -261,7 +263,7 @@ async function whatIf(run, { emit }) {
   const lost = moved * from.roas;
   const retained = [1, 0.75, 0.5].map((k) => ({ target_roas_retained_pct: Math.round(k * 100), revenue_gained: Math.round(moved * to.roas * k), net_revenue_change: Math.round(moved * to.roas * k - lost) }));
   run.computed.scenario = {
-    period_days: s.last_n_days || 14, moved_spend: Math.round(moved), moved_as_pct_of_source: Math.round((moved / (from.spend || 1)) * 100),
+    period_days: days, moved_spend: Math.round(moved), moved_as_pct_of_source: Math.round((moved / (from.spend || 1)) * 100),
     from: { name: from.name, spend: Math.round(from.spend), roas: from.roas, cost_per_purchase: from.cpa }, to: { name: to.name, spend: Math.round(to.spend), roas: to.roas, cost_per_purchase: to.cpa },
     revenue_lost_at_source: Math.round(lost), if_target_keeps_current_roas: retained[0], if_target_roas_falls_25pct: retained[1], if_target_roas_falls_50pct: retained[2],
     purchases_lost_at_source: from.cpa ? Math.round(moved / from.cpa) : null, purchases_gained_at_target_current_cpa: to.cpa ? Math.round(moved / to.cpa) : null,
