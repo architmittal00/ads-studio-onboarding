@@ -1,7 +1,7 @@
 import { Cancelled, chat, parseJson, textOf } from "../llm";
 import { CHAT_MODEL } from "../models";
 import { FACT_KEY_IDS } from "../accountContext";
-import { routeOverride } from "./guards";
+import { metricsAsked, routeOverride } from "./guards";
 
 // Step 1 of a turn: what does the person want, and what are the exact inputs? One small, closed-form classification (open-weight model)
 // instead of letting a model improvise a whole investigation. The intent picks a coded workflow (workflows.js).
@@ -38,7 +38,7 @@ Slots to fill (only what the message states; otherwise null or omit; never inven
 - why_changed: {"metric": one of ${METRICS.join("|")}, "last_n_days": integer, "since": "YYYY-MM-DD", "until": "YYYY-MM-DD"} (since/until only when the message names dates)
 - account_health, funnel_diagnosis, creative_review: {"last_n_days": integer}
 - breakdown_analysis: {"metric": "ctr|cpm|roas|spend|purchases|cost_per_purchase", "dimensions": up to two of device|age|gender|placement|region|country, "last_n_days": integer, "since": "YYYY-MM-DD", "until": "YYYY-MM-DD", "compare": true when the message is about a change, lift, drop or difference over time}
-- performance_lookup: {"level": "campaign|adset|ad", "metric": "spend|roas|purchases|cost_per_purchase|ctr|cpm|revenue|frequency|impressions", "order": "top|bottom", "top_n": integer, "last_n_days": integer, "breakdown": "none|platform_placement|age_gender|region|impression_device"}
+- performance_lookup: {"level": "campaign|adset|ad", "metric": "spend|roas|purchases|cost_per_purchase|ctr|cpm|revenue|frequency|impressions|reach", "order": "top|bottom", "top_n": integer, "last_n_days": integer, "breakdown": "none|platform_placement|age_gender|region|impression_device"}
 - segment_trend: {"metrics": list of roas|aov|ctr|cpm|cost_per_purchase|spend|purchases, "dimension": "device|age|gender|placement|country|none" (none = the whole account; iphone/android/ipad/desktop mean device), "segments": names asked about e.g. ["iphone","android"], "last_n_days": integer, "bucket": "week|day"}
 - what_if: {"dimension": "device|age|gender|placement|region|country|campaign|adset", "from": name of the segment/campaign money moves FROM, "to": name of the one it moves TO, "shift_pct": number (percent of the source's budget), "amount": number (money amount if given instead of a percent), "last_n_days": integer}
 - budget_advice: {"entity_name": the campaign / ad set the question is about, if named, "last_n_days": integer}
@@ -51,6 +51,14 @@ If a previous question of ours is pending and this message answers it (a value, 
 Reply with ONE JSON object and nothing else:
 {"off_topic": false, "intent": "...", "slots": {}, "events": [], "facts": []}`;
 
+const LOOKUP_METRICS = ["spend", "roas", "purchases", "cost_per_purchase", "ctr", "cpm", "revenue", "frequency", "impressions", "reach"];
+/** The words of the question win over the model's slot: a ranking by reach must not silently become a ranking by spend. */
+export function fixLookupMetric(message, slots) {
+  const asked = metricsAsked(message);
+  if (!asked.length || asked.includes(slots.metric)) return slots;
+  const first = asked.find((k) => LOOKUP_METRICS.includes(k));
+  return first ? { ...slots, metric: first } : slots;
+}
 const clampInt = (v, lo, hi) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(Math.max(n, lo), hi) : null; };
 const isoDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : null);
 const oneOf = (v, list) => (list.includes(v) ? v : null);
@@ -63,7 +71,7 @@ export function cleanSlots(intent, raw = {}) {
   if (intent === "site_audit") return { url: typeof s.url === "string" && s.url.trim() ? s.url.trim().slice(0, 300) : null };
   if (intent === "delivery_check") return { ...base, since: isoDate(s.since), until: isoDate(s.until) };
   if (intent === "why_changed") return { metric: oneOf(String(s.metric || "").toLowerCase(), METRICS) || "roas", ...base, since: isoDate(s.since), until: isoDate(s.until) };
-  if (intent === "performance_lookup") return { level: oneOf(s.level, ["campaign", "adset", "ad"]) || "campaign", metric: oneOf(s.metric, ["spend", "roas", "purchases", "cost_per_purchase", "ctr", "cpm", "revenue", "frequency", "impressions"]) || "spend", order: s.order === "bottom" ? "bottom" : "top", top_n: clampInt(s.top_n, 1, 15) || 5, ...base, breakdown: oneOf(s.breakdown, ["none", "platform_placement", "age_gender", "region", "impression_device"]) || "none" };
+  if (intent === "performance_lookup") return { level: oneOf(s.level, ["campaign", "adset", "ad"]) || "campaign", metric: oneOf(s.metric, ["spend", "roas", "purchases", "cost_per_purchase", "ctr", "cpm", "revenue", "frequency", "impressions", "reach"]) || "spend", order: s.order === "bottom" ? "bottom" : "top", top_n: clampInt(s.top_n, 1, 15) || 5, ...base, breakdown: oneOf(s.breakdown, ["none", "platform_placement", "age_gender", "region", "impression_device"]) || "none" };
   if (intent === "breakdown_analysis") {
     const dims = (Array.isArray(s.dimensions) ? s.dimensions : [s.dimension]).map((d) => String(d || "").toLowerCase()).filter((d) => ["device", "age", "gender", "placement", "region", "country"].includes(d));
     return { metric: oneOf(s.metric, ["ctr", "cpm", "roas", "spend", "purchases", "cost_per_purchase"]) || "ctr", dimensions: [...new Set(dims)].slice(0, 2).length ? [...new Set(dims)].slice(0, 2) : ["device"], ...base, since: isoDate(s.since), until: isoDate(s.until), compare: s.compare !== false };
@@ -105,7 +113,7 @@ export async function understand({ message, today, tail = "", pending = null, si
     return {
       offTopic: out.off_topic === true,
       intent,
-      slots: cleanSlots(intent, out.slots),
+      slots: intent === "performance_lookup" ? fixLookupMetric(message, cleanSlots(intent, out.slots)) : cleanSlots(intent, out.slots),
       events: (Array.isArray(out.events) ? out.events : []).map((e) => ({ date: isoDate(e?.date), text: String(e?.text || "").slice(0, 120) })).filter((e) => e.date && e.text).slice(0, 6),
       facts: (Array.isArray(out.facts) ? out.facts : []).slice(0, 6),
     };
