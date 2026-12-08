@@ -65,7 +65,15 @@ function statFor(intent, run, cur) {
   const one = (name) => res(name)[0];
   const small = [];
   let main = null;
-  if (intent === "landing_pages") {
+  if (intent === "count_items") {
+    const r = one("count_items");
+    if (r) {
+      const noun = { campaign: "campaigns", adset: "ad sets", ad: "ads" }[r.level] || "items";
+      const n = r.mode === "delivered" ? r.delivered : r.active;
+      main = { label: r.mode === "delivered" ? `${noun[0].toUpperCase()}${noun.slice(1)} that delivered` : `Active ${noun}`, value: fmt("num", n), delta: null, good: null, sub: r.mode === "delivered" ? (r.period.since === r.period.until ? r.period.since : `${r.period.since} to ${r.period.until}`) : `of ${fmt("num", r.total_in_account)} in the account` };
+      if (r.mode === "delivered" && r.spend) small.push({ label: "Their spend", value: fmt("money", r.spend, cur), delta: null, good: null });
+    }
+  } else if (intent === "landing_pages") {
     const r = one("get_landing_pages");
     const top = r?.pages?.[0];
     if (top) {
@@ -138,7 +146,7 @@ function statFor(intent, run, cur) {
     const top = r.ranked[0]; const k = r.metric;
     // the whole-account figure is the yardstick; for a count (spend, purchases) there is none and the card just names the top item
     main = { label: short(top.name, 34), value: fmt(FMT[k] || "num", top.value, cur), delta: top.vs_baseline_pct, good: STAT_SPEC[k]?.dir === -1 ? top.vs_baseline_pct < 0 : STAT_SPEC[k]?.dir === 1 ? top.vs_baseline_pct > 0 : null, sub: `${r.order === "asc" ? "lowest" : "highest"} ${LABEL[k] || k}${r.baseline !== null && r.baseline !== undefined ? `, whole account ${fmt(FMT[k] || "num", r.baseline, cur)}` : ""}` };
-    small.push({ label: "Ranked", value: `${r.ranked.length} of ${r.rows_in_scope}`, delta: null, good: null });
+    small.push({ label: "Ranked", value: `${r.ranked.length} of ${r.rows_in_scope}${r.list_is_capped_not_a_total ? "+" : ""}`, delta: null, good: null });
   } else if (intent === "performance_lookup") {
     const r = one("get_performance");
     const row = (run.computed.lowest || r?.rows || [])[0];

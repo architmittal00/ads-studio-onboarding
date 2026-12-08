@@ -140,7 +140,7 @@ export async function getAllowance(email) {
 /** Message metadata without what an answer cost: money and token counts are ours, not shown to people. */
 export function clientMeta(meta) {
   if (!meta) return null;
-  const { costUsd, tokens, model, memo, pending, entities, frame, ...rest } = meta;
+  const { costUsd, tokens, model, memo, pending, entities, frame, provenance, ...rest } = meta;
   return rest;
 }
 
@@ -203,7 +203,7 @@ export async function addMessage(threadId, role, content, meta = null) {
 export async function recentTurns(threadId, limit = 8) {
   const sql = await ready();
   if (!sql) return { turns: [], pending: null };
-  const rows = await sql`select role, content, meta->>'memo' as memo, meta->'pending' as pending, meta->'entities' as entities, meta->'frame' as frame from chat_messages where thread_id = ${threadId} and coalesce(meta->>'failed', '') <> 'true' and coalesce(meta->>'refused', '') <> 'true' and coalesce(meta->>'cancelled', '') <> 'true' and content not like 'I only %' order by id desc limit ${limit}`;
+  const rows = await sql`select role, content, meta->>'memo' as memo, meta->'pending' as pending, meta->'entities' as entities, meta->'frame' as frame, meta->'provenance' as provenance from chat_messages where thread_id = ${threadId} and coalesce(meta->>'failed', '') <> 'true' and coalesce(meta->>'refused', '') <> 'true' and coalesce(meta->>'cancelled', '') <> 'true' and content not like 'I only %' order by id desc limit ${limit}`;
   const ordered = rows.reverse();
   // A question we asked is still open only while our answer is the last thing in the conversation.
   const last = ordered[ordered.length - 1];
@@ -212,7 +212,8 @@ export async function recentTurns(threadId, limit = 8) {
   // The most recent answer that listed named ad sets / campaigns / ads: "these five" in a follow-up means those.
   const lastEntities = [...ordered].reverse().find((r) => r.role === "assistant" && r.entities && Array.isArray(r.entities.items) && r.entities.items.length)?.entities || null;
   const lastFrame = [...ordered].reverse().find((r) => r.role === "assistant" && r.frame && typeof r.frame === "object" && r.frame.slots)?.frame || null;
-  return { turns, pending, entities: lastEntities, frame: lastFrame };
+  const lastProvenance = [...ordered].reverse().find((r) => r.role === "assistant")?.provenance || null;
+  return { turns, pending, entities: lastEntities, frame: lastFrame, provenance: lastProvenance };
 }
 
 export async function deleteThread(email, id) {
