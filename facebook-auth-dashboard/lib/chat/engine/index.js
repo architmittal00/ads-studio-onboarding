@@ -14,6 +14,18 @@ import { write } from "./writer";
 // A turn, end to end:  understand → (coded workflow → one narrow write → checks)  |  ask for a missing input  |  explore (the old free agent).
 // The model is only ever asked a narrow question: classify this message / write this answer from this evidence / does it answer the question.
 
+const DEFAULT_FOLLOWUPS = {
+  site_audit: ["Which of these changes should I test first?", "How does the cart page compare?", "What is my mobile checkout rate?"],
+  why_changed: ["Which campaigns drove this the most?", "What should I do about it first?", "When exactly did it start?"],
+  account_health: ["What should I scale this week?", "Which campaigns should I pause?", "Where is my funnel leaking most?"],
+  funnel_diagnosis: ["Is it worse on mobile?", "Which campaign leaks the most?", "What should I test first?"],
+  performance_lookup: ["How does that compare with the previous period?", "Which of these should I scale?", "Why is the top one performing best?"],
+  creative_review: ["Which ads should I pause now?", "What should I test next?", "Which ad has the best ROAS?"],
+  budget_advice: ["How much should I raise the budget by?", "What should I pause?", "How long should I wait before judging?"],
+  explain_concept: ["What is it for my account right now?", "How can I improve it?", "How do I compare with a good benchmark?"],
+  explore: ["How is my account doing this week?", "Where is my funnel leaking most?", "Audit my website"],
+};
+
 const norm = (s) => String(s).toLowerCase().replace(/\s+/g, " ");
 
 /** Facts and dated events the person STATED are saved to the shared account context, only when their own words back them up. */
@@ -134,6 +146,19 @@ export async function runChatTurn(params) {
   }
 
   const report = failed ? { blocks: [{ type: "markdown", text: answer }], followups: [] } : parseReport(answer, ctx.visuals);
+  // Follow-up suggestions are part of every answer: if the writer left them out, one tiny call (or a per-intent default) supplies them.
+  if (!failed && report.followups.length < 2) {
+    try {
+      const json = await chat({ model: CHAT_MODEL.id, maxTokens: 220, signal, timeoutMs: 25000, fast: true, messages: [
+        { role: "system", content: 'You suggest what a marketer will ask next. Reply with JSON only: {"followups": ["q1", "q2", "q3"]}. Three short questions (under 14 words each), specific to the answer below, each answerable from their Meta ad account or their website. Never repeat the question they just asked.' },
+        { role: "user", content: `They asked: ${message}\nKind of question: ${u.intent}\nStart of our answer:\n${answer.slice(0, 700)}` },
+      ] });
+      bill(usage, json, CHAT_MODEL);
+      const list = parseJson(textOf(json.choices?.[0]?.message))?.followups;
+      if (Array.isArray(list)) report.followups = list.map((q) => String(q).trim().slice(0, 120)).filter((q) => q.length > 8).slice(0, 4);
+    } catch (e) { if (e instanceof Cancelled) throw e; }
+    if (report.followups.length < 2) report.followups = DEFAULT_FOLLOWUPS[u.intent] || DEFAULT_FOLLOWUPS.explore;
+  }
   const memo = [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", ctx.reviewed?.length ? `pages reviewed with screenshots: ${[...new Set(ctx.reviewed)].join(", ")}` : "", run.notes.find((n) => n.startsWith("Website under review")) || "", savedNow.length ? `saved to the account context: ${savedNow.join("; ")}` : ""].filter(Boolean).join(" | ");
   return { memo, answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
 }
