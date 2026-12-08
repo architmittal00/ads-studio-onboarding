@@ -226,6 +226,7 @@ async function rankedScope(run, { emit }) {
   local(run, "Reading the ranking against the whole scope");
   run.computed.scope = { level: scope.level, id: scope.id, name: scope.name };
   if (r) run.facts = factsForRanking(r, run.ctx.currency);
+  if (r && r.listed_items_cover_pct_of_scope_spend !== null && r.listed_items_cover_pct_of_scope_spend !== undefined && r.listed_items_cover_pct_of_scope_spend < 90) run.gaps.push(`The ${rank.level}s Meta lists for this scope cover only ${r.listed_items_cover_pct_of_scope_spend}% of its spend (the rest belongs to items Meta no longer reports at this level), so this ranking describes that part only.`);
   if (r) run.computed.ranking = { level: rank.level, metric: rank.metric, order: rank.order, baseline_for_whole_scope: r.baseline, volume_rule: r.floor, items_in_scope: r.rows_in_scope, items_left_out_for_low_volume: r.left_out_small, period: r.period };
   run.notes.push(`The question is about the ${{ ad: "ads", adset: "ad sets", campaign: "campaigns" }[rank.level]} INSIDE ${scope.name} (a ${scope.level === "adset" ? "ad set" : scope.level}), ranked by ${rank.metric.replace(/_/g, " ")} (${rank.order === "asc" ? "lowest first" : "highest first"}). The ranked list and its numbers are in the data (ranked, with the whole-scope baseline). Do NOT write a table: the table and chart are drawn from the data. Name the first few items with their value against the baseline, say which rule left small items out, and never describe anything outside this scope.`);
   emit(2);

@@ -44,7 +44,7 @@ function periodOf(args, today, which = "a") {
   return { since: addDays(a.since, -len), until: addDays(a.since, -1) };
 }
 
-async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_KEYS, daily = false, campaignIds = null, adsetIds = null, entityIds = null } = {}) {
+async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_KEYS, daily = false, campaignIds = null, adsetIds = null, entityIds = null, allStatuses = false } = {}) {
   const group = BREAKDOWN_GROUPS.find((g) => g.value === breakdown) || BREAKDOWN_GROUPS[0];
   const fields = resolveGraphFields(keys, [], level === "account" ? "account" : level);
   const params = { level: level === "account" ? "account" : level, fields: fields.join(","), time_range: { since: period.since, until: period.until }, limit: 500 };
@@ -53,6 +53,8 @@ async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_
   const filters = [];
   if (campaignIds?.length) filters.push({ field: "campaign.id", operator: "IN", value: campaignIds });
   if (adsetIds?.length) filters.push({ field: "adset.id", operator: "IN", value: adsetIds });
+  // Meta leaves deleted and archived items out of a level report unless asked: a campaign's own total then includes spend its listed ads do not add up to.
+  if (allStatuses && level !== "account") filters.push({ field: `${level}.effective_status`, operator: "IN", value: ["ACTIVE", "PAUSED", "DELETED", "ARCHIVED", "PENDING_REVIEW", "DISAPPROVED", "PREAPPROVED", "PENDING_BILLING_INFO", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "IN_PROCESS", "WITH_ISSUES"] });
   if (filters.length) params.filtering = filters;
   if (entityIds?.length && level !== "account") params.filtering = [{ field: `${level}.id`, operator: "IN", value: entityIds }];
   const json = await graphGetInsights(`/${ctx.accountId}/insights`, ctx.token, params);
@@ -470,11 +472,18 @@ async function runToolInner(name, args, ctx) {
     const order = a.order === "asc" ? "asc" : "desc";
     const period = periodOf({ last_n_days: a.last_n_days || 14, since: a.since, until: a.until }, ctx.today, "a");
     const id = (x) => (/^\d+$/.test(String(x || "")) ? [String(x)] : null);
-    const raws = await insightRows(ctx, level, period, { keys: ROW_KEYS, campaignIds: id(a.campaign_id), adsetIds: id(a.adset_id) });
+    const scopeLevel = a.adset_id ? "adset" : a.campaign_id ? "campaign" : null;
+    const [raws, scopeRows] = await Promise.all([
+      insightRows(ctx, level, period, { keys: ROW_KEYS, campaignIds: id(a.campaign_id), adsetIds: id(a.adset_id), allStatuses: true }),
+      scopeLevel ? insightRows(ctx, scopeLevel, period, { keys: ["spend", "add_to_cart", "purchases"], campaignIds: id(a.campaign_id), adsetIds: id(a.adset_id), allStatuses: true }).catch(() => []) : Promise.resolve([]),
+    ]);
+    const scopeTotals = scopeRows.length ? totalsOf(scopeRows, ["spend", "add_to_cart", "purchases"]) : null;
     const rows = raws.map((raw) => ({ id: raw[ID_FIELD[level]], name: raw[NAME_FIELD[level]] || raw[ID_FIELD[level]], parent: (level === "ad" ? raw.adset_name : raw.campaign_name) || null, base: deriveRowMetrics(raw, ROW_KEYS, []) })).filter((r) => r.id && Number(r.base.spend) > 0);
     const rs = rankRows(rows, { metric: def.id, order, topN: Number(a.top_n) || 8 });
     if (!rows.length) throw new Error(`No ${{ campaign: "campaigns", adset: "ad sets", ad: "ads" }[level]} with spend inside this scope in ${period.since} to ${period.until} (Meta returned ${raws.length} rows)`);
-    if (!rs.ranked.length) throw new Error(`Nothing in this scope has enough volume to rank: ${rows.length} ${level}s had spend, ${rs.rows_in_scope} in scope, rule: ${rs.floor || "none"}, carts in scope ${Math.round(rows.reduce((t, r) => t + (Number(r.base.add_to_cart) || 0), 0))}`);
+    if (!rs.ranked.length) throw new Error(`Nothing in this scope has enough volume to rank: ${rows.length} ${level}s had spend, ${rs.rows_in_scope} in scope, rule: ${rs.floor || "none"}, carts in the listed ${level}s ${Math.round(rows.reduce((t, r) => t + (Number(r.base.add_to_cart) || 0), 0))}${scopeTotals ? ` against ${Math.round(Number(scopeTotals.add_to_cart) || 0)} on the ${scopeLevel === "adset" ? "ad set" : "campaign"} itself` : ""}`);
+    const listedSpend = rows.reduce((t, r) => t + (Number(r.base.spend) || 0), 0);
+    const coveragePct = scopeTotals && Number(scopeTotals.spend) > 0 ? Math.round((listedSpend / Number(scopeTotals.spend)) * 100) : null;
     const cur = ctx.currency;
     const kind = def.kind;
     const ids = [];
@@ -482,7 +491,7 @@ async function runToolInner(name, args, ctx) {
     const colLabel = { add_to_cart: "Add to cart", purchases: "Purchases", cart_to_purchase: "Cart → purchase", cost_per_purchase: "Cost / purchase", spend: "Spend", roas: "ROAS", ctr: "CTR", cpm: "CPM", frequency: "Frequency", impressions: "Impressions", reach: "People reached", revenue: "Revenue" };
     const cols = contextColumns(def.id);
     ids.push(addVisual(ctx, dataTable("Detail", [{ key: "name", label: "Name" }, ...cols.map((c) => ({ key: c, label: colLabel[c] || c, align: "right" })), ...(def.id === "cart_to_purchase" ? [{ key: "missing", label: "Purchases missing", align: "right" }] : [])], rs.ranked.map((r) => ({ name: r.name, ...Object.fromEntries(cols.map((c) => { const v = valueOf(c, r.base); const k = metricById(c)?.kind || "num"; return [c, v === null ? "-" : fmt(k, v, cur)]; })), ...(def.id === "cart_to_purchase" ? { missing: String(r.missing_purchases) } : {}) })), `${period.since} to ${period.until}`), `Table of the ranked ${level}s with the numbers behind the ranking`));
-    return { period, level, scope: { campaign_id: a.campaign_id || null, adset_id: a.adset_id || null }, metric: def.id, order, baseline: rs.baseline, floor: rs.floor, rows_in_scope: rs.rows_in_scope, left_out_small: rs.left_out_small, ranked: rs.ranked.map((r) => ({ id: String(r.id), name: r.name, parent: r.parent, value: r.value, vs_baseline_pct: r.vs_baseline_pct, ...(r.gap_pp !== undefined ? { gap_pp: r.gap_pp, missing_purchases: r.missing_purchases } : {}), carts: r.base.add_to_cart, purchases: r.base.purchases, spend: r.base.spend, cost_per_purchase: r.base.cost_per_purchase, roas: r.base.roas })), visuals: takeListed(ctx), visual_ids: ids };
+    return { period, level, scope: { campaign_id: a.campaign_id || null, adset_id: a.adset_id || null }, metric: def.id, order, baseline: rs.baseline, floor: rs.floor, rows_in_scope: rs.rows_in_scope, left_out_small: rs.left_out_small, scope_totals: scopeTotals ? { spend: scopeTotals.spend, add_to_cart: scopeTotals.add_to_cart, purchases: scopeTotals.purchases } : null, listed_items_cover_pct_of_scope_spend: coveragePct, ranked: rs.ranked.map((r) => ({ id: String(r.id), name: r.name, parent: r.parent, value: r.value, vs_baseline_pct: r.vs_baseline_pct, ...(r.gap_pp !== undefined ? { gap_pp: r.gap_pp, missing_purchases: r.missing_purchases } : {}), carts: r.base.add_to_cart, purchases: r.base.purchases, spend: r.base.spend, cost_per_purchase: r.base.cost_per_purchase, roas: r.base.roas })), visuals: takeListed(ctx), visual_ids: ids };
   }
   if (name === "get_cart_leak") {
     const period = periodOf({ last_n_days: a.last_n_days || 14, since: a.since, until: a.until }, ctx.today, "a");
