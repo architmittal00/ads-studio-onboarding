@@ -326,7 +326,7 @@ export const TOOL_DEFS = [
     function: {
       name: "get_landing_pages",
       description: "The pages this account's ads actually send traffic to (the store's landing, collection and product pages), grouped by URL with spend, purchases and ROAS for the period, best spend first. Use it to find the website to review when the person asks about their website, a page, CRO or conversion and has not given a URL. Never guess a web address: take it from here.",
-      parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 30." }, top_n: { type: "integer", description: "Pages to return, max 15. Default 8." } } },
+      parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 30." }, top_n: { type: "integer", description: "Pages to return, max 15. Default 8." }, order_by: { type: "string", enum: ["spend", "ads", "purchases", "roas"], description: "What to rank the pages by. Default spend." } } },
     },
   },
   {
@@ -813,29 +813,36 @@ async function runToolInner(name, args, ctx) {
   }
   if (name === "get_landing_pages") {
     const period = periodOf({ last_n_days: a.last_n_days || 30 }, ctx.today, "a");
-    const adRows = (await insightRows(ctx, "ad", period, { keys: ["spend", "purchases", "revenue"] })).slice(0, 200);
+    const adRows = await insightRows(ctx, "ad", period, { keys: ["spend", "purchases", "revenue"], topBySpend: 200 });
     const rows = adRows.map((raw) => { const m = deriveRowMetrics(raw, ["spend", "purchases", "revenue"], []); return { id: raw.ad_id, spend: Number(m.spend) || 0, purchases: Number(m.purchases) || 0, revenue: Number(m.revenue) || 0 }; }).sort((x, y) => y.spend - x.spend).slice(0, 120);
     let details = {};
     try { details = await fetchAdDetails(rows.map((r) => r.id), ctx.token); } catch { /* landing pages stay unresolved */ }
     let postUrls = {};
     try { postUrls = await fetchPostLandingUrls([...new Set(Object.values(details).map((d) => d.postId).filter(Boolean))], ctx.token); } catch { /* soft fail */ }
     const byUrl = new Map();
+    let catalogAds = 0; let unresolvedAds = 0; let tracedSpend = 0;
+    const totalSpend = rows.reduce((t, r) => t + r.spend, 0);
     for (const r of rows) {
       const d = details[r.id];
-      if (d?.creativeType === "Catalog") continue;
+      if (d?.creativeType === "Catalog") { catalogAds += 1; continue; }
       const raw = d?.landingUrl || (d?.postId ? postUrls[d.postId] : null);
-      if (!raw) continue;
+      if (!raw) { unresolvedAds += 1; continue; }
+      tracedSpend += r.spend;
       let clean = raw; try { const u = new URL(raw); clean = `${u.origin}${u.pathname}`.replace(/\/+$/, "") || u.origin; } catch { /* keep as is */ }
       if (!byUrl.has(clean)) byUrl.set(clean, { url: clean, label: extractLandingPageLabel(clean), ads: 0, spend: 0, purchases: 0, revenue: 0 });
       const g = byUrl.get(clean); g.ads += 1; g.spend += r.spend; g.purchases += r.purchases; g.revenue += r.revenue;
     }
-    const pages = [...byUrl.values()].sort((x, y) => y.spend - x.spend).slice(0, Math.min(Math.max(Number(a.top_n) || 8, 1), 15)).map((g) => ({ ...g, spend: round(g.spend), revenue: round(g.revenue), roas: g.spend > 0 ? round(g.revenue / g.spend) : null }));
+    const orderBy = ["spend", "ads", "purchases", "roas"].includes(a.order_by) ? a.order_by : "spend";
+    const keyOf = (g) => (orderBy === "roas" ? (g.spend >= 0.02 * tracedSpend && g.spend > 0 ? g.revenue / g.spend : -1) : g[orderBy]);
+    const pages = [...byUrl.values()].sort((x, y) => keyOf(y) - keyOf(x) || y.spend - x.spend).slice(0, Math.min(Math.max(Number(a.top_n) || 8, 1), 15)).map((g) => ({ ...g, spend: round(g.spend), revenue: round(g.revenue), roas: g.spend > 0 ? round(g.revenue / g.spend) : null, share_of_traced_spend_pct: tracedSpend > 0 ? round((g.spend / tracedSpend) * 100) : null }));
     ctx.found = pages.slice(0, 4).map((g) => `${g.url} (spend ${g.spend}, ROAS ${g.roas})`);
     for (const g of pages) { const h = hostOf(g.url); if (h) (ctx.allowedHosts ||= new Set()).add(h); }
     if (!pages.length) return { period, pages: [], note: "No landing page could be resolved from the ads (catalog or boosted-post ads, or none ran). Ask the person for their website address.", visuals: [], visual_ids: [] };
     const cur = ctx.currency;
     const id = addVisual(ctx, dataTable(`Pages the ads send traffic to, ${period.since} to ${period.until}`, [{ key: "page", label: "Page" }, { key: "ads", label: "Ads", align: "right" }, { key: "spend", label: "Spend", align: "right" }, { key: "purchases", label: "Purchases", align: "right" }, { key: "roas", label: "ROAS", align: "right" }], pages.map((g) => ({ page: g.url.replace(/^https?:\/\//, "").slice(0, 70), ads: String(g.ads), spend: fmt("money", g.spend, cur), purchases: fmt("num", g.purchases), roas: fmt("x", g.roas) }))), "Table of the pages the ads send traffic to, with spend and ROAS");
-    return { period, pages, visuals: takeListed(ctx), visual_ids: [id] };
+    const orderLabel = { spend: "spend", ads: "number of ads", purchases: "purchases", roas: "ROAS" }[orderBy];
+    const barId = addVisual(ctx, barList(`Pages ranked by ${orderLabel}, ${period.since} to ${period.until}`, pages.slice(0, 10).map((g) => ({ label: g.label || g.url.replace(/^https?:\/\//, ""), value: Number(orderBy === "ads" ? g.ads : orderBy === "purchases" ? g.purchases : orderBy === "roas" ? g.roas : g.spend) || 0, text: orderBy === "ads" ? `${g.ads} ads` : orderBy === "purchases" ? fmt("num", g.purchases) : orderBy === "roas" ? fmt("x", g.roas) : fmt("money", g.spend, cur) })), { note: `${Math.round(totalSpend > 0 ? (tracedSpend / totalSpend) * 100 : 0)}% of the ads' spend could be traced to a page.` }), `Ranking of the pages by ${orderLabel}`);
+    return { period, order_by: orderBy, pages, coverage: { ads_read: rows.length, catalog_ads_without_a_single_page: catalogAds, ads_whose_page_could_not_be_resolved: unresolvedAds, spend_traced_to_a_page_pct: totalSpend > 0 ? Math.round((tracedSpend / totalSpend) * 100) : null }, visuals: takeListed(ctx), visual_ids: [barId, id] };
   }
   if (name === "read_landing_page") { assertAllowedUrl(ctx, a.url); return readPage(a.url); }
   if (name === "review_page_visually") {

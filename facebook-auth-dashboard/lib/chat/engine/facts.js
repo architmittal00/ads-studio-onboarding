@@ -77,3 +77,23 @@ export function factsForAccount(r, currency) {
   c.add("account spend in the period", r.spend ? fmt("money", r.spend, currency) : null);
   return c.list;
 }
+
+/** Facts of the pages the ads send traffic to (the get_landing_pages result). */
+export function factsForLanding(r, currency) {
+  const c = collector();
+  if (!r) return c.list;
+  c.add("ads read (the biggest spenders)", r.coverage?.ads_read);
+  c.add("share of the ads' spend that could be traced to a page", r.coverage?.spend_traced_to_a_page_pct !== null && r.coverage?.spend_traced_to_a_page_pct !== undefined ? `${r.coverage.spend_traced_to_a_page_pct}%` : null);
+  c.add("catalog ads (they have no single page)", r.coverage?.catalog_ads_without_a_single_page);
+  c.add("ads whose page could not be found", r.coverage?.ads_whose_page_could_not_be_resolved);
+  (r.pages || []).slice(0, 6).forEach((g, i) => {
+    const n = `#${i + 1} ${g.label || g.url}`;
+    c.add(`${n}: address`, g.url);
+    c.add(`${n}: ads sending traffic`, g.ads);
+    c.add(`${n}: spend`, fmt("money", g.spend, currency));
+    c.add(`${n}: share of the traced spend`, g.share_of_traced_spend_pct !== null && g.share_of_traced_spend_pct !== undefined ? `${g.share_of_traced_spend_pct}%` : null);
+    c.add(`${n}: purchases`, fmt("num", g.purchases));
+    c.add(`${n}: ROAS`, g.roas ? fmt("x", g.roas) : null);
+  });
+  return c.list;
+}

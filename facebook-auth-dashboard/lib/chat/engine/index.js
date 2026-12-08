@@ -14,7 +14,7 @@ import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
 import { bindFacts } from "./facts";
-import { accountScalarFrame, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { accountScalarFrame, landingFrameFromText, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -110,6 +110,9 @@ export async function runChatTurn(params) {
   // "What is the account-level blended cost per purchase and ROAS for 1-7 Dec?": the account's own number(s), not a ranking of campaigns.
   const acctFrame = !pending?.ask && !["site_audit", "explain_concept", "save_context", "take_action", "entity_followup"].includes(u.intent) ? accountScalarFrame(message, today, lastFrame) : null;
   if (acctFrame) { u.intent = "account_metrics"; u.slots = { ...u.slots, ...acctFrame }; }
+  // "Where do my ads land?": the PAGES the ads send people to (not the placements they appear in).
+  const landing = !pending?.ask && !acctFrame && !["site_audit", "explain_concept", "save_context", "take_action", "entity_followup"].includes(u.intent) ? landingFrameFromText(message, today) : null;
+  if (landing) { u.intent = "landing_pages"; u.slots = { ...u.slots, ...landing }; }
   act({ id: "understood", label: `Understood this as ${INTENT_LABEL[u.intent] || specFor(u.intent)?.label || "a question"}`, state: "done", ms: tUnderstand });
 
   const savedNow = await saveStated({ u, message, ctx, accountFacts, email, accountId });

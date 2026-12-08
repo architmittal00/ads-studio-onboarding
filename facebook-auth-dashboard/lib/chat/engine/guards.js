@@ -6,7 +6,7 @@ import { RANK_METRICS, canonicalMetric, metricById, ASK_PATTERNS, BREAKDOWN_METR
 
 // ── questions about WHEN or BY WHOM something happened (launched, created, paused, edited) need dates and events, not performance numbers ──
 export const EVENT_Q = /\b(when|what date|launch(ed|es|ing)?|created?|set up|started|paused?|turned (it )?(off|on)|switched (it )?(off|on)|edited|changed|who (made|did|changed|paused|edited|created|launched|turned))\b/i;
-const EVENT_EXEMPT = new Set(["site_audit", "explain_concept", "what_if", "lifecycle", "delivery_check", "why_changed", "save_context", "entity_decision", "entity_followup", "ranked_scope", "account_metrics"]);
+const EVENT_EXEMPT = new Set(["site_audit", "explain_concept", "what_if", "lifecycle", "delivery_check", "why_changed", "save_context", "entity_decision", "entity_followup", "ranked_scope", "account_metrics", "landing_pages"]);
 /** Entities (ad sets, campaigns, ads) created inside a window of dates, newest first. Each needs `created` as YYYY-MM-DD. */
 export function createdIn(items, since, until) {
   return items.filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(String(e.created || "")) && (!since || e.created >= since) && (!until || e.created <= until)).sort((a, b) => String(b.created).localeCompare(String(a.created)));
@@ -311,6 +311,24 @@ export function periodArgs(slots, dflt = 7) {
     if (until) return { since: slots.since, until };
   }
   return { last_n_days: slots?.last_n_days || dflt };
+}
+
+// ── "Where do my ads land?": the pages (URLs) the ads send people to, not the placements they show in ──
+const LAND_RE = /\bland(s|ed|ing)?\b|\burls?\b|\blanding ?pages?\b|\bdestination (urls?|pages?)\b|\b(send|sends|sending|drive|drives|driving|take|takes|taking|lead|leads|leading) (people|traffic|visitors|clicks|users|them) to\b|\bwhich (pages?|urls?|links?) (do |does )?(my |the )?ads\b|\bwhere (do|does) (my |the )?(most |top )?(ads?|campaigns?) (go|lead|point|link|send)\b/i;
+const PLACEMENT_RE = /\b(placements?|reels|stories|feed|instagram|facebook|whatsapp|audience network|threads|messenger|show up|shown|appear|served)\b/i;
+/**
+ * A question about the PAGES the ads send traffic to. null for placement questions ("where do my ads show"), website audits and explanations.
+ * -> { orderBy: "spend" | "ads" | "purchases" | "roas", last_n_days, since, until }
+ */
+export function landingFrameFromText(question, today) {
+  const q = String(question || "");
+  if (!LAND_RE.test(q)) return null;
+  if (!/\b(ads?|campaigns?|creatives?|traffic)\b/i.test(q) && !/\blanding ?pages?\b|\burls?\b|\bdestination\b/i.test(q)) return null;
+  if (/\b(why|should|mean|means|explain|audit|review|improve|optimi[sz]e|fix|redesign)\b/i.test(q)) return null;
+  if (PLACEMENT_RE.test(q) && !/\blanding ?pages?\b|\burls?\b|\bdestination\b/i.test(q)) return null;
+  const orderBy = /\b(most ads|number of ads|how many ads|most of my ads|majority of (my )?ads|most campaigns)\b/i.test(q) ? "ads" : /\b(roas|return on|best (return|converting)|convert(s|ing)? (best|most))\b/i.test(q) ? "roas" : /\b(purchases?|sales|orders)\b/i.test(q) ? "purchases" : "spend";
+  const d = datesFromText(q, today);
+  return { orderBy, since: d?.since || null, until: d?.until || null, last_n_days: d ? null : periodFromText(q) };
 }
 
 // ── context: does this question CONTINUE the last topic or SWITCH to another? Earlier context is carried only into a continuation. ──
