@@ -9,7 +9,7 @@ import { detectBreak } from "../visuals";
 import { Cancelled } from "../llm";
 import { describe } from "./describe";
 import { planQueries } from "./plan";
-import { CART_LEAK_Q, DEFAULT_SHIFT_PCT, EVENT_Q, entityColumns, coverageOf, fitEvidence, matchEntities, scenarioMove, takeCount } from "./guards";
+import { CART_LEAK_Q, DEFAULT_SHIFT_PCT, EVENT_Q, entityColumns, coverageOf, fitEvidence, matchEntities, periodArgs, scenarioMove, takeCount } from "./guards";
 
 // Step 2 of a turn: a CODED workflow per intent. The fixed list of data steps runs in code (in parallel where it can); the model never
 // chooses tools here. Each workflow returns an evidence bundle for the writer, or { ask } when a required input is missing.
@@ -384,7 +384,7 @@ async function lookup(run, { emit }) {
   if (plain && RANK_METRICS.includes(s.metric)) {
     // A plain ranking is a result set: ranked in code against the whole account's own figure, small items left out and counted, chart and table drawn from it.
     const bottom = s.order === "bottom";
-    const r = await call(run, "The ranking asked for", "rank_entities", { level: s.level, metric: s.metric, order: bottom ? "asc" : "desc", top_n: Math.min(Math.max(s.top_n || 1, 5), 25), last_n_days: s.last_n_days || 7 });
+    const r = await call(run, "The ranking asked for", "rank_entities", { level: s.level, metric: s.metric, order: bottom ? "asc" : "desc", top_n: Math.min(Math.max(s.top_n || 1, 5), 25), ...periodArgs(s, 7) });
     if (r) {
       run.facts = factsForRanking(r, run.ctx.currency);
       run.computed.ranking = { level: r.level, metric: r.metric, order: r.order, baseline_for_whole_account: r.baseline, volume_rule: r.floor, items_listed: r.rows_in_scope, items_left_out_for_low_volume: r.left_out_small, period: r.period, listed_items_cover_pct_of_account_spend: r.listed_items_cover_pct_of_scope_spend };
@@ -394,7 +394,7 @@ async function lookup(run, { emit }) {
     emit(0); emit(1);
     return;
   }
-  const r = await call(run, "The ranking asked for", "get_performance", { level: s.level, last_n_days: s.last_n_days || 7, breakdown: s.breakdown, sort_by: s.metric, top_n: s.order === "bottom" ? 25 : Math.max(s.top_n || 1, 5) });
+  const r = await call(run, "The ranking asked for", "get_performance", { level: s.level, ...periodArgs(s, 7), breakdown: s.breakdown, sort_by: s.metric, top_n: s.order === "bottom" ? 25 : Math.max(s.top_n || 1, 5) });
   if (s.order !== "bottom" && (s.top_n || 1) < 5) run.notes.push(`The person asked for the top ${s.top_n || 1}: answer with that one first, the other rows are there for context.`);
   emit(0);
   if (r?.rows && s.order === "bottom") {
