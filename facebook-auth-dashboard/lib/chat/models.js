@@ -8,10 +8,11 @@ export const CHAT_MODEL = {
 
 // Writes the final answer from the evidence (one narrow call). Open-weight only. Defaults to the main model; env CHAT_WRITER_MODEL_ID
 // lets a different open model be tried without code changes.
+// Default DeepSeek V4.1 Flash: the first live runs showed Qwen3-235B needing over two minutes to write a long answer from the evidence.
 export const WRITER_MODEL = {
-  id: process.env.CHAT_WRITER_MODEL_ID || CHAT_MODEL.id,
-  in: Number(process.env.CHAT_WRITER_IN_PER_M) || CHAT_MODEL.in,
-  out: Number(process.env.CHAT_WRITER_OUT_PER_M) || CHAT_MODEL.out,
+  id: process.env.CHAT_WRITER_MODEL_ID || "deepseek/deepseek-v4.1-flash",
+  in: Number(process.env.CHAT_WRITER_IN_PER_M) || 0.05,
+  out: Number(process.env.CHAT_WRITER_OUT_PER_M) || 0.48,
 };
 
 // Used only when the main model comes back with no text. Override with env CHAT_FALLBACK_MODEL_ID.

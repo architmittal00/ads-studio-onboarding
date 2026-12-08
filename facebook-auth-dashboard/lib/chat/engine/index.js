@@ -1,6 +1,6 @@
 import { runTurn } from "../agent";
 import { Cancelled, bill, chat, parseJson, textOf } from "../llm";
-import { CHAT_MODEL, FALLBACK_MODEL, WRITER_MODEL } from "../models";
+import { CHAT_MODEL, WRITER_MODEL } from "../models";
 import { REFUSAL, ON_TOPIC } from "../router";
 import { accountMeta, hostOf, todayIn, urlsIn } from "../tools";
 import { cleanFactValue, FACT_KEYS } from "../accountContext";
@@ -57,8 +57,10 @@ export async function runChatTurn(params) {
 
   onStatus("Understanding your question…");
   const tail = history.slice(-4).map((h) => `${h.role}: ${h.content.slice(0, 300)}`).join("\n");
+  let mark = Date.now();
   const u = await understand({ message, today, tail, pending, signal, bill: (json) => bill(usage, json, CHAT_MODEL) });
   stopCheck();
+  const tUnderstand = Date.now() - mark;
   if (u.offTopic && !ON_TOPIC.test(message)) return reply(REFUSAL, { refused: true });
 
   const savedNow = await saveStated({ u, message, ctx, accountFacts, email, accountId });
@@ -81,7 +83,9 @@ export async function runChatTurn(params) {
   const run = { ctx, trace: [], items: [], computed: {}, gaps: [], notes: [], facts: accountFacts, slots: u.slots, events: u.events };
   const emit = (i) => { onStep(Math.min(i + 1, wf.plan.length - 1)); onStatus(wf.plan[Math.min(i + 1, wf.plan.length - 1)] + "…"); stopCheck(); };
   onStatus(wf.plan[0] + "…");
+  mark = Date.now();
   const res = await wf.run(run, { emit });
+  const tWorkflow = Date.now() - mark;
   stopCheck();
 
   if (res?.ask) {
@@ -92,11 +96,14 @@ export async function runChatTurn(params) {
   onStatus("Writing up the answer…");
   const known = () => `${ctx.seen}\n${userText}\n${accountFacts.map((f) => f.value).join("\n")}`;
   const writeOnce = (feedback) => write({ meta, today, facts: accountFacts, question: message, intent: u.intent, slots: u.slots, run, history, signal, feedback, bill: (json, model) => bill(usage, json, model || WRITER_MODEL) });
+  mark = Date.now();
   let w = await writeOnce();
+  const tWrite = Date.now() - mark;
   stopCheck();
+  mark = Date.now();
   let answer = w.text;
   let failed = false;
-  const debug = [];
+  const checks = [];
 
   // Check 1: does it answer the question that was asked? (a tiny yes/no call; one rewrite if not)
   if (answer) {
@@ -108,7 +115,7 @@ export async function runChatTurn(params) {
       bill(usage, json, CHAT_MODEL);
       const verdict = parseJson(textOf(json.choices?.[0]?.message));
       if (verdict && verdict.addresses === false) {
-        debug.push({ check: "relevance", reason: String(verdict.reason || "").slice(0, 160) });
+        checks.push({ check: "relevance", reason: String(verdict.reason || "").slice(0, 160) });
         const w2 = await writeOnce(String(verdict.reason || "it did not address the question"));
         if (w2.text) answer = w2.text;
       }
@@ -128,5 +135,5 @@ export async function runChatTurn(params) {
 
   const report = failed ? { blocks: [{ type: "markdown", text: answer }], followups: [] } : parseReport(answer, ctx.visuals);
   const memo = [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", ctx.reviewed?.length ? `pages reviewed with screenshots: ${[...new Set(ctx.reviewed)].join(", ")}` : "", run.notes.find((n) => n.startsWith("Website under review")) || "", savedNow.length ? `saved to the account context: ${savedNow.join("; ")}` : ""].filter(Boolean).join(" | ");
-  return { memo, answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model === FALLBACK_MODEL.id ? "backup-model" : undefined, debug: debug.length ? debug : undefined, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
+  return { memo, answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
 }

@@ -75,7 +75,7 @@ export async function understand({ message, today, tail = "", pending = null, si
     `Message: ${String(message).slice(0, 1500)}`,
   ].filter(Boolean).join("\n\n");
   try {
-    const json = await chat({ messages: [{ role: "system", content: PROMPT(today) }, { role: "user", content: context }], model: CHAT_MODEL.id, maxTokens: 600, signal, timeoutMs: 30000 });
+    const json = await chat({ messages: [{ role: "system", content: PROMPT(today) }, { role: "user", content: context }], model: CHAT_MODEL.id, maxTokens: 600, signal, timeoutMs: 30000, fast: true });
     bill?.(json);
     const out = parseJson(textOf(json.choices?.[0]?.message)) || {};
     const intent = INTENTS[out.intent] ? out.intent : "explore";

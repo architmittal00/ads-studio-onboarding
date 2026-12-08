@@ -10,14 +10,14 @@ export const textOf = (msg) => {
   return "";
 };
 
-export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, temperature = 0.2, signal, timeoutMs = 90000 }) {
+export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, temperature = 0.2, signal, timeoutMs = 90000, fast = false }) {
   let res; let text;
   try {
     res = await fetch(`${(process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "")}/chat/completions`, {
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "HTTP-Referer": process.env.APP_URL || "http://localhost", "X-Title": "Sentinel chat" },
-      body: JSON.stringify({ model, messages, temperature, max_tokens: maxTokens, usage: { include: true }, provider: { data_collection: "deny" } }),
+      body: JSON.stringify({ model, messages, temperature, max_tokens: maxTokens, usage: { include: true }, provider: { data_collection: "deny", ...(fast ? { sort: "throughput" } : {}) } }),
     });
     text = await res.text();
   } catch (e) {

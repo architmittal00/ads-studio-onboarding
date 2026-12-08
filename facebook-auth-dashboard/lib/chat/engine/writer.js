@@ -1,5 +1,5 @@
 import { Cancelled, chat, textOf } from "../llm";
-import { WRITER_MODEL, FALLBACK_MODEL } from "../models";
+import { CHAT_MODEL, FALLBACK_MODEL, WRITER_MODEL } from "../models";
 import { contextForPrompt } from "../accountContext";
 
 // Step 3 of a turn: ONE narrow call. The writer gets the question, what we know about the account, and the evidence the workflow
@@ -59,9 +59,10 @@ export async function write({ meta, today, facts, question, intent, slots, run, 
     ...history.slice(-4).map(({ role, content }) => ({ role, content })),
     { role: "user", content: `${evidenceMessage({ question, intent, slots, run })}${feedback ? `\n\nYour previous answer was rejected: ${feedback} Answer the question exactly as asked.` : ""}` },
   ];
-  for (const model of [WRITER_MODEL, FALLBACK_MODEL]) {
+  const chain = [WRITER_MODEL, WRITER_MODEL.id === CHAT_MODEL.id ? FALLBACK_MODEL : CHAT_MODEL];
+  for (const model of chain) {
     try {
-      const json = await chat({ messages, model: model.id, maxTokens: 6000, temperature: 0.3, signal, timeoutMs: 120000 });
+      const json = await chat({ messages, model: model.id, maxTokens: 4500, temperature: 0.3, signal, timeoutMs: 80000, fast: true });
       bill?.(json, model);
       const text = textOf(json.choices?.[0]?.message);
       if (text) return { text, model: model.id, messages };
