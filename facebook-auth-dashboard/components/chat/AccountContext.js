@@ -4,9 +4,9 @@ import styles from "@/styles/Chat.module.css";
 
 // The shared context for one ad account: what the team has told Sentinel (website, what you sell, offers, site changes…). Everyone who
 // uses the account sees and can fix it; the analyst reads it before answering and stops asking things that are already here.
-export default function AccountContext({ accountId, accountName, onClose, onChange }) {
-  const [facts, setFacts] = useState(null);
-  const [keys, setKeys] = useState([]);
+export default function AccountContext({ accountId, accountName, initial, onClose, onChange }) {
+  const [facts, setFacts] = useState(initial?.facts || null);
+  const [keys, setKeys] = useState(initial?.keys || []);
   const [error, setError] = useState("");
   const [key, setKey] = useState("website");
   const [value, setValue] = useState("");

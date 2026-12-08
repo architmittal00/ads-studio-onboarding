@@ -14,9 +14,14 @@ function db() {
   return (client ||= neon(url));
 }
 
+// One round trip when the schema is already there (the normal case on every cold start); otherwise the tables are created side by side,
+// then their indexes side by side. (It used to run 18 statements one after another: 1-2 seconds before the first answer.)
 async function ensureTables(sql) {
   tablesReady ||= (async () => {
-    await sql`create table if not exists chat_threads (
+    const [have] = await sql`select to_regclass('public.chat_threads') is not null and to_regclass('public.chat_messages') is not null and to_regclass('public.chat_usage') is not null and to_regclass('public.chat_images') is not null and to_regclass('public.chat_runs') is not null and to_regclass('public.chat_account_facts') is not null as all_there`;
+    if (have?.all_there) return;
+    await Promise.all([
+      sql`create table if not exists chat_threads (
       id text primary key,
       google_email text not null,
       account_id text not null,
@@ -24,18 +29,16 @@ async function ensureTables(sql) {
       title text not null,
       created_at timestamptz not null default now(),
       updated_at timestamptz not null default now()
-    )`;
-    await sql`create index if not exists chat_threads_owner_idx on chat_threads (google_email, updated_at desc)`;
-    await sql`create table if not exists chat_messages (
+    )`,
+      sql`create table if not exists chat_messages (
       id bigserial primary key,
       thread_id text not null,
       role text not null,
       content text not null,
       meta jsonb,
       created_at timestamptz not null default now()
-    )`;
-    await sql`create index if not exists chat_messages_thread_idx on chat_messages (thread_id, id)`;
-    await sql`create table if not exists chat_usage (
+    )`,
+      sql`create table if not exists chat_usage (
       id bigserial primary key,
       google_email text not null,
       thread_id text,
@@ -44,16 +47,16 @@ async function ensureTables(sql) {
       prompt_tokens integer not null default 0,
       completion_tokens integer not null default 0,
       created_at timestamptz not null default now()
-    )`;
-    await sql`create table if not exists chat_images (
+    )`,
+      sql`create table if not exists chat_images (
       id text primary key,
       google_email text not null,
       thread_id text,
       mime text not null,
       data bytea not null,
       created_at timestamptz not null default now()
-    )`;
-    await sql`create table if not exists chat_runs (
+    )`,
+      sql`create table if not exists chat_runs (
       id text primary key,
       thread_id text not null,
       google_email text not null,
@@ -64,10 +67,8 @@ async function ensureTables(sql) {
       stop_requested boolean not null default false,
       started_at timestamptz not null default now(),
       updated_at timestamptz not null default now()
-    )`;
-    await sql`create unique index if not exists chat_runs_one_running on chat_runs (thread_id) where status = 'running'`;
-    await sql`create index if not exists chat_runs_owner_idx on chat_runs (google_email, status)`;
-    await sql`create table if not exists chat_account_facts (
+    )`,
+      sql`create table if not exists chat_account_facts (
       id bigserial primary key,
       account_id text not null,
       fact_key text not null,
@@ -77,9 +78,16 @@ async function ensureTables(sql) {
       source text not null default 'person',
       created_at timestamptz not null default now(),
       updated_at timestamptz not null default now()
-    )`;
-    await sql`create index if not exists chat_account_facts_acct_idx on chat_account_facts (account_id, fact_key)`;
-    await sql`create index if not exists chat_usage_owner_idx on chat_usage (google_email, created_at desc)`;
+    )`,
+    ]);
+    await Promise.all([
+      sql`create index if not exists chat_threads_owner_idx on chat_threads (google_email, updated_at desc)`,
+      sql`create index if not exists chat_messages_thread_idx on chat_messages (thread_id, id)`,
+      sql`create unique index if not exists chat_runs_one_running on chat_runs (thread_id) where status = 'running'`,
+      sql`create index if not exists chat_runs_owner_idx on chat_runs (google_email, status)`,
+      sql`create index if not exists chat_account_facts_acct_idx on chat_account_facts (account_id, fact_key)`,
+      sql`create index if not exists chat_usage_owner_idx on chat_usage (google_email, created_at desc)`,
+    ]);
   })();
   try { await tablesReady; } catch (err) { tablesReady = null; throw err; }
 }
