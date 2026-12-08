@@ -27,6 +27,8 @@ export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, 
     const noReasoning = fast && process.env.CHAT_REASONING !== "on";
     let got = await send(!noReasoning);
     if (noReasoning && !got.r.ok && /reasoning/i.test(got.t)) got = await send(true);
+    // A busy provider (429 / 502 / 503 / 504) is tried once more after a short pause instead of failing the whole answer.
+    if (!got.r.ok && [429, 502, 503, 504].includes(got.r.status)) { await new Promise((r) => setTimeout(r, 1200)); got = await send(!noReasoning); }
     res = got.r; text = got.t;
   } catch (e) {
     if (signal?.aborted) throw new Cancelled();
