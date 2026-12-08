@@ -1,5 +1,5 @@
 import { cleanDo, entityRegistry, resolveId, specFromModel } from "./actions";
-import { CART_LEAK_Q, rankCartCohorts, EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
+import { CART_LEAK_Q, nameHas, rankCartCohorts, EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
 import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric } from "./engine/understand";
 import { buildGist } from "./engine/gist";
@@ -116,6 +116,10 @@ export const CHECKS = [
   { name: "the executor refuses a spec without an id, a bad id or a 90% jump", run: () => (cleanDo({ kind: "pause", level: "ad", id: "abc", name: "x" })?.id === null && cleanDo({ kind: "budget", level: "adset", id: "1234567", pct: 90 }) === null && cleanDo({ kind: "budget", level: "adset", id: "1234567", pct: 0 }) === null ? null : "accepted") },
   { name: "a name in the evidence resolves to its id; a duplicated or unknown name does not", run: () => { const reg = entityRegistry([{ name: "get_performance", args: { level: "adset" }, data: { rows: [{ id: "111111", name: "AAA | june 26" }, { id: "222222", name: "TOF" }, { id: "333333", name: "TOF" }] } }]); return resolveId(reg, "adset", "aaa | june 26") === "111111" && resolveId(reg, "adset", "TOF") === null && resolveId(reg, "campaign", "AAA | june 26") === null ? null : "wrong"; } },
   { name: "a cart-leak ad set cohort resolves by its name without the campaign suffix", run: () => { const reg = entityRegistry([{ name: "get_cart_leak", data: { worst_overall: [{ kind: "adset", id: "444444", name: "22/9/26 | TOF (in SR1201_LAL)" }] } }]); return resolveId(reg, "adset", "22/9/26 | TOF") === "444444" ? null : bag(reg); } },
+  // ── "pause the Interest ABO 3 NOV campaign" found nothing: the name has underscores ──
+  { name: "words typed with spaces match a name written with underscores", run: () => (nameHas("SR1201_StudioBagru_Apparel_2026_Sales_AO_India_CPP_Interest_ABO_3_NOV_2026", "Interest ABO 3 NOV") ? null : "no match") },
+  { name: "a word that is not in the name does not match", run: () => (nameHas("SR1201_StudioBagru_Interest_ABO_3_NOV_2026", "Interest CBO 3 NOV") || nameHas("AAA | june 26", "july") ? "matched" : null) },
+  { name: "an empty filter matches everything", run: () => (nameHas("anything", "") && nameHas("anything", undefined) ? null : "no match") },
 ];
 
 export function runChecks() {
