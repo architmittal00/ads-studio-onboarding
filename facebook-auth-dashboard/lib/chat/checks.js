@@ -1,4 +1,4 @@
-import { EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
+import { EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
 import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric } from "./engine/understand";
 import { buildGist } from "./engine/gist";
@@ -93,6 +93,11 @@ export const CHECKS = [
   { name: "a stated percent is used as given", run: () => { const m = scenarioMove({ shift_pct: 25 }, 1000); return m?.defaulted === false && m.moved === 250 ? null : bag(m); } },
   { name: "a stated amount is capped at the source's spend", run: () => { const m = scenarioMove({ amount: 5000 }, 1000); return m?.defaulted === false && m.moved === 1000 ? null : bag(m); } },
   { name: "a source with no spend cannot be moved from", run: () => (scenarioMove({}, 0) === null ? null : "moved") },
+  // ── "Which of these five campaigns are CBO and which are ABO?" showed a seven-column table nobody asked for ──
+  { name: "a CBO / ABO question about listed items gets no table", run: () => (entityColumns("Which of these five campaigns are CBO and which are ABO?").length === 0 ? null : bag(entityColumns("Which of these five campaigns are CBO and which are ABO?"))) },
+  { name: "'which campaigns are these ad sets inside' gets the campaign column only", run: () => (bag(entityColumns("Which campaigns are these five ad sets sitting inside?")) === '["campaign"]' ? null : bag(entityColumns("Which campaigns are these five ad sets sitting inside?"))) },
+  { name: "asking for launch date and status adds just those columns", run: () => (bag(entityColumns("When were they launched and are they still active?")) === '["status","launched"]' ? null : bag(entityColumns("When were they launched and are they still active?"))) },
+  { name: "asking how they performed adds spend and ROAS", run: () => (bag(entityColumns("How did those perform?")) === '["spend","roas"]' ? null : bag(entityColumns("How did those perform?"))) },
 ];
 
 export function runChecks() {

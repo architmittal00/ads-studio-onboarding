@@ -5,7 +5,7 @@ import { detectBreak } from "../visuals";
 import { Cancelled } from "../llm";
 import { describe } from "./describe";
 import { planQueries } from "./plan";
-import { DEFAULT_SHIFT_PCT, EVENT_Q, coverageOf, fitEvidence, matchEntities, scenarioMove, takeCount } from "./guards";
+import { DEFAULT_SHIFT_PCT, EVENT_Q, entityColumns, coverageOf, fitEvidence, matchEntities, scenarioMove, takeCount } from "./guards";
 
 // Step 2 of a turn: a CODED workflow per intent. The fixed list of data steps runs in code (in parallel where it can); the model never
 // chooses tools here. Each workflow returns an evidence bundle for the writer, or { ask } when a required input is missing.
@@ -177,7 +177,10 @@ async function entityFollowup(run, { emit }) {
   const missing = these.filter((t) => !t.found).length;
   if (missing) run.gaps.push(`${missing} of the ${these.length} ${noun} could not be found in the account any more (deleted or renamed).`);
   const parentNoun = level === "ad" ? "Ad set" : "Campaign";
-  addVisual(run.ctx, dataTable(`The ${these.length} ${noun} you asked about`, [{ key: "n", label: "#" }, { key: "name", label: "Name" }, { key: "campaign", label: parentNoun }, { key: "status", label: "Status" }, { key: "launched", label: "Launched" }, { key: "spend", label: "Spend" }, { key: "roas", label: "ROAS" }], these.map((t) => ({ n: String(t.n), name: t.name, campaign: t.campaign || "not found", status: String(t.status || "").toLowerCase().replace(/_/g, " "), launched: t.launched || "", spend: t.spend != null ? fmt("money", t.spend, run.ctx.currency) : "", roas: t.roas != null ? fmt("x", t.roas) : "" })), `The same ${noun} as in the previous answer, in the same order${ids.length ? ", matched by id" : ""}. Performance: last ${n} days.`), `Table of the ${noun} the person is asking about`);
+  const wanted = entityColumns(run.question);
+  const COL = { campaign: { key: "campaign", label: parentNoun }, status: { key: "status", label: "Status" }, launched: { key: "launched", label: "Launched" }, spend: { key: "spend", label: "Spend" }, roas: { key: "roas", label: "ROAS" } };
+  // A table only for facts the question asks for (the written answer already covers "which are CBO / ABO"); never a fixed seven-column table.
+  if (wanted.length) addVisual(run.ctx, dataTable(`The ${these.length} ${noun} you asked about`, [{ key: "n", label: "#" }, { key: "name", label: "Name" }, ...wanted.map((k) => COL[k])], these.map((t) => ({ n: String(t.n), name: t.name, campaign: t.campaign || "not found", status: String(t.status || "").toLowerCase().replace(/_/g, " "), launched: t.launched || "", spend: t.spend != null ? fmt("money", t.spend, run.ctx.currency) : "", roas: t.roas != null ? fmt("x", t.roas) : "" })), `The same ${noun} as in the previous answer, in the same order${ids.length ? ", matched by id" : ""}.${wanted.includes("spend") ? ` Performance: last ${n} days.` : ""}`), `Table of the ${noun} the person is asking about`);
   run.notes.push(`The question is about EXACTLY these ${these.length} ${noun} from the previous answer (see computed these and parent_groups). Answer about them only, in their order: no other ${level === "campaign" ? "campaigns" : "campaigns or ad sets"} may appear. Two entries can share a name: they are different ${noun}, tell them apart by ${parentNoun.toLowerCase()} and never merge them.`);
   emit(2);
 }
