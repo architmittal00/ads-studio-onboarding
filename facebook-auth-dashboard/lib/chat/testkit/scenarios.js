@@ -1,6 +1,7 @@
 import { addDays } from "./fakeMeta";
 import { runConversation } from "./conversation";
 import { todayIn } from "../tools";
+import { buildHypothetical } from "./hypothetical";
 
 // Whole conversations, run through the real engine against the fake ad account. Each turn says what a person must be able to rely on: which skill answered, how big the
 // answer is, which period it covered, and that a follow-up keeps (or drops) the right context. Every conversation that went wrong live becomes a scenario here, with
@@ -162,9 +163,9 @@ export async function runScenarios({ only = null } = {}) {
   const today = todayIn("Asia/Kolkata");
   const c = { d: (n) => addDays(today, n), range: rangeText };
   const failures = []; let total = 0;
-  for (const sc of buildScenarios(c)) {
+  for (const sc of [...buildScenarios(c), ...buildHypothetical(c)]) {
     if (only && !sc.name.includes(only)) continue;
-    for (const mode of sc.modelDependent ? ["sloppy"] : ["sloppy", "blank", "wild"]) {
+    for (const mode of (sc.modelDependent ? ["sloppy"] : ["sloppy", "blank", "wild"]).filter((m) => !process.env.MODELS || process.env.MODELS.split(",").includes(m))) {
     let run;
     try { run = await runConversation({ turns: sc.turns.map((t) => t.q), today, script: MODELS[mode] }); } catch (e) { total += sc.turns.length; failures.push({ scenario: `${sc.name} [${mode} model]`, turn: "-", problem: `crashed: ${String(e?.stack || e).slice(0, 300)}` }); continue; }
     sc.turns.forEach((t, i) => {

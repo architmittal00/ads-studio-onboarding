@@ -208,6 +208,41 @@ export const TOOL_DEFS = [
   {
     type: "function",
     function: {
+      name: "get_metric_trend",
+      description: "How ONE metric moved over a period, for the whole account or for one campaign / ad set / ad: its value day by day or week by week, the first and last value, the change, and the best and worst point. Use it for 'how has my ROAS trended', 'show CTR day by day for campaign X'.",
+      parameters: {
+        type: "object",
+        properties: {
+          level: { type: "string", enum: ["account", "campaign", "adset", "ad"] },
+          id: { type: "string", description: "Numeric id (not for the account)." },
+          metric: { type: "string", enum: [...RANK_METRICS, "aov"] },
+          last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 30." }, since: { type: "string" }, until: { type: "string" },
+          bucket: { type: "string", enum: ["day", "week"], description: "Default week for periods over 14 days, else day." },
+        },
+        required: ["metric"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_entity_metrics",
+      description: "The numbers of ONE campaign, ad set or ad (given its id) for a period: each asked metric now, in the equal period before, and for the whole account in the same period (so it can be compared). Use it for 'how is campaign X doing', 'what is its CPA', 'how does it compare to the account'.",
+      parameters: {
+        type: "object",
+        properties: {
+          level: { type: "string", enum: ["campaign", "adset", "ad"] },
+          id: { type: "string", description: "Numeric id of the item." },
+          metrics: { type: "array", items: { type: "string", enum: [...RANK_METRICS, "aov"] }, description: "1-6 metrics." },
+          last_n_days: { type: "integer" }, since: { type: "string" }, until: { type: "string" },
+        },
+        required: ["level", "id", "metrics"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "get_account_metrics",
       description: "The whole ad account's own numbers for a period (ROAS, cost per purchase, spend, CTR, CPM, purchases, revenue, frequency, reach, impressions, AOV, cart-to-purchase rate), each with the equal period before it. Use it for 'what was my ROAS / cost per purchase / spend ... (for the account, last week, 1-7 Dec)'.",
       parameters: {
@@ -374,7 +409,7 @@ export const TOOL_DEFS = [
 
 // Tools whose charts can be re-run for another period right on the chart (no model call): the page posts the tool name and its
 // arguments back to /api/chat/widget with a new number of days.
-export const REFRESHABLE = new Set(["get_account_metrics", "rank_entities", "get_performance", "get_breakdown", "compare_periods", "get_funnel", "get_heatmap", "get_creatives"]);
+export const REFRESHABLE = new Set(["get_metric_trend", "get_entity_metrics", "get_account_metrics", "rank_entities", "get_performance", "get_breakdown", "compare_periods", "get_funnel", "get_heatmap", "get_creatives"]);
 // Which tool call a chart is being built for: several calls run side by side on one turn, so each gets its own view of the turn's context
 // (same shared list of visuals, its own list of "listed" charts and its own recipe) and addVisual stamps the recipe on the chart.
 export async function runTool(name, args, ctx) {
@@ -524,6 +559,48 @@ async function runToolInner(name, args, ctx) {
     const same = period.since === period.until;
     const id = addVisual(ctx, { type: "kpis", title: `${noun[0].toUpperCase()}${noun.slice(1)} that delivered, ${same ? period.since : `${period.since} to ${period.until}`}`, labels: [same ? period.since : `${period.since} to ${period.until}`, ""], items: [{ label: `${noun[0].toUpperCase()}${noun.slice(1)} with delivery`, value: fmt("num", live.length), prev: "–", delta_pct: null, good: null }, { label: "Spend", value: fmt("money", spend, ctx.currency), prev: "–", delta_pct: null, good: null }] }, `Count of ${noun} that delivered in the period`);
     return { mode: "delivered", level, period, delivered: live.length, spend: round(spend), definition: "an item counts when it had spend or impressions in the period", visuals: takeListed(ctx), visual_ids: [id] };
+  }
+  if (name === "get_metric_trend") {
+    const def = metricById(a.metric);
+    if (!def) throw new Error(`Cannot trend ${a.metric}`);
+    const level = ["campaign", "adset", "ad"].includes(a.level) && /^\d{5,}$/.test(String(a.id || "")) ? a.level : "account";
+    const period = periodOf({ last_n_days: a.last_n_days || 30, since: a.since, until: a.until }, ctx.today, "a");
+    const rows = await insightRows(ctx, level, period, { keys: FUNNEL_KEYS, daily: true, ...(level === "account" ? {} : { entityIds: [String(a.id)], allStatuses: true }) });
+    const byDay = new Map();
+    for (const r of rows) (byDay.get(r.date_start) || byDay.set(r.date_start, []).get(r.date_start)).push(r);
+    const days = [...byDay.keys()].sort();
+    if (days.length < 2) throw new Error("Not enough days with data to show a trend");
+    const bucket = a.bucket || (days.length > 14 ? "week" : "day");
+    const groups = [];
+    if (bucket === "week") for (let i = 0; i < days.length; i += 7) groups.push(days.slice(i, i + 7)); else for (const d of days) groups.push([d]);
+    const series = groups.map((g) => { const t = totalsOf(g.flatMap((d) => byDay.get(d)), FUNNEL_KEYS); const v = valueOf(def.id, t); return { x: bucket === "week" ? `${g[0]} to ${g[g.length - 1]}` : g[0], y: v === null ? null : Math.round(v * 100) / 100 }; }).filter((p) => p.y !== null);
+    if (series.length < 2) throw new Error("Not enough data to show a trend");
+    const first = series[0]; const last = series[series.length - 1];
+    const better = (x, y) => (def.dir === -1 ? x.y < y.y : x.y > y.y);
+    const best = series.reduce((m, p) => (better(p, m) ? p : m), series[0]); const worst = series.reduce((m, p) => (better(m, p) ? p : m), series[0]);
+    const id = addVisual(ctx, trend(`${def.label}${level === "account" ? "" : ` for ${a.name || "this item"}`}, ${bucket} by ${bucket}, ${period.since} to ${period.until}`, [{ name: def.label, key: def.id, fmt: def.kind, points: series.map((p) => ({ x: p.x.slice(0, 10), y: p.y })) }]), `${def.label} over the period`);
+    return { period, level, metric: def.id, bucket, points: series.length, first, last, change_pct: first.y ? Math.round(((last.y - first.y) / Math.abs(first.y)) * 1000) / 10 : null, best, worst, visuals: takeListed(ctx), visual_ids: [id] };
+  }
+  if (name === "get_entity_metrics") {
+    const level = ["campaign", "adset", "ad"].includes(a.level) ? a.level : "campaign";
+    if (!/^\d{5,}$/.test(String(a.id || ""))) throw new Error("No item to read");
+    const asked = (Array.isArray(a.metrics) ? a.metrics : []).map((m) => metricById(m)).filter(Boolean).slice(0, 6);
+    if (!asked.length) throw new Error("No metric to report");
+    const pa = periodOf({ last_n_days: a.last_n_days || 7, since: a.since, until: a.until }, ctx.today, "a");
+    const pb = periodOf({ last_n_days: a.last_n_days || 7, since: a.since, until: a.until }, ctx.today, "b");
+    const [A, B, ACC] = await Promise.all([
+      insightRows(ctx, level, pa, { keys: FUNNEL_KEYS, entityIds: [String(a.id)], allStatuses: true }),
+      insightRows(ctx, level, pb, { keys: FUNNEL_KEYS, entityIds: [String(a.id)], allStatuses: true }),
+      insightRows(ctx, "account", pa, { keys: FUNNEL_KEYS }),
+    ]);
+    if (!A.length) throw new Error("This item had no delivery in the period");
+    const tA = totalsOf(A, FUNNEL_KEYS); const tB = B.length ? totalsOf(B, FUNNEL_KEYS) : null; const tAcc = totalsOf(ACC, FUNNEL_KEYS);
+    const r2 = (v) => (v === null || v === undefined ? null : Math.round(v * 100) / 100);
+    const metrics = asked.map((m) => { const now = r2(valueOf(m.id, tA)); const before = tB ? r2(valueOf(m.id, tB)) : null; const account = r2(valueOf(m.id, tAcc)); return { id: m.id, label: m.label, now, before, change_pct: now !== null && before ? Math.round(((now - before) / Math.abs(before)) * 1000) / 10 : null, account, vs_account_pct: now !== null && account ? Math.round(((now - account) / Math.abs(account)) * 1000) / 10 : null }; });
+    const spec = Object.fromEntries(asked.map((m) => [m.id, [m.label, m.kind, m.dir === -1]]));
+    const va = Object.fromEntries(asked.map((m) => [m.id, valueOf(m.id, tA)])); const vb = Object.fromEntries(asked.map((m) => [m.id, tB ? valueOf(m.id, tB) : null]));
+    const id = addVisual(ctx, kpiCompare(`${a.name || "This item"}, ${pa.since} to ${pa.until} against ${pb.since} to ${pb.until}`, va, vb, ctx.currency, [`${pa.since} to ${pa.until}`, `${pb.since} to ${pb.until}`], spec), "Tiles with the item's numbers for the period and the change against the period before");
+    return { period: pa, previous_period: pb, level, id: String(a.id), metrics, visuals: takeListed(ctx), visual_ids: [id] };
   }
   if (name === "get_account_metrics") {
     const asked = (Array.isArray(a.metrics) ? a.metrics : []).map((m) => metricById(m)).filter(Boolean).slice(0, 4);
