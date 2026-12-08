@@ -60,7 +60,7 @@ const CONTINUES = /^\s*(and|also|what about|how about|same|now|then|ok(ay)?|comp
 const PERIOD_NAMED = /\b(last|past|previous|this|next)\s+(\d+\s+)?(day|week|month|year)s?\b|\b\d+\s*(day|week|month)s?\b|\b(today|yesterday|since|after|before|between|until|till)\b|\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b|\bq[1-4]\b/i;
 const LEVEL_NAMED = /\b(campaigns?|ad ?sets?|ads)\b/i;
 const DIMENSION_NAMED = /\b(device|iphone|android|ipad|desktop|mobile|age|gender|placement|region|country|state)s?\b/i;
-const FRAME_INTENTS = new Set(["delivery_check", "lifecycle", "why_changed", "account_health", "funnel_diagnosis", "performance_lookup", "breakdown_analysis", "segment_trend", "creative_review", "budget_advice", "explore"]);
+const FRAME_INTENTS = new Set(["delivery_check", "lifecycle", "why_changed", "account_health", "funnel_diagnosis", "performance_lookup", "breakdown_analysis", "segment_trend", "creative_review", "budget_advice", "explore", "account_metrics", "ranked_scope", "entity_decision"]);
 const METRIC_OK = { why_changed: WHY_METRICS, performance_lookup: LOOKUP_METRICS, breakdown_analysis: BREAKDOWN_METRICS, segment_trend: TREND_METRICS };
 const toKey = (m) => (m === "cpa" ? "cost_per_purchase" : m);
 /** What this answer was about, remembered for the next question: its intent and the period, metric, level and cut it used. null when it was not a data answer. */
@@ -302,6 +302,15 @@ export function rankCartCohorts(cohorts, account, { minCarts = 30, minShare = 0.
   const withRate = cohorts.filter((c) => c.carts > 0).map((c) => ({ ...c, rate_pct: Math.round((c.purchases / c.carts) * 1000) / 10, gap_pp: Math.round((c.purchases / c.carts - rate) * 1000) / 10, excess_abandoned: Math.round(c.carts * rate - c.purchases), carts_per_purchase: c.purchases > 0 ? Math.round((c.carts / c.purchases) * 10) / 10 : null }));
   const eligible = withRate.filter((c) => c.carts >= floor);
   return { account_rate_pct: Math.round(rate * 1000) / 10, ranked: eligible.sort((a, b) => b.excess_abandoned - a.excess_abandoned), small_left_out: withRate.length - eligible.length };
+}
+
+/** The tool arguments for the period a skill works on: the dates it was given (written, or carried from the last answer) or its number of days. */
+export function periodArgs(slots, dflt = 7) {
+  if (slots?.since && /^\d{4}-\d{2}-\d{2}$/.test(String(slots.since))) {
+    const until = /^\d{4}-\d{2}-\d{2}$/.test(String(slots.until || "")) && slots.until >= slots.since ? slots.until : null;
+    if (until) return { since: slots.since, until };
+  }
+  return { last_n_days: slots?.last_n_days || dflt };
 }
 
 // ── context: does this question CONTINUE the last topic or SWITCH to another? Earlier context is carried only into a continuation. ──

@@ -2,7 +2,7 @@ import { Cancelled, chatJson } from "../llm";
 import { CHAT_MODEL } from "../models";
 import { FACT_KEY_IDS } from "../accountContext";
 import { lookupFromText, metricsAsked, routeOverride } from "./guards";
-import { BREAKDOWN_METRICS, LOOKUP_METRICS, TREND_METRICS, WHY_METRICS } from "../metrics";
+import { BREAKDOWN_METRICS, LOOKUP_METRICS, metricById, TREND_METRICS, WHY_METRICS } from "../metrics";
 
 // Step 1 of a turn: what does the person want, and what are the exact inputs? One small, closed-form classification (open-weight model)
 // instead of letting a model improvise a whole investigation. The intent picks a coded workflow (workflows.js).
@@ -62,6 +62,17 @@ export function fixLookupMetric(message, slots) {
   if (!asked.length || asked.includes(slots.metric)) return slots;
   const first = asked.find((k) => LOOKUP_METRICS.includes(k));
   return first ? { ...slots, metric: first } : slots;
+}
+/** Which end of the ranking the words ask for. "lowest cost per purchase" is the smallest value; "best CPA" is too (lower is better); "best ROAS" is the largest. */
+export function fixLookupOrder(message, slots) {
+  const q = String(message || "");
+  const dir = metricById(slots.metric)?.dir ?? 1;
+  let order = null;
+  if (/\b(lowest|least|smallest|fewest|cheapest|bottom|minimum)\b/i.test(q)) order = "bottom";
+  else if (/\b(highest|most|biggest|largest|top|maximum|priciest)\b/i.test(q)) order = "top";
+  else if (/\bbest\b/i.test(q)) order = dir === -1 ? "bottom" : "top";
+  else if (/\bworst\b/i.test(q)) order = dir === -1 ? "top" : "bottom";
+  return order && order !== slots.order ? { ...slots, order } : slots;
 }
 const clampInt = (v, lo, hi) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(Math.max(n, lo), hi) : null; };
 const isoDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : null);
@@ -128,7 +139,7 @@ export async function understand({ message, today, tail = "", pending = null, si
     return {
       offTopic: out.off_topic === true,
       intent,
-      slots: intent === "performance_lookup" ? fixLookupMetric(message, cleanSlots(intent, rerouted ? lookupFromText(message, cleanSlots("explore", out.slots)) : out.slots)) : cleanSlots(intent, out.slots),
+      slots: intent === "performance_lookup" ? fixLookupOrder(message, fixLookupMetric(message, cleanSlots(intent, rerouted ? lookupFromText(message, cleanSlots("explore", out.slots)) : out.slots))) : cleanSlots(intent, out.slots),
       events: (Array.isArray(out.events) ? out.events : []).map((e) => ({ date: isoDate(e?.date), text: String(e?.text || "").slice(0, 120) })).filter((e) => e.date && e.text).slice(0, 6),
       facts: (Array.isArray(out.facts) ? out.facts : []).slice(0, 6),
     };
