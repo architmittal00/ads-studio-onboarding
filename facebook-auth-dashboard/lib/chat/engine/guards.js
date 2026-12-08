@@ -68,7 +68,7 @@ export function frameOf(u) {
   if (!u || !FRAME_INTENTS.has(u.intent)) return null;
   const s = u.slots || {};
   const slots = {};
-  for (const k of ["last_n_days", "since", "until", "metric", "level", "dimension", "name_contains"]) if (s[k]) slots[k] = s[k];
+  for (const k of ["last_n_days", "since", "until", "metric", "level", "dimension", "name_contains", "mode", "order", "top_n", "orderBy"]) if (s[k]) slots[k] = s[k];
   if (s.metrics?.length) slots.metric = s.metrics[0];
   if (s.dimensions?.length) slots.dimension = s.dimensions[0];
   return Object.keys(slots).length ? { intent: u.intent, slots } : null;
@@ -363,6 +363,81 @@ export function metaQuestion(question, hasPrevious) {
   // "explain CPM" / "can you explain ROAS" is a concept question, not about the last answer
   if (/\b(explain|clarify|simplify)\b/i.test(q) && metricsAsked(q).length && !/\b(that|this|it|again|answer|gap|difference|result)\b/i.test(q)) return false;
   return true;
+}
+
+// ── a plain ranking written as a question, whatever the model made of it ("Which campaign has the best ROAS?", "Which ad set drove the most reach?", "top 5 ad sets by spend") ──
+const RANK_END = /\b(best|worst|top|highest|lowest|most|least|biggest|largest|bottom|cheapest|weakest|strongest|smallest)\b/i;
+const SINGULAR_LEAD = /\b(which|what)\s+(?:is\s+|was\s+)?(?:the\s+)?(campaign|ad ?set|ad|creative)\b(?!s)[^.?!]*?\b(has|had|have|drove|got|gets|spent|made|generated|returned|is|was)\b/i;
+const PLURAL_RANK = /\b(top|best|worst|highest|lowest|biggest|largest|most|least|bottom|cheapest|weakest|strongest)\b[^.?!]{0,30}\b(campaigns|ad ?sets|adsets|ads|creatives)\b|\b(which|what)\s+(campaigns|ad ?sets|adsets|ads|creatives)\b[^.?!]*?\b(have|had|spent|drove|got|made|generated|returned|has)\b|\b(campaigns|ad ?sets|adsets|ads|creatives)\b[^.?!]{0,30}\bby (spend|roas|cpm|ctr|purchases|reach|frequency|impressions|revenue|cost per purchase)\b/i;
+/**
+ * A plain ranking of campaigns / ad sets / ads over the whole account, read from the question's words (level, metric, which end, how many, period).
+ * null when it names a scope (a ranking inside a campaign), a cut, a trend, a reason, a decision or the account itself. The model's own slots never override this.
+ */
+export function plainRankingFrame(question, today, lastFrame = null) {
+  const q = String(question || "");
+  if (rankFrameFromText(q) || DECIDE_Q.test(q) || ACCOUNT_WORDS.test(q) || CART_LEAK_RE.test(q)) return null;
+  if (/\b(why|should|compare|vs|versus|trend|over time|week by week|landing|urls?|links?|pages?|audit|review|explain|mean|means)\b|\bby (device|age|gender|placement|region|country|hour|day|week|month)\b|\b(iphone|android|ipad|desktop|mobile)\b/i.test(q)) return null;
+  const singular = SINGULAR_LEAD.test(q);
+  if (!singular && !PLURAL_RANK.test(q)) return null;
+  if (!RANK_END.test(q) && !/\bby (spend|roas|cpm|ctr|purchases|reach|frequency|impressions|revenue|cost per purchase)\b/i.test(q)) return null;
+  const level = /\bad ?sets?\b|\badsets?\b/i.test(q) ? "adset" : /\bcampaigns?\b/i.test(q) ? "campaign" : /\b(ads?|creatives?)\b/i.test(q) ? "ad" : null;
+  if (!level) return null;
+  let metric = metricsAsked(q).find((k) => LOOKUP_METRICS.includes(k));
+  if (!metric && /\b(spent|spend|spending)\b/i.test(q)) metric = "spend";
+  // "which campaign has the best one that week?": the metric of the last question
+  if (!metric && lastFrame?.slots?.metric && /\b(one|that|it|same)\b/i.test(q)) metric = canonicalMetric(lastFrame.slots.metric);
+  if (!metric) return null;
+  const dir = metricById(metric)?.dir ?? 1;
+  const worstWord = /\b(lowest|least|smallest|fewest|cheapest|bottom)\b/i.test(q) ? true : /\b(highest|most|biggest|largest|top)\b/i.test(q) ? false : /\bbest\b/i.test(q) ? dir === -1 : /\b(worst|weakest)\b/i.test(q) ? dir !== -1 : false;
+  const nWord = q.match(/\b(?:top|best|worst|bottom|lowest|highest)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i);
+  const top_n = nWord ? (NUM_WORDS[nWord[1].toLowerCase()] || Number(nWord[1])) : singular ? 1 : 5;
+  const dates = datesFromText(q, today);
+  return { level, metric, order: worstWord ? "bottom" : "top", top_n, ...(dates ? { since: dates.since, until: dates.until, last_n_days: null } : { last_n_days: periodFromText(q, today) }), breakdown: "none" };
+}
+
+// ── a follow-up that is the PREVIOUS question with one thing changed ("and for ads?", "same for last month", "what about by ROAS?", "and campaigns?") ──
+const ELLIPTICAL_LEAD = /^\s*(and|also|what about|how about|same|now|then|for|by|instead|just|only|but)\b/i;
+/** A short message that is not a question of its own: it only names what changes. */
+export function isElliptical(question) {
+  const q = String(question || "").trim();
+  const words = q.split(/\s+/).filter(Boolean).length;
+  if (!q || words > 10) return false;
+  if (/^\s*(which|who|when|why|how many|how much|should|show me|list|give me|tell me)\b/i.test(q)) return false;
+  return ELLIPTICAL_LEAD.test(q) || (continuesLast(q) && words <= 6);
+}
+const FRAME_PATCHABLE = new Set(["performance_lookup", "account_metrics", "count_items"]);
+/**
+ * Applies the change a short follow-up names (period, metric, level, which end, how many, delivered / active now) to the last answer's frame.
+ * -> { intent, slots, changed: [what] } | null when the message names nothing to change, or the last answer cannot be re-asked this way.
+ */
+export function patchFrame(question, lastFrame, today) {
+  const q = String(question || "");
+  if (!lastFrame?.slots || !FRAME_PATCHABLE.has(lastFrame.intent) || !isElliptical(q) || ACCOUNT_WORDS.test(q) || refersBack(q)) return null;
+  const slots = { ...lastFrame.slots };
+  const changed = [];
+  const dates = datesFromText(q, today);
+  const days = dates ? null : periodFromText(q, today);
+  if (dates) { slots.since = dates.since; slots.until = dates.until; delete slots.last_n_days; changed.push("period"); }
+  else if (days) { slots.last_n_days = days; delete slots.since; delete slots.until; changed.push("period"); }
+  const metric = metricsAsked(q).find((k) => LOOKUP_METRICS.includes(k) || STAT_SPEC[k]);
+  if (metric) { slots.metric = metric; changed.push("metric"); }
+  const level = levelsNamed(q)[0];
+  if (level) { slots.level = level; changed.push("level"); }
+  const dir = metricById(slots.metric)?.dir ?? 1;
+  const order = /\b(lowest|least|smallest|fewest|cheapest|bottom)\b/i.test(q) ? "bottom" : /\b(highest|most|biggest|largest|top)\b/i.test(q) ? "top" : /\bbest\b/i.test(q) ? (dir === -1 ? "bottom" : "top") : /\bworst\b/i.test(q) ? (dir === -1 ? "top" : "bottom") : null;
+  if (order) { slots.order = order; changed.push("order"); }
+  const n = q.match(/\btop (\d+)\b|\b(\d+) (?:campaigns|ad ?sets|ads)\b/i);
+  if (n) { slots.top_n = Number(n[1] || n[2]); changed.push("how many"); }
+  if (lastFrame.intent === "count_items") {
+    if (/\b(right now|currently|active now|are active|are running|running now)\b/i.test(q)) { slots.mode = "active_now"; changed.push("mode"); }
+    else if (/\b(yesterday|were live|ran|delivered)\b/i.test(q)) { slots.mode = "delivered"; changed.push("mode"); }
+  }
+  if (!changed.length) return null;
+  // "and for ads?" after a plain number is a ranking of ads by that number's metric
+  if (lastFrame.intent === "account_metrics" && level) return { intent: "performance_lookup", slots: { level, metric: slots.metric, order: slots.order || "top", top_n: slots.top_n || 5, ...(slots.since ? { since: slots.since, until: slots.until } : { last_n_days: slots.last_n_days || null }), breakdown: "none" }, changed };
+  if (lastFrame.intent === "account_metrics") return { intent: "account_metrics", slots: { metrics: slots.metric ? [canonicalMetric(slots.metric)] : [], ...(slots.since ? { since: slots.since, until: slots.until } : { last_n_days: slots.last_n_days || null }) }, changed };
+  if (lastFrame.intent === "count_items") return { intent: "count_items", slots: { level: slots.level || "ad", mode: slots.mode || "delivered", ...(slots.since ? { since: slots.since, until: slots.until } : { last_n_days: slots.last_n_days || null }) }, changed };
+  return { intent: "performance_lookup", slots: { level: slots.level || "campaign", metric: slots.metric || "spend", order: slots.order || "top", top_n: slots.top_n || 5, ...(slots.since ? { since: slots.since, until: slots.until } : { last_n_days: slots.last_n_days || null }), breakdown: "none" }, changed };
 }
 
 // ── context: does this question CONTINUE the last topic or SWITCH to another? Earlier context is carried only into a continuation. ──

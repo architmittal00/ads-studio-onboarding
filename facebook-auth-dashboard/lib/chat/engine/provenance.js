@@ -12,8 +12,9 @@ export function periodsOf(results) {
   return out;
 }
 
-export function buildProvenance({ question, intent, slots, results, gaps, facts, notes, defaults }) {
+export function buildProvenance({ question, intent, slots, results, gaps, facts, notes, defaults, size }) {
   return {
+    size: size || "full",
     question: String(question || "").slice(0, 300),
     intent,
     periods: periodsOf(results),

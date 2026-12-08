@@ -1,5 +1,6 @@
 import { specFor } from "../skillspec";
 import { factsBlock } from "./facts";
+import { sizeInstruction } from "./size";
 import { Cancelled, chat, textOf } from "../llm";
 import { CHAT_MODEL, FALLBACK_MODEL, WRITER_MODEL } from "../models";
 import { contextForPrompt } from "../accountContext";
@@ -60,6 +61,7 @@ export function evidenceMessage({ question, intent, slots, run }) {
     notes: run.notes,
     gaps: run.gaps,
     coverage: (run.ledger || []).map((l) => `${l.label}: ${l.window || "n/a"}${l.total != null ? `, ${l.listed} of ${l.total} rows listed` : ""}${l.cut ? " (CUT: not everything is listed)" : ""}${l.compacted ? " (shortened to fit: the middle of long lists is left out)" : ""}`),
+    ...(run.size && run.size !== "full" ? { answer_size: run.size, how_to_answer: sizeInstruction(run.size) } : {}),
     computed_in_code: run.computed,
     ...(run.facts?.length ? { facts_you_may_quote: factsBlock(run.facts), how_to_quote_figures: "Write the fact's id in braces, like {F3}, wherever a figure goes: the system replaces it with the exact value. Do NOT type any figure yourself (no numbers from the data, no sums, no differences, no roundings) except dates and small counts of items. Differences between two percentages are in points; relative changes are in %." } : {}),
     charts,

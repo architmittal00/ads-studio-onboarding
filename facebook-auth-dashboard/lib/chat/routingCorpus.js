@@ -84,8 +84,8 @@ export const ROUTING_CORPUS = [
  },
  {
   "q": "Which campaign has the best ROAS?",
-  "expect": null,
-  "note": "counter-example: not a plain account number"
+  "expect": "ranking",
+  "note": "plain ranking, read from the words"
  },
  {
   "q": "Why did my ROAS drop last week?",
@@ -104,8 +104,8 @@ export const ROUTING_CORPUS = [
  },
  {
   "q": "Show me my top 5 ad sets by spend in the last 14 days",
-  "expect": null,
-  "note": "counter-example: not a plain account number"
+  "expect": "ranking",
+  "note": "plain ranking, read from the words"
  },
  {
   "q": "What is the ROAS trend for iPhone over the last 30 days?",
@@ -114,8 +114,8 @@ export const ROUTING_CORPUS = [
  },
  {
   "q": "Which ad set drove the most reach?",
-  "expect": null,
-  "note": "counter-example: not a plain account number"
+  "expect": "ranking",
+  "note": "plain ranking, read from the words"
  },
  {
   "q": "Compare my CPA on iPhone versus Android",
@@ -139,8 +139,8 @@ export const ROUTING_CORPUS = [
  },
  {
   "q": "Which ads had the highest CTR yesterday?",
-  "expect": null,
-  "note": "counter-example: not a plain account number"
+  "expect": "ranking",
+  "note": "plain ranking, read from the words"
  },
  {
   "q": "Why is my cost per purchase high?",
@@ -339,28 +339,28 @@ export const ROUTING_CORPUS = [
  },
  {
   "q": "Which campaign has the best ROAS?",
-  "expect": null,
-  "note": "counter-example: no scope named"
+  "expect": "ranking",
+  "note": "plain ranking, read from the words"
  },
  {
   "q": "Which creatives have the highest CTR?",
-  "expect": null,
-  "note": "counter-example: no scope named"
+  "expect": "ranking",
+  "note": "plain ranking, read from the words"
  },
  {
   "q": "Show the top 5 ads by spend",
-  "expect": null,
-  "note": "counter-example: no scope named"
+  "expect": "ranking",
+  "note": "plain ranking, read from the words"
  },
  {
   "q": "Which ad set drove the most reach?",
-  "expect": null,
-  "note": "counter-example: no scope named"
+  "expect": "ranking",
+  "note": "plain ranking, read from the words"
  },
  {
   "q": "best ad sets by ROAS",
-  "expect": null,
-  "note": "counter-example: no scope named"
+  "expect": "ranking",
+  "note": "plain ranking, read from the words"
  },
  {
   "q": "What are my worst campaigns?",
@@ -534,8 +534,8 @@ export const ROUTING_CORPUS = [
  },
  {
   "q": "Which campaign had the lowest cost per purchase last week?",
-  "expect": null,
-  "note": "probe counter-example"
+  "expect": "ranking",
+  "note": "plain ranking, read from the words"
  },
  {
   "q": "Show me ROAS by campaign for last week",
@@ -906,6 +906,86 @@ export const ROUTING_CORPUS = [
   "q": "what period is best for judging a campaign?",
   "expect": null,
   "note": "counter-example: a concept, not the last answer"
+ },
+ {
+  "q": "Which ad set spent the most last week?",
+  "expect": "ranking",
+  "note": "plain ranking probes"
+ },
+ {
+  "q": "which campaigns have the highest ROAS this week",
+  "expect": "ranking",
+  "note": "plain ranking probes"
+ },
+ {
+  "q": "what are my top 3 campaigns by purchases",
+  "expect": "ranking",
+  "note": "plain ranking probes"
+ },
+ {
+  "q": "Which ad had the lowest CPM yesterday?",
+  "expect": "ranking",
+  "note": "plain ranking probes"
+ },
+ {
+  "q": "Which campaign got the most purchases in the last 14 days?",
+  "expect": "ranking",
+  "note": "plain ranking probes"
+ },
+ {
+  "q": "show my worst 5 ad sets by ROAS",
+  "expect": "ranking",
+  "note": "plain ranking probes"
+ },
+ {
+  "q": "Which creative drove the most reach last month?",
+  "expect": "ranking",
+  "note": "plain ranking probes"
+ },
+ {
+  "q": "top 10 ads by spend for the last 7 days",
+  "expect": "ranking",
+  "note": "plain ranking probes"
+ },
+ {
+  "q": "What is my best performing campaign?",
+  "expect": null,
+  "note": "counter-example: not a plain ranking"
+ },
+ {
+  "q": "Which campaign should I scale?",
+  "expect": null,
+  "note": "counter-example: not a plain ranking"
+ },
+ {
+  "q": "Which ad should I pause?",
+  "expect": null,
+  "note": "counter-example: not a plain ranking"
+ },
+ {
+  "q": "Which ads are fatigued?",
+  "expect": null,
+  "note": "counter-example: not a plain ranking"
+ },
+ {
+  "q": "Which campaign is the best for me?",
+  "expect": null,
+  "note": "counter-example: not a plain ranking"
+ },
+ {
+  "q": "Which ad set has the highest ROAS by placement?",
+  "expect": null,
+  "note": "counter-example: not a plain ranking"
+ },
+ {
+  "q": "Which campaign has the highest ROAS on iPhone?",
+  "expect": null,
+  "note": "counter-example: not a plain ranking"
+ },
+ {
+  "q": "Which campaigns are these five ad sets in?",
+  "expect": null,
+  "note": "counter-example: not a plain ranking"
  }
 ];
 

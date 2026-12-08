@@ -10,7 +10,11 @@ export const textOf = (msg) => {
   return "";
 };
 
+// Test seam: lib/chat/testkit replaces the model with a deterministic stand-in so whole conversations run offline. Never set in production.
+export const testHooks = {};
+
 export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, temperature = 0.2, signal, timeoutMs = 90000, fast = false, reasoning = "auto" }) {
+  if (testHooks.chat) return testHooks.chat({ messages, model, maxTokens, temperature, fast });
   let res; let text;
   // Quick calls (understanding, planning, writing from evidence) do not need hidden reasoning, which made a write take anywhere from 2 to 70 seconds.
   // CHAT_REASONING=on turns it back on; a provider that rejects the setting is retried without it.
