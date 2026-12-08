@@ -17,7 +17,7 @@ export const INTENTS = {
   budget_advice: "should I raise, cut or move budget; what to scale or pause",
   explain_concept: "what does a metric or term mean, how does something work (no account data needed)",
   save_context: "the person is only telling us a fact about their business (website, what they sell, target ROAS, an offer, a site change) and asks nothing else",
-  explore: "anything else about their ads or store that does not fit the above (open-ended, mixed, unusual)",
+  explore: "any other question about the numbers of their ads, including unusual combinations (a metric x a segment x a time step x a level x a name filter, e.g. \"CTR by age week by week\", \"best AOV among ads with Khushi in the name\", \"purchases by region\") and anything that does not fit the above",
 };
 
 const METRICS = ["roas", "cpa", "spend", "revenue", "purchases", "cvr", "aov", "ctr", "cpm"];

@@ -14,6 +14,7 @@ export function describe(name, a = {}) {
     case "get_funnel": return `Walking the conversion funnel, ${span(a)}${a.split_by && a.split_by !== "none" ? `, split by ${a.split_by}` : ""}`;
     case "get_segment_trend": return `Following ${(a.segments && a.segments.length ? a.segments.join(" and ") : "the biggest " + words(a.dimension) + "s")} over ${span(a)}, ${a.bucket === "day" ? "day" : "week"} by ${a.bucket === "day" ? "day" : "week"}`;
     case "get_breakdown": return `Splitting ${span(a)} by ${words(a.dimension)}${a.compare === false ? "" : " and comparing with the period before"}`;
+    case "query_insights": { const t = a.time || {}; const where = t.since && t.until ? `${day(t.since)}–${day(t.until)}` : `the last ${t.last_n_days || 7} days`; return `Querying ${(a.metrics || []).map(words).join(", ")} at ${a.level || "account"} level${a.breakdown && a.breakdown !== "none" ? `, by ${words(a.breakdown)}` : ""}, ${where}${t.increment && t.increment !== "none" ? `, ${t.increment} by ${t.increment}` : ""}${a.compare_previous ? ", against the period before" : ""}`; }
     case "get_changes": return `Reading the account's change history (last ${a.last_n_days || 7} days)`;
     case "get_landing_pages": return "Finding the pages your ads send traffic to";
     case "read_landing_page": return `Reading the text of ${hostOf(a.url) || "the page"}`;

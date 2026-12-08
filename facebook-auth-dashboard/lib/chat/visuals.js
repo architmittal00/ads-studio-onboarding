@@ -34,7 +34,7 @@ export function kpiCompare(title, a, b, currency, labels = ["This period", "Prev
 
 /** ROAS = AOV x (purchases/clicks) x (clicks/impressions) x (impressions/spend). Splitting the log change gives each driver's exact share. */
 export function driverBridge(a, b) {
-  const get = (t) => ({ spend: Number(t.spend), revenue: Number(t.revenue), purchases: Number(t.purchases), clicks: Number(t.clicks), impressions: Number(t.impressions) });
+  const get = (t) => ({ spend: Number(t.spend), revenue: Number(t.revenue), purchases: Number(t.purchases), clicks: Number(t.inline_link_clicks), impressions: Number(t.impressions) });
   const x = get(a); const y = get(b);
   const ok = [x, y].every((t) => t.spend > 0 && t.revenue > 0 && t.purchases > 0 && t.clicks > 0 && t.impressions > 0);
   if (!ok) return null;
@@ -69,7 +69,7 @@ export function trend(title, series, markers = [], note) {
 
 export const STAGES = [
   { key: "impressions", label: "Impressions" },
-  { key: "clicks", label: "Clicks" },
+  { key: "inline_link_clicks", label: "Link clicks" },
   { key: "landing_page_views", label: "Landing page views" },
   { key: "add_to_cart", label: "Add to cart" },
   { key: "initiate_checkout", label: "Initiate checkout" },
