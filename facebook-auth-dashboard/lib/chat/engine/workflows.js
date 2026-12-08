@@ -5,7 +5,7 @@ import { detectBreak } from "../visuals";
 import { Cancelled } from "../llm";
 import { describe } from "./describe";
 import { planQueries } from "./plan";
-import { EVENT_Q, coverageOf, fitEvidence, matchEntities, takeCount } from "./guards";
+import { DEFAULT_SHIFT_PCT, EVENT_Q, coverageOf, fitEvidence, matchEntities, scenarioMove, takeCount } from "./guards";
 
 // Step 2 of a turn: a CODED workflow per intent. The fixed list of data steps runs in code (in parallel where it can); the model never
 // chooses tools here. Each workflow returns an evidence bundle for the writer, or { ask } when a required input is missing.
@@ -428,9 +428,9 @@ async function whatIf(run, { emit }) {
   if (!from || !to || from === to) {
     return { ask: { slot: "scenario", question: `Which two ${dim === "adset" ? "ad sets" : dim === "campaign" ? "campaigns" : dim + " segments"} should I move budget between, and by how much? These are available: ${segments.slice(0, 8).map((x) => x.name).join(", ") || "none found"}.` } };
   }
-  const pct = s.shift_pct && s.shift_pct > 0 ? Math.min(s.shift_pct, 100) : null;
-  const moved = s.amount && s.amount > 0 ? Math.min(s.amount, from.spend) : pct ? (from.spend * pct) / 100 : null;
-  if (!moved) return { ask: { slot: "scenario", question: `How much should I move from ${from.name} to ${to.name}: a percentage of its budget or an amount?` } };
+  const mv = scenarioMove(s, from.spend);
+  if (!mv) return { ask: { slot: "scenario", question: `${from.name} had no spend in this period, so there is nothing to move from it. Which other ${dim === "adset" ? "ad set" : dim === "campaign" ? "campaign" : "segment"} should I use as the source?` } };
+  const moved = mv.moved;
   local(run, `Calculating the effect of moving the budget from ${from.name} to ${to.name}`);
   const lost = moved * from.roas;
   const retained = [1, 0.75, 0.5].map((k) => ({ target_roas_retained_pct: Math.round(k * 100), revenue_gained: Math.round(moved * to.roas * k), net_revenue_change: Math.round(moved * to.roas * k - lost) }));
@@ -442,6 +442,7 @@ async function whatIf(run, { emit }) {
   };
   addVisual(run.ctx, dataTable(`Moving ${Math.round(moved).toLocaleString("en-IN")} from ${from.name} to ${to.name}`, [{ key: "case", label: "If the target…" }, { key: "gain", label: "Revenue gained", align: "right" }, { key: "lost", label: "Revenue lost at source", align: "right" }, { key: "net", label: "Net change", align: "right" }], retained.map((r) => ({ case: r.target_roas_retained_pct === 100 ? "keeps its current ROAS (best case)" : `loses ${100 - r.target_roas_retained_pct}% of its ROAS`, gain: Math.round(r.revenue_gained).toLocaleString("en-IN"), lost: Math.round(lost).toLocaleString("en-IN"), net: `${r.net_revenue_change >= 0 ? "+" : "−"}${Math.abs(r.net_revenue_change).toLocaleString("en-IN")}` })), "A calculation on last period's averages, not a forecast."), "Scenario table: revenue gained, lost and net under three cases");
   addVisual(run.ctx, whatIfSlider(from, to, { days, currency: run.ctx.currency, pct: (moved / (from.spend || 1)) * 100 }), "Slider to try other amounts and other target returns");
+  if (mv.defaulted) run.notes.push(`The person did not say how much to move, so the standard first test step of ${DEFAULT_SHIFT_PCT}% of the source's budget is used. Answer their question first (a clear yes, no or not yet, from cost per purchase, ROAS and spend of both sides), say in one line that ${DEFAULT_SHIFT_PCT}% was assumed and that the slider changes it. Do not ask them for an amount.`);
   run.notes.push("This is a straight calculation on last period's averages, not a forecast: it assumes the target segment keeps its current ROAS at the higher spend. In practice returns usually fall as spend rises (audience saturation, a different auction), so present the 'keeps its ROAS' case as the upper bound and the lower cases as the realistic range. Say that a small step (10-20%) tested for several days is how to find out.");
   run.notes.push("All figures in the scenario object are computed from the numbers above; quote them exactly and do the arithmetic yourself only if asked.");
   emit(1);
