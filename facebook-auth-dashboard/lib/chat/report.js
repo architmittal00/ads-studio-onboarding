@@ -32,9 +32,9 @@ export function parseReport(raw, visuals = []) {
     const v = byId.get(parts[i]);
     if (v) { blocks.push({ type: "visual", visual: v }); }
   }
-  // Screenshots are the evidence the person asked for: never drop them because the agent forgot to place them.
+  // Screenshots, and the chart of the very metric asked about (`must`), are the evidence the person asked for: never drop them because the writer forgot to place them.
   const shown = new Set(blocks.filter((b) => b.type === "visual").map((b) => b.visual.id));
-  const loose = visuals.filter((v) => v.type === "screenshots" && !shown.has(v.id)).map((v) => ({ type: "visual", visual: v }));
+  const loose = visuals.filter((v) => (v.type === "screenshots" || v.must) && !shown.has(v.id)).map((v) => ({ type: "visual", visual: v }));
   if (loose.length) {
     const at = blocks.findIndex((b) => b.type === "actions");
     blocks.splice(at >= 0 ? at : blocks.length, 0, ...loose);
