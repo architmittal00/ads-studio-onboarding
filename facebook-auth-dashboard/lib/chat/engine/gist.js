@@ -1,3 +1,4 @@
+import { specFor } from "../skillspec";
 import { fmt } from "../visuals";
 import { FMT, LABEL } from "../metrics";
 import { STAT_SPEC, familyOfLabel, metricsAsked } from "./guards";
@@ -13,8 +14,6 @@ const short = (s, n = 30) => (String(s).length > n ? `${String(s).slice(0, n - 1
 // which widgets carry the story, per kind of question (first of each type, in the order the data arrived)
 const PICKS = {
   entity_followup: ["table"],
-  entity_decision: ["trend"],
-  ranked_scope: ["bars", "table"],
   lifecycle: ["table", "table"],
   delivery_check: ["kpis", "trend", "movers", "table"],
   why_changed: ["waterfall", "trend", "movers"],
@@ -44,7 +43,7 @@ function relevant(v, asked) {
 }
 
 export function pickVisuals(intent, visuals, asked = []) {
-  const want = PICKS[intent] || ["kpis", "bars", "table"];
+  const want = PICKS[intent] || specFor(intent)?.answer.widgets || ["kpis", "bars", "table"];
   const out = [];
   for (const type of want) {
     const found = visuals.filter((v) => v.type === type && !out.includes(v));

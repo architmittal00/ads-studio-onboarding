@@ -7,6 +7,7 @@ import { ON_TOPIC } from "@/lib/chat/router";
 import { runChecks } from "@/lib/chat/checks";
 import { getTrace, listTraces } from "@/lib/chat/traces";
 import { replayCapture } from "@/lib/chat/replay";
+import { SPECS } from "@/lib/chat/skillspec";
 
 // GET -> runs the understanding step over the fixed question set and reports what it got wrong. Owner only (CHAT_EVAL_EMAILS, default
 // the project owner). No workflows run and no account data is read: it costs a fraction of a cent.
@@ -18,6 +19,8 @@ export default async function handler(req, res) {
   // ?checks=1: the regression checks built from real failed answers (code only: no model, no Meta, free)
   if (req.query.checks) return res.status(200).json(runChecks());
   // ?traces=1 lists recorded answers; ?trace=<id> exports one (the capture to save as a golden fixture); ?trace=<id>&replay=1 re-runs today's display code over it
+  // ?skills=1: the declarative skills (what each is for, its plan, rules and example questions) without their writer briefs
+  if (req.query.skills) return res.status(200).json({ skills: SPECS.map(({ answer, ...rest }) => ({ ...rest, answer: { widgets: answer.widgets, followups: answer.followups } })) });
   if (req.query.traces) return res.status(200).json({ traces: await listTraces(Math.min(Number(req.query.limit) || 40, 100)) });
   if (req.query.trace) {
     const t = await getTrace(String(req.query.trace));

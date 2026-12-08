@@ -7,6 +7,7 @@ import { cleanFactValue, FACT_KEYS } from "../accountContext";
 import { saveFact } from "../chatDb";
 import { headlineOf, stripUngrounded, ungroundedQuotes } from "../grounding";
 import { parseReport } from "../report";
+import { SPECS, specFor } from "../skillspec";
 import { pickCandidate, resolveEntity } from "../catalog";
 import { cleanDo, executeAction, proposeFromChat, resolveActions } from "../actions";
 import { logChatAction } from "../chatDb";
@@ -21,15 +22,13 @@ import { write } from "./writer";
 // A turn, end to end:  understand → (coded workflow → one narrow write → checks)  |  ask for a missing input  |  explore (the old free agent).
 // The model is only ever asked a narrow question: classify this message / write this answer from this evidence / does it answer the question.
 
-const DRAWS_OWN = new Set(["ranked_scope", "entity_decision"]);
-const INTENT_LABEL = { ranked_scope: "a ranking inside one campaign or ad set", entity_decision: "a decision about one item", take_action: "a request to change something", site_audit: "a website audit", entity_followup: "a question about what I just showed", lifecycle: "a question about launches and changes", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
+const DRAWS_OWN = new Set(SPECS.map((x) => x.intent)); // skills that draw their own charts and quote facts
+const INTENT_LABEL = { take_action: "a request to change something", site_audit: "a website audit", entity_followup: "a question about what I just showed", lifecycle: "a question about launches and changes", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
 
 const REWRITE_ON = new Set(["site_audit", "explore", "performance_lookup", "breakdown_analysis", "segment_trend", "funnel_diagnosis", "creative_review"]);
 
 const DEFAULT_FOLLOWUPS = {
   site_audit: ["Which of these changes should I test first?", "How does the cart page compare?", "What is my mobile checkout rate?"],
-  ranked_scope: ["What do the worst ones have in common?", "Which of these should I pause or fix first?", "How does this compare with the previous period?"],
-  entity_decision: ["What should I test instead?", "How are the other ads in its ad set doing?", "What is the trend over the last 30 days?"],
   entity_followup: ["How are they performing now?", "Which of them should I scale?", "When were they launched?"],
   lifecycle: ["Who made those changes?", "Did performance change after the newest launch?", "Which of the new ones are working?"],
   delivery_check: ["Which campaigns have the highest frequency now?", "Did this change ROAS or cost per purchase?", "Which ads are tiring?"],
@@ -106,7 +105,7 @@ export async function runChatTurn(params) {
   // "and last week?", "what about CTR?": a follow-up that does not state its own period, metric, level or cut keeps the last answer's.
   const carried = inheritFrame(message, u, lastFrame);
   u.slots = carried.slots;
-  act({ id: "understood", label: `Understood this as ${INTENT_LABEL[u.intent] || "a question"}`, state: "done", ms: tUnderstand });
+  act({ id: "understood", label: `Understood this as ${INTENT_LABEL[u.intent] || specFor(u.intent)?.label || "a question"}`, state: "done", ms: tUnderstand });
 
   const savedNow = await saveStated({ u, message, ctx, accountFacts, email, accountId });
 
@@ -296,7 +295,7 @@ export async function runChatTurn(params) {
       const list = parseJson(textOf(json.choices?.[0]?.message))?.followups;
       if (Array.isArray(list)) report.followups = list.map((q) => String(q).trim().slice(0, 120)).filter((q) => q.length > 8).slice(0, 4);
     } catch (e) { if (e instanceof Cancelled) throw e; }
-    if (report.followups.length < 2) report.followups = DEFAULT_FOLLOWUPS[u.intent] || DEFAULT_FOLLOWUPS.explore;
+    if (report.followups.length < 2) report.followups = DEFAULT_FOLLOWUPS[u.intent] || specFor(u.intent)?.answer.followups || DEFAULT_FOLLOWUPS.explore;
   }
   const memo = [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", ctx.reviewed?.length ? `pages reviewed with screenshots: ${[...new Set(ctx.reviewed)].join(", ")}` : "", run.notes.find((n) => n.startsWith("Website under review")) || "", savedNow.length ? `saved to the account context: ${savedNow.join("; ")}` : ""].filter(Boolean).join(" | ");
   // What this answer showed, remembered for the next question ("these five", "the first one"). A follow-up about them keeps the same set.
