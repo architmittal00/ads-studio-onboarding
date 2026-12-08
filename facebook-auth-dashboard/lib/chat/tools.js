@@ -441,9 +441,9 @@ async function runToolInner(name, args, ctx) {
     const period = periodOf({ last_n_days: a.last_n_days || 14, since: a.since, until: a.until }, ctx.today, "a");
     const keys = ["add_to_cart", "purchases", "spend"];
     const num0 = (v) => Number(v) || 0;
-    const aggregate = (raws, kind, labelFn) => {
+    const aggregate = (raws, kind, labelFn, idFn) => {
       const by = new Map();
-      for (const raw of raws) { const name = labelFn(raw); if (!name) continue; const m = deriveRowMetrics(raw, keys, []); const g = by.get(name) || { kind, name, carts: 0, purchases: 0, spend: 0 }; g.carts += num0(m.add_to_cart); g.purchases += num0(m.purchases); g.spend += num0(m.spend); by.set(name, g); }
+      for (const raw of raws) { const name = labelFn(raw); if (!name) continue; const m = deriveRowMetrics(raw, keys, []); const g = by.get(name) || { kind, name, ...(idFn ? { id: idFn(raw) } : {}), carts: 0, purchases: 0, spend: 0 }; g.carts += num0(m.add_to_cart); g.purchases += num0(m.purchases); g.spend += num0(m.spend); by.set(name, g); }
       return [...by.values()];
     };
     const camp = await scopeFor(ctx, "adset", period, 10);
@@ -462,8 +462,8 @@ async function runToolInner(name, args, ctx) {
       ...aggregate(ageGender, "age", (r) => r.age),
       ...aggregate(ageGender, "gender", (r) => r.gender),
       ...aggregate(plc, "placement", (r) => [r.publisher_platform, r.platform_position].filter(Boolean).join(" / ")),
-      ...aggregate(camps, "campaign", (r) => r.campaign_name || r.campaign_id),
-      ...aggregate(adsets, "adset", (r) => (r.adset_name || r.adset_id) && `${r.adset_name || r.adset_id}${r.campaign_name ? ` (in ${r.campaign_name})` : ""}`),
+      ...aggregate(camps, "campaign", (r) => r.campaign_name || r.campaign_id, (r) => r.campaign_id),
+      ...aggregate(adsets, "adset", (r) => (r.adset_name || r.adset_id) && `${r.adset_name || r.adset_id}${r.campaign_name ? ` (in ${r.campaign_name})` : ""}`, (r) => r.adset_id),
     ];
     const ranked = rankCartCohorts(cohorts, account);
     if (ranked.account_rate_pct === null) throw new Error("No add to cart events in this period");
@@ -472,7 +472,7 @@ async function runToolInner(name, args, ctx) {
     const ids = [];
     if (top.length) ids.push(addVisual(ctx, dataTable(`Where carts turn into purchases worst, ${period.since} to ${period.until}`, [{ key: "kind", label: "Cohort" }, { key: "name", label: "Name" }, { key: "carts", label: "Carts", align: "right" }, { key: "buy", label: "Purchases", align: "right" }, { key: "rate", label: "Cart → purchase", align: "right" }, { key: "miss", label: "Purchases missing", align: "right" }], top.map((c) => ({ kind: kindLabel[c.kind], name: c.name, carts: fmt("num", c.carts), buy: fmt("num", c.purchases), rate: `${c.rate_pct}%`, miss: fmt("num", c.excess_abandoned) })), `Account: ${ranked.account_rate_pct}% of carts end in a purchase. "Purchases missing" = purchases the cohort would have had at the account's own rate, minus what it had. Cohorts with very few carts are left out (${ranked.small_left_out}).${camp.scope ? ` Ad sets: ${camp.scope}.` : ""}`), "Cohorts that lose the most carts"));
     const by = (kind) => ranked.ranked.filter((c) => c.kind === kind).slice(0, 4).map((c) => ({ name: c.name, carts: c.carts, purchases: c.purchases, rate_pct: c.rate_pct, gap_pp: c.gap_pp, excess_abandoned: c.excess_abandoned }));
-    return { period, account: { carts: account.carts, purchases: account.purchases, cart_to_purchase_pct: ranked.account_rate_pct, carts_without_purchase: account.carts - account.purchases }, worst_overall: top.map((c) => ({ kind: c.kind, name: c.name, carts: c.carts, purchases: c.purchases, rate_pct: c.rate_pct, gap_pp: c.gap_pp, excess_abandoned: c.excess_abandoned, carts_per_purchase: c.carts_per_purchase })), by_kind: { device: by("device"), age: by("age"), gender: by("gender"), placement: by("placement"), campaign: by("campaign"), adset: by("adset") }, cohorts_too_small_to_rank: ranked.small_left_out, adset_scope: camp.scope, visuals: takeListed(ctx), visual_ids: ids };
+    return { period, account: { carts: account.carts, purchases: account.purchases, cart_to_purchase_pct: ranked.account_rate_pct, carts_without_purchase: account.carts - account.purchases }, worst_overall: top.map((c) => ({ kind: c.kind, name: c.name, ...(c.id ? { id: String(c.id) } : {}), carts: c.carts, purchases: c.purchases, rate_pct: c.rate_pct, gap_pp: c.gap_pp, excess_abandoned: c.excess_abandoned, carts_per_purchase: c.carts_per_purchase })), by_kind: { device: by("device"), age: by("age"), gender: by("gender"), placement: by("placement"), campaign: by("campaign"), adset: by("adset") }, cohorts_too_small_to_rank: ranked.small_left_out, adset_scope: camp.scope, visuals: takeListed(ctx), visual_ids: ids };
   }
   if (name === "get_breakdown") {
     const DIMS = { device: ["impression_device", ["impression_device"]], age: ["age_gender", ["age"]], gender: ["age_gender", ["gender"]], placement: ["platform_placement", ["publisher_platform", "platform_position"]], region: ["region", ["region"]], country: ["country", ["country"]] };

@@ -3,16 +3,18 @@ import ChatMarkdown from "./ChatMarkdown";
 import Link from "next/link";
 import { useState } from "react";
 import Visual, { VerdictCard } from "./Visuals";
+import ActionDo from "./ActionDo";
 import styles from "@/styles/Chat.module.css";
 
 const WHERE = [[/custom views/i, "/explore", "Custom Views"], [/custom rules/i, "/custom-rules", "Custom Rules"], [/bulk launch/i, "/bulk-launch-ads", "Bulk Launch Ads"], [/launch ad/i, "/launch-ad", "Launch Ad"], [/recommendations/i, "/recommendations", "Recommendations"], [/monitor/i, "/monitor", "Monitor"], [/catalog/i, "/catalog-ads", "Catalog Ads"], [/copy ads/i, "/copy-ads", "Copy Ads"]];
 
-function ActionButtons({ a }) {
+function ActionButtons({ a, accountId }) {
   const [copied, setCopied] = useState(false);
   const target = WHERE.find(([re]) => re.test(a.where || ""));
   const text = `${a.title}\nWhy: ${a.why}\nHow: ${a.how}${a.expected ? `\nExpect: ${a.expected}` : ""}`;
   return (
     <div className={styles.actionBtns}>
+      {a.do && <ActionDo d={a.do} accountId={accountId} auto={!!a.ask} />}
       {target && <Link href={target[1]} className={styles.actionBtn}>Open {target[2]}</Link>}
       <button type="button" className={styles.actionBtn} onClick={() => { navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {}); }}>{copied ? "Copied" : "Copy as task"}</button>
     </div>
@@ -21,7 +23,7 @@ function ActionButtons({ a }) {
 
 const PRIORITY = { high: "Do first", medium: "Next", low: "Later" };
 
-function Actions({ items }) {
+function Actions({ items, accountId }) {
   return (
     <div className={styles.actions}>
       {items.map((a, i) => (
@@ -35,7 +37,7 @@ function Actions({ items }) {
           {a.how && <p><b>How</b> {a.how}</p>}
           {a.expected && <p><b>Expect</b> {a.expected}</p>}
           {a.where && <span className={styles.actionWhere}>{a.where}</span>}
-          <ActionButtons a={a} />
+          <ActionButtons a={a} accountId={accountId} />
         </div>
       ))}
     </div>
@@ -68,7 +70,7 @@ function ReportView({ blocks, onAsk, onPin, pinKeys, msgId, accountId }) {
       {blocks.map((b, i) => (
         <div key={i} className={styles.blockWrap}>
           {hasGist && i === 1 && <div className={styles.detailTag}>The detail</div>}
-          {b.type === "gist" ? <Gist b={b} of={of} /> : b.type === "markdown" ? <ChatMarkdown text={b.text} /> : b.type === "visual" ? <Safe><Visual v={b.visual} {...of(b.visual)} /></Safe> : b.type === "actions" ? <Actions items={b.items} /> : null}
+          {b.type === "gist" ? <Gist b={b} of={of} /> : b.type === "markdown" ? <ChatMarkdown text={b.text} /> : b.type === "visual" ? <Safe><Visual v={b.visual} {...of(b.visual)} /></Safe> : b.type === "actions" ? <Actions items={b.items} accountId={accountId} /> : null}
         </div>
       ))}
     </div>

@@ -3,6 +3,11 @@
 const P_URL = { intent: "site_audit", ask: "url", suggestion: "https://thestudiobagru.com/collections/reversible-quilted-jacket" };
 
 export const EVAL_CASES = [
+  // asked to DO something in the account (previewed, then confirmed) vs asked whether to
+  { q: "pause the LAL CBO 21 October campaign", intent: "take_action", slots: { action: "pause" } },
+  { q: "increase the budget of the Interest ABO ad set by 20%", intent: "take_action", slots: { action: "raise_budget" } },
+  { q: "turn the ASC+ Catalogue ad set back on", intent: "take_action", slots: { action: "resume" } },
+  { q: "Should I pause the LAL CBO campaign?", intent: "budget_advice" },
   // website → site_audit (this used to turn into a funnel report)
   { q: "lets do audit of my website", intent: "site_audit" },
   { q: "can you do audit of my website", intent: "site_audit" },

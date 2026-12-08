@@ -19,6 +19,7 @@ export const INTENTS = {
   creative_review: "ad creatives: fatigue, winners and losers, what to refresh or test",
   budget_advice: "should I raise, cut or move budget; what to scale or pause",
   explain_concept: "what does a metric or term mean, how does something work (no account data needed)",
+  take_action: "the person ASKS US TO DO something to a named campaign, ad set or ad right now: pause it, turn it off, switch it back on, resume it, raise / increase / scale up or cut / decrease / reduce its budget (an instruction like \"pause the LAL campaign\" or \"increase budget of X by 20%\"). A question about whether they SHOULD do it (\"should I pause X?\") is budget_advice, not this",
   save_context: "the person is only telling us a fact about their business (website, what they sell, target ROAS, an offer, a site change) and asks nothing else",
   explore: "any other question about the numbers of their ads, including unusual combinations (a metric x a segment x a time step x a level x a name filter, e.g. \"CTR by age week by week\", \"best AOV among ads with Khushi in the name\", \"purchases by region\") and anything that does not fit the above",
 };
@@ -44,6 +45,7 @@ Slots to fill (only what the message states; otherwise null or omit; never inven
 - segment_trend: {"metrics": list of roas|aov|ctr|cpm|cost_per_purchase|spend|purchases, "dimension": "device|age|gender|placement|country|none" (none = the whole account; iphone/android/ipad/desktop mean device), "segments": names asked about e.g. ["iphone","android"], "last_n_days": integer, "bucket": "week|day"}
 - what_if: {"dimension": "device|age|gender|placement|region|country|campaign|adset", "from": name of the segment/campaign money moves FROM, "to": name of the one it moves TO, "shift_pct": number (percent of the source's budget), "amount": number (money amount if given instead of a percent), "last_n_days": integer}
 - budget_advice: {"entity_name": the campaign / ad set the question is about, if named, "last_n_days": integer}
+- take_action: {"action": "pause|resume|raise_budget|cut_budget", "level": "campaign|adset|ad" (only if the message says which), "name": the name or the distinctive part of the name as the person wrote it, "pct": percent for a budget change if stated}
 - explain_concept: {"topic": short phrase}
 "events": things the person says were changed outside Meta WITH a date, e.g. a site revamp: [{"date": "YYYY-MM-DD", "text": "short"}] (resolve "2nd december" to the right year using today's date).
 "facts": business facts the person STATES (not asks), each with the exact words they used: [{"key": one of ${FACT_KEY_IDS.join("|")}, "value": "short plain fact", "evidence": "their exact words", "event_date": "YYYY-MM-DD for site_change"}].
@@ -89,6 +91,10 @@ export function cleanSlots(intent, raw = {}) {
     return { dimension: oneOf(String(s.dimension || "").toLowerCase(), ["device", "age", "gender", "placement", "region", "country", "campaign", "adset"]) || "device", from: String(s.from || "").slice(0, 120), to: String(s.to || "").slice(0, 120), shift_pct: Number.isFinite(pct) && pct > 0 ? Math.min(pct, 100) : null, amount: Number.isFinite(amt) && amt > 0 ? amt : null, ...base };
   }
   if (intent === "budget_advice") return { entity_name: typeof s.entity_name === "string" && s.entity_name.trim() ? s.entity_name.trim().slice(0, 120) : null, ...base };
+  if (intent === "take_action") {
+    const pct = Math.abs(Number(s.pct));
+    return { action: oneOf(s.action, ["pause", "resume", "raise_budget", "cut_budget"]), level: oneOf(s.level, ["campaign", "adset", "ad"]), name: typeof s.name === "string" ? s.name.trim().slice(0, 200) : "", pct: Number.isFinite(pct) && pct > 0 ? Math.min(pct, 100) : null };
+  }
   if (intent === "explain_concept") return { topic: String(s.topic || "").slice(0, 80) };
   return base;
 }
@@ -102,6 +108,10 @@ export async function understand({ message, today, tail = "", pending = null, si
     const url = String(message).match(/https?:\/\/[^\s<>"')\]]+/i)?.[0] || String(message).match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?/i)?.[0];
     if (url) return { offTopic: false, intent: "site_audit", slots: { url }, events: [], facts: [] };
     if (AFFIRM.test(message) && pending.suggestion) return { offTopic: false, intent: "site_audit", slots: { url: pending.suggestion }, events: [], facts: [] };
+  }
+  if (pending?.ask === "confirm" && pending.spec) {
+    if (AFFIRM.test(message)) return { offTopic: false, intent: "take_action", slots: { confirm: true }, events: [], facts: [] };
+    if (/^\s*(no|nope|cancel|stop|don'?t|do not|never ?mind|not now|abort)\b/i.test(message)) return { offTopic: false, intent: "take_action", slots: { cancel: true }, events: [], facts: [] };
   }
   const context = [
     tail ? `Recent conversation (for context only):\n${tail.slice(0, 1200)}` : "",

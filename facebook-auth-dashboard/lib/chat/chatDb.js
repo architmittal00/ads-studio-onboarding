@@ -396,3 +396,45 @@ export async function removePin(email, { id, key, accountId }) {
     : await sql`delete from chat_pins where google_email = ${email} and account_id = ${accountId} and source_key = ${key} returning id`;
   return rows.length > 0;
 }
+
+// ── actions taken from the chat (pause, resume, budget step): what changed, so the card can show "Done" and Undo after a reload ──
+let actionsReady = null;
+async function actionsSql() {
+  const sql = db();
+  if (!sql) return null;
+  actionsReady ||= sql`create table if not exists chat_actions (
+    id bigserial primary key,
+    google_email text not null,
+    account_id text not null,
+    entity_id text not null,
+    entry jsonb not null,
+    undone boolean not null default false,
+    created_at timestamptz not null default now()
+  )`.catch((err) => { actionsReady = null; throw err; });
+  await actionsReady;
+  return sql;
+}
+export async function logChatAction(email, accountId, entry) {
+  const sql = await actionsSql();
+  if (!sql) return null;
+  const [r] = await sql`insert into chat_actions (google_email, account_id, entity_id, entry) values (${email}, ${accountId}, ${String(entry.id)}, ${JSON.stringify(entry)}::jsonb) returning id`;
+  return { id: String(r.id) };
+}
+export async function getChatAction(email, id) {
+  const sql = await actionsSql();
+  if (!sql || !/^\d+$/.test(String(id))) return null;
+  const [r] = await sql`select id, account_id, entry, undone from chat_actions where id = ${Number(id)} and google_email = ${email}`;
+  return r ? { id: String(r.id), accountId: r.account_id, entry: r.entry, undone: r.undone } : null;
+}
+export async function markChatActionUndone(email, id) {
+  const sql = await actionsSql();
+  if (!sql) return;
+  await sql`update chat_actions set undone = true where id = ${Number(id)} and google_email = ${email}`;
+}
+/** The person's recent actions on one ad account (newest first), so cards can show what was already done. */
+export async function listChatActions(email, accountId) {
+  const sql = await actionsSql();
+  if (!sql) return [];
+  const rows = await sql`select id, entry, undone, created_at from chat_actions where google_email = ${email} and account_id = ${accountId} and created_at > now() - interval '30 days' order by id desc limit 100`;
+  return rows.map((r) => ({ id: String(r.id), kind: r.entry.kind, entityId: String(r.entry.id), name: r.entry.name, text: r.entry.text, undone: r.undone, at: r.created_at }));
+}

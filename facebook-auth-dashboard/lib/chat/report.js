@@ -20,6 +20,7 @@ export function parseReport(raw, visuals = []) {
   const actions = (Array.isArray(actionsRes.value) ? actionsRes.value : []).slice(0, 8).map((a) => ({
     priority: ["high", "medium", "low"].includes(String(a?.priority).toLowerCase()) ? String(a.priority).toLowerCase() : "medium",
     title: clip(a?.title, 140), why: clip(a?.why, 400), how: clip(a?.how, 500), expected: clip(a?.expected, 240), where: clip(a?.where, 120),
+    ...(a?.do && typeof a.do === "object" ? { do: { type: clip(a.do.type, 20), level: clip(a.do.level, 12), name: clip(a.do.name, 200), pct: Number(a.do.pct) || undefined } } : {}),
   })).filter((a) => a.title);
   const followups = (Array.isArray(followRes.value) ? followRes.value : []).map((q) => clip(q, 120)).filter(Boolean).slice(0, 4);
 
