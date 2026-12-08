@@ -10,7 +10,7 @@ export const textOf = (msg) => {
   return "";
 };
 
-export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, temperature = 0.2, signal, timeoutMs = 90000, fast = false }) {
+export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, temperature = 0.2, signal, timeoutMs = 90000, fast = false, reasoning = "auto" }) {
   let res; let text;
   // Quick calls (understanding, planning, writing from evidence) do not need hidden reasoning, which made a write take anywhere from 2 to 70 seconds.
   // CHAT_REASONING=on turns it back on; a provider that rejects the setting is retried without it.
@@ -24,7 +24,7 @@ export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, 
     return { r, t: await r.text() };
   };
   try {
-    const noReasoning = fast && process.env.CHAT_REASONING !== "on";
+    const noReasoning = fast && reasoning !== "default" && process.env.CHAT_REASONING !== "on";
     let got = await send(!noReasoning);
     if (noReasoning && !got.r.ok && /reasoning/i.test(got.t)) got = await send(true);
     // A busy provider (429 / 502 / 503 / 504) is tried once more after a short pause instead of failing the whole answer.
@@ -37,6 +37,22 @@ export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, 
   let json; try { json = JSON.parse(text); } catch { json = null; }
   if (!res.ok || json?.error) throw new Error(json?.error?.message || `OpenRouter ${res.status}: ${text.slice(0, 200)}`);
   return json;
+}
+
+/**
+ * A structured reply: the first JSON object in the model's answer. A quick call occasionally comes back empty or without JSON (a busy provider, a
+ * reply used up by hidden reasoning), which used to silently become "no intent / no queries": it is tried once more with default routing and
+ * reasoning left alone, and both replies are billed. -> { json, obj } (obj null only when both attempts had no JSON).
+ */
+export async function chatJson(opts, bill) {
+  let json = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    json = await chat(attempt === 0 ? opts : { ...opts, fast: false, reasoning: "default", maxTokens: Math.max(opts.maxTokens || 0, 900) });
+    bill?.(json);
+    const obj = parseJson(textOf(json.choices?.[0]?.message));
+    if (obj) return { json, obj };
+  }
+  return { json, obj: null };
 }
 
 /** Adds one reply's cost to the caller's accumulator. */

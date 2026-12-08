@@ -1,4 +1,4 @@
-import { Cancelled, chat, parseJson, textOf } from "../llm";
+import { Cancelled, chatJson } from "../llm";
 import { CHAT_MODEL } from "../models";
 import { DIMENSIONS, INCREMENTS, LEVELS, METRIC_HELP, validateSpec } from "../query";
 
@@ -65,9 +65,8 @@ export function sanitizeModules(list) {
 export async function planQueries({ question, today, tail = "", signal, bill }) {
   const messages = [{ role: "system", content: PROMPT(today) }, { role: "user", content: `${tail ? `Recent conversation (context only):\n${tail.slice(0, 900)}\n\n` : ""}Question: ${String(question).slice(0, 1200)}` }];
   const attempt = async (msgs) => {
-    const json = await chat({ messages: msgs, model: CHAT_MODEL.id, maxTokens: 900, temperature: 0.1, signal, timeoutMs: 40000, fast: true });
-    bill?.(json);
-    return parseJson(textOf(json.choices?.[0]?.message)) || {};
+    const { obj } = await chatJson({ messages: msgs, model: CHAT_MODEL.id, maxTokens: 900, temperature: 0.1, signal, timeoutMs: 40000, fast: true }, bill);
+    return obj || {};
   };
   let out = await attempt(messages);
   const check = (o) => {
