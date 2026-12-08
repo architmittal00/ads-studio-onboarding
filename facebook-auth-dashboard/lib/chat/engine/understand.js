@@ -1,6 +1,7 @@
 import { Cancelled, chat, parseJson, textOf } from "../llm";
 import { CHAT_MODEL } from "../models";
 import { FACT_KEY_IDS } from "../accountContext";
+import { routeOverride } from "./guards";
 
 // Step 1 of a turn: what does the person want, and what are the exact inputs? One small, closed-form classification (open-weight model)
 // instead of letting a model improvise a whole investigation. The intent picks a coded workflow (workflows.js).
@@ -100,7 +101,7 @@ export async function understand({ message, today, tail = "", pending = null, si
     const json = await chat({ messages: [{ role: "system", content: PROMPT(today) }, { role: "user", content: context }], model: CHAT_MODEL.id, maxTokens: 600, signal, timeoutMs: 30000, fast: true });
     bill?.(json);
     const out = parseJson(textOf(json.choices?.[0]?.message)) || {};
-    const intent = INTENTS[out.intent] ? out.intent : "explore";
+    const intent = routeOverride(message, INTENTS[out.intent] ? out.intent : "explore"); // the model's classification, then the code-level safety net
     return {
       offTopic: out.off_topic === true,
       intent,

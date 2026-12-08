@@ -15,6 +15,8 @@ export const CHECKS = [
   // ── the delivery question that was answered with ROAS and a false "only 8 Dec" claim ──
   { name: "delivery question names frequency and impressions", run: () => { const a = metricsAsked(Q_DELIVERY); return a.includes("frequency") && a.includes("impressions") ? null : `got ${bag(a)}`; } },
   { name: "delivery question is never routed to the ROAS workflow", run: () => (routeOverride(Q_DELIVERY, "why_changed") === "delivery_check" && routeOverride(Q_DELIVERY, "explore") === "delivery_check" ? null : "not rerouted") },
+  { name: "a frequency trend question is a delivery question", run: () => (routeOverride("has my frequency gone up this month?", "segment_trend") === "delivery_check" ? null : "not rerouted") },
+  { name: "a ROAS trend question is not rerouted", run: () => (routeOverride("What is the ROAS trend for iPhone over the last 30 days?", "segment_trend") === "segment_trend" ? null : "wrongly rerouted") },
   { name: "a ROAS question is not rerouted", run: () => (routeOverride("Why did my ROAS drop after 23 Nov?", "why_changed") === "why_changed" ? null : "wrongly rerouted") },
   { name: "headline ROAS for a frequency question is flagged", run: () => (contractIssues({ question: Q_DELIVERY, slots: { since: "2026-12-01" }, stat: { label: "ROAS" }, results: [compare()] }).some((i) => i.type === "metric") ? null : "not flagged") },
   { name: "headline Frequency for a frequency question passes", run: () => (contractIssues({ question: Q_DELIVERY, slots: { since: "2026-12-01" }, stat: { label: "Frequency" }, results: [compare()] }).length === 0 ? null : "flagged wrongly") },
