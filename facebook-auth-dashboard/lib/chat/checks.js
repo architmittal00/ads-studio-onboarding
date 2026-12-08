@@ -5,6 +5,8 @@ import { checkReplay, replayCapture } from "./replay";
 import { decideEntity, fatigueScore, premiseCheck } from "./engine/analyzers";
 import { rankCandidates, decide, pickCandidate } from "./catalog";
 import { SPECS, specFor } from "./skillspec";
+import { skillMatches } from "./engine/matchers";
+import { CONTEXT_CORPUS, ORDER_CORPUS, PERIOD_CORPUS, ROUTING_CORPUS } from "./routingCorpus";
 import { rankRows, valueOf } from "./resultset";
 import { ADD_TO_CART_TYPES, pickAnyActionValue } from "../insightsMetrics";
 import { bindFacts, factsForAccount, factsForLanding, factsForRanking, factsForDecision } from "./engine/facts";
@@ -240,6 +242,19 @@ export const CHECKS = [
   { name: "landing page and URL questions are landing page questions", run: () => (landingFrameFromText("Which landing pages do my ads send traffic to?", "2026-12-09") && landingFrameFromText("What URLs do my campaigns point to?", "2026-12-09") && landingFrameFromText("Which landing page gets the most spend?", "2026-12-09")?.orderBy === "spend" && landingFrameFromText("which landing page has the best ROAS for my ads", "2026-12-09")?.orderBy === "roas" ? null : "not recognised") },
   { name: "placement questions, audits and explanations are not landing page questions", run: () => { for (const q of ["Which placement do my ads show in most?", "Where do my ads appear on Instagram?", "Audit my landing page", "Why is my landing page converting badly?", "What does landing page mean?", "Which ads have the best ROAS?"]) if (landingFrameFromText(q, "2026-12-09")) return `matched: ${q}`; return null; } },
   { name: "landing page facts carry the address, the ads, the spend and the traced share", run: () => { const f = factsForLanding({ coverage: { ads_read: 40, spend_traced_to_a_page_pct: 82, catalog_ads_without_a_single_page: 5, ads_whose_page_could_not_be_resolved: 3 }, pages: [{ url: "https://thestudiobagru.com/collections/jackets", label: "Jackets collection", ads: 14, spend: 52000, share_of_traced_spend_pct: 38.5, purchases: 160, roas: 3.9 }] }, "INR").map((x) => x.text).join(" | "); return f.includes("thestudiobagru.com/collections/jackets") && f.includes("14") && f.includes("38.5%") && f.includes("82%") ? null : f; } },
+  // ── the routing bank: every labelled question must be claimed by exactly the skill it is labelled with (null = by none) ──
+  { name: "routing corpus: every question goes to its labelled skill and to no other", run: () => {
+    const bad = [];
+    for (const c of ROUTING_CORPUS) {
+      const got = skillMatches(c.q, "2026-12-09").map((m) => m.id);
+      const ok = c.expect === null ? got.length === 0 : got.length === 1 && got[0] === c.expect;
+      if (!ok) bad.push(`"${c.q.slice(0, 70)}" expected ${c.expect || "none"}, got ${got.join("+") || "none"}`);
+    }
+    return bad.length ? `${bad.length} of ${ROUTING_CORPUS.length}: ${bad.slice(0, 6).join(" || ")}` : null;
+  } },
+  { name: "context corpus: every question continues, switches or stands alone as labelled", run: () => { const bad = []; for (const c of CONTEXT_CORPUS) { const got = contextShift(c.q, c.last).mode; if (got !== c.expect) bad.push(`"${c.q.slice(0, 60)}" expected ${c.expect}, got ${got}`); } return bad.length ? `${bad.length} of ${CONTEXT_CORPUS.length}: ${bad.slice(0, 6).join(" || ")}` : null; } },
+  { name: "period corpus: written periods and dates are read as labelled", run: () => { const bad = []; for (const c of PERIOD_CORPUS) { if (c.dates) { const d = datesFromText(c.q, "2026-12-09"); if (!d || d.since !== c.dates[0] || d.until !== c.dates[1]) bad.push(`"${c.q}" dates ${bag(d)}`); } else { const n = periodFromText(c.q, c.today || null); if (n !== c.days) bad.push(`"${c.q}" days ${n}, expected ${c.days}`); } } return bad.length ? `${bad.length} of ${PERIOD_CORPUS.length}: ${bad.join(" || ")}` : null; } },
+  { name: "order corpus: lowest / highest / best / worst rank the right end first", run: () => { const bad = []; for (const c of ORDER_CORPUS) { const got = fixLookupOrder(c.q, { metric: c.metric, order: c.expect === "top" ? "bottom" : "top" }).order; if (got !== c.expect) bad.push(`"${c.q}" ${got}, expected ${c.expect}`); } return bad.length ? `${bad.length} of ${ORDER_CORPUS.length}: ${bad.join(" || ")}` : null; } },
 ];
 
 /** Golden answers (recorded real runs): each is replayed through today's display code. A knownFailing case must still fail; when it passes, the flag is stale. */

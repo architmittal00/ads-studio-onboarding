@@ -14,6 +14,7 @@ import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
 import { bindFacts } from "./facts";
+import { skillMatches } from "./matchers";
 import { accountScalarFrame, landingFrameFromText, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
@@ -310,6 +311,6 @@ export async function runChatTurn(params) {
   const entities = u.intent === "entity_followup" ? run.slots.refs : entitiesFromResults(run.results);
   // What this answer was built from, kept for replay (lib/chat/replay.js): never sent to the browser.
   const dropViz = (d) => { if (!d || typeof d !== "object" || Array.isArray(d)) return d; const { visuals, ...rest } = d; void visuals; return rest; };
-  const capture = failed ? null : { v: 1, question: message, today, account: meta.name, currency: meta.currency, intent: u.intent, slots: u.slots, results: run.results.map((r) => ({ name: r.name, args: r.args, data: dropViz(r.data) })), visuals: ctx.visuals, items: run.items, gaps: run.gaps, notes: run.notes, computed: run.computed, ledger: run.ledger, answer, verdict: gistOut?.verdict || null, widgets: (gistOut?.items || []).map((v) => ({ type: v.type, title: v.title || "" })), checks, qframe, context: ctxShift };
+  const capture = failed ? null : { v: 1, question: message, today, account: meta.name, currency: meta.currency, intent: u.intent, slots: u.slots, results: run.results.map((r) => ({ name: r.name, args: r.args, data: dropViz(r.data) })), visuals: ctx.visuals, items: run.items, gaps: run.gaps, notes: run.notes, computed: run.computed, ledger: run.ledger, answer, verdict: gistOut?.verdict || null, widgets: (gistOut?.items || []).map((v) => ({ type: v.type, title: v.title || "" })), checks, qframe, context: ctxShift, route: skillMatches(message, today, lastFrame).map((m) => m.id) };
   return { capture, memo, entities, frame: u.intent === "entity_followup" ? undefined : frameOf(u), answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
 }
