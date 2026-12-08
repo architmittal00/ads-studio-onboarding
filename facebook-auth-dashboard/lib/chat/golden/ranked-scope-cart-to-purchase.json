@@ -1,0 +1,132 @@
+{
+ "name": "ranked scope: only the ranking's own bars and table, the card is the worst item",
+ "capture": {
+  "v": 1,
+  "question": "Which creatives inside the LAL CBO 21 October campaign have the worst cart-to-purchase rate?",
+  "today": "2026-12-08",
+  "account": "Studio Bagru",
+  "currency": "INR",
+  "intent": "ranked_scope",
+  "slots": {
+   "scope": {
+    "level": "campaign",
+    "id": "120250000000001",
+    "name": "SR1201_LAL_CBO_21_October_2026_DPA"
+   },
+   "rank": {
+    "level": "ad",
+    "metric": "cart_to_purchase",
+    "order": "asc",
+    "top_n": null
+   },
+   "last_n_days": 14
+  },
+  "results": [
+   {
+    "name": "rank_entities",
+    "args": {
+     "level": "ad",
+     "metric": "cart_to_purchase",
+     "order": "asc"
+    },
+    "data": {
+     "period": {
+      "since": "2026-11-24",
+      "until": "2026-12-07"
+     },
+     "level": "ad",
+     "metric": "cart_to_purchase",
+     "order": "asc",
+     "baseline": 8.9,
+     "floor": "at least 35 add to carts",
+     "rows_in_scope": 9,
+     "left_out_small": 4,
+     "ranked": [
+      {
+       "id": "1",
+       "name": "CAT | All Products",
+       "value": 4.1,
+       "vs_baseline_pct": -53.9,
+       "gap_pp": -4.8,
+       "missing_purchases": 28,
+       "carts": 590,
+       "purchases": 24,
+       "spend": 76168,
+       "cost_per_purchase": 3173,
+       "roas": 4.16
+      },
+      {
+       "id": "2",
+       "name": "prs_Jackets_Video Hook 6",
+       "value": 6.3,
+       "vs_baseline_pct": -29.2,
+       "gap_pp": -2.6,
+       "missing_purchases": 14,
+       "carts": 318,
+       "purchases": 20,
+       "spend": 19371,
+       "cost_per_purchase": 968,
+       "roas": 3.03
+      }
+     ]
+    }
+   }
+  ],
+  "visuals": [
+   {
+    "id": "v1",
+    "type": "bars",
+    "title": "Ads ranked by cart \u2192 purchase (lowest first), 2026-11-24 to 2026-12-07",
+    "items": [
+     {
+      "label": "CAT | All Products",
+      "value": 4.1,
+      "text": "4.1%"
+     }
+    ],
+    "unit": ""
+   },
+   {
+    "id": "v2",
+    "type": "table",
+    "title": "Detail",
+    "columns": [
+     {
+      "key": "name",
+      "label": "Name"
+     }
+    ],
+    "rows": [
+     {
+      "name": "CAT | All Products"
+     }
+    ]
+   }
+  ],
+  "items": [
+   {
+    "label": "Ranking"
+   }
+  ],
+  "gaps": [],
+  "notes": [],
+  "computed": {},
+  "ledger": [],
+  "answer": "# The worst cart-to-purchase rate inside the campaign is CAT | All Products at 4.1% against 8.9% for the whole campaign.\n\nIt is missing about 28 purchases at the campaign's own rate."
+ },
+ "expect": {
+  "widgetTypesOnly": [
+   "bars",
+   "table"
+  ],
+  "noWidgetTitle": [
+   "by spend",
+   "fatigue",
+   "what moved most"
+  ],
+  "noContractIssues": true,
+  "noClaimIssues": true,
+  "noDraftTalk": true,
+  "statLabel": "CAT | All Products"
+ }
+}

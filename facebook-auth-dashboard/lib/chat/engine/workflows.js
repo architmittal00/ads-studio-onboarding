@@ -214,6 +214,20 @@ async function entityDecision(run, { emit }) {
   emit(3);
 }
 
+// ── a ranking INSIDE one campaign or ad set (skill: rank within a scope, by any metric incl. derived ratios) ────────────────────────
+async function rankedScope(run, { emit }) {
+  const { scope, rank } = run.slots;
+  const n = run.slots.last_n_days || 14;
+  const args = { level: rank.level, metric: rank.metric, order: rank.order, top_n: rank.top_n || 8, last_n_days: n, ...(scope.level === "campaign" ? { campaign_id: scope.id } : { adset_id: scope.id }) };
+  const r = await call(run, `${{ ad: "Ads", adset: "Ad sets", campaign: "Campaigns" }[rank.level]} inside ${scope.name}, ranked by ${rank.metric.replace(/_/g, " ")}`, "rank_entities", args);
+  emit(0); emit(1);
+  local(run, "Reading the ranking against the whole scope");
+  run.computed.scope = { level: scope.level, id: scope.id, name: scope.name };
+  if (r) run.computed.ranking = { level: rank.level, metric: rank.metric, order: rank.order, baseline_for_whole_scope: r.baseline, volume_rule: r.floor, items_in_scope: r.rows_in_scope, items_left_out_for_low_volume: r.left_out_small, period: r.period };
+  run.notes.push(`The question is about the ${{ ad: "ads", adset: "ad sets", campaign: "campaigns" }[rank.level]} INSIDE ${scope.name} (a ${scope.level === "adset" ? "ad set" : scope.level}), ranked by ${rank.metric.replace(/_/g, " ")} (${rank.order === "asc" ? "lowest first" : "highest first"}). The ranked list and its numbers are in the data (ranked, with the whole-scope baseline). Do NOT write a table: the table and chart are drawn from the data. Name the first few items with their value against the baseline, say which rule left small items out, and never describe anything outside this scope.`);
+  emit(2);
+}
+
 // ── when / by whom was something launched or changed ────────────────────────────────────────
 async function lifecycle(run, { emit }) {
   const s = run.slots;
@@ -547,6 +561,7 @@ async function explain(run, { emit }) { emit(0); run.noData = true; }
 
 export const WORKFLOWS = {
   site_audit: { plan: ["Find the website to review", "Screenshot the page on phone and desktop", "Review it like a conversion specialist", "Check how its traffic behaves", "Write the audit"], run: siteAudit },
+  ranked_scope: { plan: ["Find the campaign or ad set you mean", "Read every item inside it", "Rank them against the whole scope", "Write the answer"], run: rankedScope },
   entity_decision: { plan: ["Find the item you mean", "Read how it did now and before", "Check what you said about it", "Apply the pause / keep / scale rules"], run: entityDecision },
   entity_followup: { plan: ["Find the items you mean", "Look up where they sit and how they are doing", "Write the answer"], run: entityFollowup },
   lifecycle: { plan: ["List what was launched in the window", "Read the edits people made", "Line launches up with who made them", "Write the answer"], run: lifecycle },

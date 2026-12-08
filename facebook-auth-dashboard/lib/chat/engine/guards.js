@@ -1,4 +1,4 @@
-import { ASK_PATTERNS, BREAKDOWN_METRICS, CART_LEAK_RE, DELIVERY_METRICS, LOOKUP_METRICS, STAT_SPEC, TREND_METRICS, WHY_METRICS } from "../metrics";
+import { RANK_METRICS, metricById, ASK_PATTERNS, BREAKDOWN_METRICS, CART_LEAK_RE, DELIVERY_METRICS, LOOKUP_METRICS, STAT_SPEC, TREND_METRICS, WHY_METRICS } from "../metrics";
 
 // Guards that apply to EVERY answer, whatever the question type: what each data step really covered (the coverage ledger), shortening evidence
 // without hiding its ends, checking the answer's claims of absence against that coverage, and checking that the headline answers the metric and
@@ -6,7 +6,7 @@ import { ASK_PATTERNS, BREAKDOWN_METRICS, CART_LEAK_RE, DELIVERY_METRICS, LOOKUP
 
 // ── questions about WHEN or BY WHOM something happened (launched, created, paused, edited) need dates and events, not performance numbers ──
 export const EVENT_Q = /\b(when|what date|launch(ed|es|ing)?|created?|set up|started|paused?|turned (it )?(off|on)|switched (it )?(off|on)|edited|changed|who (made|did|changed|paused|edited|created|launched|turned))\b/i;
-const EVENT_EXEMPT = new Set(["site_audit", "explain_concept", "what_if", "lifecycle", "delivery_check", "why_changed", "save_context"]);
+const EVENT_EXEMPT = new Set(["site_audit", "explain_concept", "what_if", "lifecycle", "delivery_check", "why_changed", "save_context", "entity_decision", "entity_followup", "ranked_scope"]);
 /** Entities (ad sets, campaigns, ads) created inside a window of dates, newest first. Each needs `created` as YYYY-MM-DD. */
 export function createdIn(items, since, until) {
   return items.filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(String(e.created || "")) && (!since || e.created >= since) && (!until || e.created <= until)).sort((a, b) => String(b.created).localeCompare(String(a.created)));
@@ -158,6 +158,68 @@ export function claimsFromText(question) {
     if (d && !out.some((c) => c.metric === id)) out.push({ metric: id, direction: d[1] ? "up" : "down" });
   }
   return out;
+}
+
+// ── a ranking inside a named scope ("Which creatives inside the LAL CBO 21 October campaign have the worst cart-to-purchase rate?") ──
+const RANK_WORD = /\b(worst|best|top|highest|lowest|biggest|largest|most|least|bottom|rank(ed|ing)?|weakest|strongest)\b/i;
+const LEVEL_PARENT = { ad: ["campaign", "adset"], adset: ["campaign"] };
+/**
+ * The ranking a question asks for, read from its words: what to rank (creatives / ads -> ad, ad sets), by which metric (any ranking metric, including the derived
+ * cart-to-purchase rate), which end, how many, and the scope mention ("inside the LAL CBO 21 October campaign"). null unless all of level, metric, rank word and scope are there.
+ * -> { level, metric, order: "asc"|"desc", top_n, last_n_days, scope: { text, level } }
+ */
+export function rankFrameFromText(question) {
+  const q = String(question || "");
+  if (!RANK_WORD.test(q)) return null;
+  const head = q.split(/\b(?:inside|within|under|in)\b/i)[0] || q;
+  const level = /\bad ?sets?\b/i.test(head) ? "adset" : /\b(creatives?|ads?)\b/i.test(head) ? "ad" : null;
+  if (!level) return null;
+  const metric = metricsAsked(q).find((k) => RANK_METRICS.includes(k));
+  if (!metric) return null;
+  const scope = mentionsFromText(q).find((m) => m.level && LEVEL_PARENT[level].includes(m.level));
+  if (!scope) return null;
+  const def = metricById(metric);
+  const worst = /\b(worst|lowest|least|bottom|weakest|smallest)\b/i.test(q);
+  const dir = def.dir === 0 ? (worst ? -1 : 1) : (worst ? -def.dir : def.dir); // 1 = highest value first
+  const n = q.match(/\b(?:top|best|worst|bottom|lowest|highest)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i);
+  const days = q.match(/\b(?:last|past)\s+(\d+)\s+days?\b/i);
+  return { level, metric, order: dir === 1 ? "desc" : "asc", top_n: n ? (NUM_WORDS[n[1].toLowerCase()] || Number(n[1])) : null, last_n_days: days ? Number(days[1]) : null, scope };
+}
+
+/** Markdown tables in a written answer: the tables and charts come from the data, so a hand-typed one is removed (it can be mis-sorted or mis-labelled). */
+export function stripMarkdownTables(text) {
+  const lines = String(text || "").split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*\|.*\|\s*$/.test(lines[i]) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1] || "")) { while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) i++; i--; continue; }
+    out.push(lines[i]);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
+/** The answer without the paragraph that thinks aloud ("Wait, I need to correct..."). */
+export function removeDraftTalk(text) {
+  return String(text || "").split(/\n{2,}/).filter((p) => !draftTalk(p)).join("\n\n");
+}
+
+// ── number binding: every figure in the prose should come from the evidence ──
+const nums = (text) => { const out = []; for (const m of String(text).matchAll(/\d[\d,]*\.?\d*/g)) { const v = Number(m[0].replace(/,/g, "").replace(/\.$/, "")); if (Number.isFinite(v)) out.push(v); } return out; };
+/**
+ * Figures in an answer's prose that match nothing in its evidence (within 1%, or a percent / x100 of one). Dates, years, fenced blocks and small whole numbers
+ * (counts like "5 ads") are not checked. -> [string]. A figure the writer worked out itself (a sum, a difference) shows up here too: it is a signal to look, not a verdict.
+ */
+export function unboundNumbers(text, evidence) {
+  const have = nums(typeof evidence === "string" ? evidence : JSON.stringify(evidence)).map(Math.abs);
+  const prose = String(text || "").replace(/```[\s\S]*?```/g, "").replace(/\d{4}-\d{2}-\d{2}/g, "").replace(/\b\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*( \d{4})?/gi, "").replace(/\b(19|20)\d{2}\b/g, "");
+  const near = (v, w) => Math.abs(v - w) <= Math.max(0.06, Math.abs(w) * 0.01);
+  const bad = [];
+  for (const m of prose.matchAll(/\d[\d,]*\.?\d*/g)) {
+    const raw = m[0].replace(/\.$/, "");
+    const v = Number(raw.replace(/,/g, ""));
+    if (!Number.isFinite(v) || (Number.isInteger(v) && v < 100 && !raw.includes(","))) continue;
+    if (!have.some((w) => near(v, w) || near(v, w * 100) || near(v * 100, w) || near(v, w / 1000) || near(v, w * 1000))) bad.push(raw);
+  }
+  return [...new Set(bad)].slice(0, 8);
 }
 
 // ── draft talk: the writer thinking aloud inside the answer ("Wait, I need to correct the framing") is never part of an answer ──
