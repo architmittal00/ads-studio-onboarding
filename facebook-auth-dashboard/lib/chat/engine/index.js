@@ -14,7 +14,7 @@ import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
 import { bindFacts } from "./facts";
-import { unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { accountScalarFrame, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -105,6 +105,9 @@ export async function runChatTurn(params) {
   // "and last week?", "what about CTR?": a follow-up that does not state its own period, metric, level or cut keeps the last answer's.
   const carried = inheritFrame(message, u, lastFrame);
   u.slots = carried.slots;
+  // "What is the account-level blended cost per purchase and ROAS for 1-7 Dec?": the account's own number(s), not a ranking of campaigns.
+  const acctFrame = !pending?.ask && !["site_audit", "explain_concept", "save_context", "take_action", "entity_followup"].includes(u.intent) ? accountScalarFrame(message, today) : null;
+  if (acctFrame) { u.intent = "account_metrics"; u.slots = { ...u.slots, ...acctFrame }; }
   act({ id: "understood", label: `Understood this as ${INTENT_LABEL[u.intent] || specFor(u.intent)?.label || "a question"}`, state: "done", ms: tUnderstand });
 
   const savedNow = await saveStated({ u, message, ctx, accountFacts, email, accountId });

@@ -191,6 +191,22 @@ export const TOOL_DEFS = [
   {
     type: "function",
     function: {
+      name: "get_account_metrics",
+      description: "The whole ad account's own numbers for a period (ROAS, cost per purchase, spend, CTR, CPM, purchases, revenue, frequency, reach, impressions, AOV, cart-to-purchase rate), each with the equal period before it. Use it for 'what was my ROAS / cost per purchase / spend ... (for the account, last week, 1-7 Dec)'.",
+      parameters: {
+        type: "object",
+        properties: {
+          metrics: { type: "array", items: { type: "string", enum: [...RANK_METRICS, "aov"] }, description: "1-4 metrics." },
+          last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 7." },
+          since: { type: "string", description: "YYYY-MM-DD (with until)" }, until: { type: "string" },
+        },
+        required: ["metrics"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "rank_entities",
       description: "Rank campaigns, ad sets or ads (inside one campaign or ad set when an id is given, else across the whole account) by any ranking metric, including derived ratios such as cart-to-purchase rate (purchases per add to cart). Items with too little volume are left out of the ranking and counted. Use it for 'which ads in campaign X have the worst / best <metric>' and for any ranking inside a named scope.",
       parameters: {
@@ -341,7 +357,7 @@ export const TOOL_DEFS = [
 
 // Tools whose charts can be re-run for another period right on the chart (no model call): the page posts the tool name and its
 // arguments back to /api/chat/widget with a new number of days.
-export const REFRESHABLE = new Set(["rank_entities", "get_performance", "get_breakdown", "compare_periods", "get_funnel", "get_heatmap", "get_creatives"]);
+export const REFRESHABLE = new Set(["get_account_metrics", "rank_entities", "get_performance", "get_breakdown", "compare_periods", "get_funnel", "get_heatmap", "get_creatives"]);
 // Which tool call a chart is being built for: several calls run side by side on one turn, so each gets its own view of the turn's context
 // (same shared list of visuals, its own list of "listed" charts and its own recipe) and addVisual stamps the recipe on the chart.
 export async function runTool(name, args, ctx) {
@@ -471,6 +487,23 @@ async function runToolInner(name, args, ctx) {
       ids.push(addVisual(ctx, dataTable(`Funnel by ${split}`, [{ key: "name", label: split === "campaign" ? "Campaign" : "Device" }, { key: "spend", label: "Spend", align: "right" }, { key: "ctr", label: "CTR", align: "right" }, { key: "clk", label: "Click → page view", align: "right" }, { key: "atc", label: "Page view → cart", align: "right" }, { key: "ic", label: "Cart → checkout", align: "right" }, { key: "pur", label: "Checkout → purchase", align: "right" }], rows.map((x) => ({ name: x.name, spend: fmt("money", x.spend, cur), ctr: fmt("pct", x.r.ctr), clk: fmt("pct", x.r.click_lpv), atc: fmt("pct", x.r.lpv_atc), ic: fmt("pct", x.r.atc_ic), pur: fmt("pct", x.r.ic_purchase) }))), `Funnel stage rates for each ${split}`));
     }
     return { period: pa, previous_period: accB ? pb : null, volumes: tidy(accA), previous_volumes: accB ? tidy(accB) : null, stage_rates_pct: r, previous_stage_rates_pct: prev, landing_page_views_tracked: hasLpv, leaks_ranked_worst_first: leaks, money_wasted_between_click_and_page_view: wasted, ...(splitInfo ? { split_by: split, split: splitInfo } : {}), visuals: takeListed(ctx), visual_ids: ids };
+  }
+  if (name === "get_account_metrics") {
+    const asked = (Array.isArray(a.metrics) ? a.metrics : []).map((m) => metricById(m)).filter(Boolean).slice(0, 4);
+    if (!asked.length) throw new Error("No metric to report");
+    const pa = periodOf({ last_n_days: a.last_n_days || 7, since: a.since, until: a.until }, ctx.today, "a");
+    const pb = periodOf({ last_n_days: a.last_n_days || 7, since: a.since, until: a.until }, ctx.today, "b");
+    const [A, B] = await Promise.all([insightRows(ctx, "account", pa, { keys: FUNNEL_KEYS }), insightRows(ctx, "account", pb, { keys: FUNNEL_KEYS })]);
+    const tA = totalsOf(A, FUNNEL_KEYS); const tB = totalsOf(B, FUNNEL_KEYS);
+    const cur = ctx.currency;
+    const round2 = (v) => (v === null ? null : Math.round(v * 100) / 100);
+    const metrics = asked.map((m) => { const now = round2(valueOf(m.id, tA)); const before = round2(valueOf(m.id, tB)); return { id: m.id, label: m.label, now, before, change_pct: now !== null && before ? Math.round(((now - before) / Math.abs(before)) * 1000) / 10 : null }; });
+    const withValue = metrics.filter((m) => m.now !== null);
+    if (!withValue.length) throw new Error("The account has no data for this period");
+    const spec = Object.fromEntries(asked.map((m) => [m.id, [m.label, m.kind, m.dir === -1]]));
+    const va = Object.fromEntries(asked.map((m) => [m.id, valueOf(m.id, tA)])); const vb = Object.fromEntries(asked.map((m) => [m.id, valueOf(m.id, tB)]));
+    const id = addVisual(ctx, kpiCompare(`Account, ${pa.since} to ${pa.until} against ${pb.since} to ${pb.until}`, va, vb, cur, [`${pa.since} to ${pa.until}`, `${pb.since} to ${pb.until}`], spec), "Tiles with the account's numbers for the period and the change against the period before");
+    return { period: pa, previous_period: pb, level: "account", metrics, spend: round2(Number(tA.spend) || null), visuals: takeListed(ctx), visual_ids: [id] };
   }
   if (name === "rank_entities") {
     const level = ["campaign", "adset", "ad"].includes(a.level) ? a.level : "ad";
