@@ -99,7 +99,7 @@ function noteChanges(run, ch) {
   const c = ch?.coverage;
   if (!c) return;
   run.computed.change_log_coverage = { window: `${c.since} to ${c.until}`, edits_by_people: c.edits_by_people, edits_by_kind: c.edits_by_kind, edits_per_day: c.edits_per_day, automatic_meta_events_not_listed: c.automatic_meta_events_not_listed, list_was_cut: c.cut };
-  if (c.cut) run.gaps.push(`The change log had ${c.edits_by_people} edits in this window and only the latest ${c.listed} are listed (budget, bid, targeting and campaign edits first, then the ones nearest the date asked about).`);
+  if (c.cut) run.gaps.push(`The change log had ${c.edits_by_people} edits in this window and only the latest ${c.listed} are listed in the table (budget, bid, targeting and campaign edits first, then the ones nearest the date asked about); the edit_groups cover the same ranking, grouped by day, person and kind.`);
   run.notes.push(`Change log: covers ${c.since} to ${c.until}. ${c.edits_by_people} edits by people (per day: ${JSON.stringify(c.edits_per_day)}) and ${c.automatic_meta_events_not_listed} automatic Meta events (ads delivered, review results) that are not edits and are not listed. Say a change did NOT happen only if its date lies inside this window and no edit appears for it.`);
 }
 
@@ -111,10 +111,10 @@ async function whyChanged(run, { emit }) {
   // The change history first: edits made in the account are drawn on the trend next to the dates the person gave.
   const yest = addDays(run.ctx.today, -1);
   const win = p.cmp.since ? { since: p.wideSince, until: p.wideUntil } : { since: addDays(yest, -(Math.min(p.days * 2, 60) - 1)), until: yest };
-  const changes = await call(run, "Changes made in the account", "get_changes", { ...win, limit: 60 });
+  const changes = await call(run, "Changes made in the account", "get_changes", { ...win, limit: 60, ...(p.cmp.since ? { focus_date: p.cmp.since } : stated[0]?.date ? { focus_date: stated[0].date } : {}) });
   noteChanges(run, changes);
   const byDay = new Map();
-  for (const e of changes?.events || []) { const d = String(e.when || "").slice(0, 10); if (/^\d{4}-\d{2}-\d{2}$/.test(d) && !byDay.has(d)) byDay.set(d, `${e.what || "Change"}${e.on ? `: ${String(e.on).replace(/^(CAMPAIGN|ADSET|AD) /i, "").slice(0, 26)}` : ""}`); }
+  for (const g of changes?.edit_groups || []) { if (/^\d{4}-\d{2}-\d{2}$/.test(g.date) && !byDay.has(g.date)) byDay.set(g.date, `${g.what || "Change"}${g.count > 1 ? ` x${g.count}` : g.examples?.[0]?.on ? `: ${String(g.examples[0].on).slice(0, 26)}` : ""}`); }
   const perDay = changes?.coverage?.edits_per_day || {};
   const editMarks = [...byDay.entries()].sort((x, y) => (perDay[y[0]] || 0) - (perDay[x[0]] || 0) || x[0].localeCompare(y[0])).slice(0, 4).map(([date, label]) => ({ date, label })).sort((x, y) => x.date.localeCompare(y.date));
   const marks = [...stated, ...editMarks].slice(0, 8);
