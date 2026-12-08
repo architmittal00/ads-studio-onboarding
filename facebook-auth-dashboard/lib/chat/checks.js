@@ -200,6 +200,9 @@ export const CHECKS = [
   { name: "decide skill: its examples route to it and its counter-examples do not", run: () => { const s = specFor("entity_decision"); for (const q of s.examples) if (!DECIDE_Q.test(q)) return `does not route: ${q}`; for (const q of s.notExamples) if (DECIDE_Q.test(q)) return `wrongly routes: ${q}`; return null; } },
   { name: "rank skill: its examples route to it and its counter-examples do not", run: () => { const s = specFor("ranked_scope"); for (const q of s.examples) if (!rankFrameFromText(q)) return `does not route: ${q}`; for (const q of s.notExamples) if (rankFrameFromText(q)) return `wrongly routes: ${q}`; return null; } },
   { name: "decide skill rules: pause below the account's ROAS, scale above it, steps within the cap", run: () => { const r = specFor("entity_decision").rules; return r.pauseBelowRoasPct < 100 && r.scaleAboveRoasPct > 100 && r.scaleStepPct[1] <= specFor("entity_decision").actions.maxBudgetStepPct && r.minPurchases >= 1 ? null : bag(r); } },
+  // ── top N across the account now runs on result sets: the ranked items are remembered by id for "these five" ──
+  { name: "a ranking's items are remembered with their ids for the next question", run: () => { const e = entitiesFromResults([{ name: "rank_entities", args: {}, data: { level: "adset", ranked: [{ id: "11", name: "A" }, { id: "22", name: "B" }] } }]); return e?.level === "adset" && e.items.length === 2 && e.items[0].id === "11" ? null : bag(e); } },
+  { name: "the top-N skill is registered for the lookup intent with a plan, brief and widgets", run: () => { const s = specFor("performance_lookup"); return s?.plan?.length === 3 && s.answer.brief.includes("Do NOT write a table") && s.answer.widgets.join() === "bars,table" ? null : bag(s && s.id); } },
 ];
 
 /** Golden answers (recorded real runs): each is replayed through today's display code. A knownFailing case must still fail; when it passes, the flag is stale. */

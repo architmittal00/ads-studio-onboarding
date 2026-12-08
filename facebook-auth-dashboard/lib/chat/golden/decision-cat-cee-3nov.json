@@ -1,0 +1,158 @@
+{
+ "name": "pause decision (CAT_cee_3Nov): the card is the item's own frequency, only its trend is shown",
+ "capture": {
+  "v": 1,
+  "source": "Figures taken from the production answers of 2026-12-08 (Studio Bagru), assembled by hand into the shape of a trace because the trace export was not reachable; replace with exported traces when available.",
+  "question": "Should I pause prs_Jackets_pre_ces_CAT_cee_3Nov given its frequency is rising and CTR is falling?",
+  "today": "2026-12-08",
+  "account": "Studio Bagru",
+  "currency": "INR",
+  "intent": "entity_decision",
+  "slots": {
+   "entity": {
+    "level": "ad",
+    "id": "120250000000009",
+    "name": "prs_Jackets_pre_ces_CAT_cee_3Nov",
+    "status": "ACTIVE"
+   },
+   "claims": [
+    {
+     "metric": "frequency",
+     "direction": "up"
+    },
+    {
+     "metric": "ctr",
+     "direction": "down"
+    }
+   ],
+   "last_n_days": 14
+  },
+  "results": [
+   {
+    "name": "get_performance",
+    "args": {
+     "level": "ad",
+     "ids": [
+      "120250000000009"
+     ]
+    },
+    "data": {
+     "rows": [
+      {
+       "id": "120250000000009",
+       "name": "prs_Jackets_pre_ces_CAT_cee_3Nov",
+       "spend": 12111.95,
+       "frequency": 1.65,
+       "ctr": 3.92,
+       "cpm": 292.94,
+       "roas": 4.34,
+       "cost_per_purchase": 390.71,
+       "purchases": 31,
+       "impressions": 41000
+      }
+     ]
+    }
+   }
+  ],
+  "visuals": [
+   {
+    "id": "v1",
+    "type": "trend",
+    "title": "Day by day, 2026-11-10 to 2026-12-07",
+    "series": [
+     {
+      "name": "Frequency (that day)",
+      "key": "frequency",
+      "fmt": "num",
+      "points": []
+     },
+     {
+      "name": "CTR",
+      "key": "ctr",
+      "fmt": "pct",
+      "points": []
+     }
+    ],
+    "markers": []
+   }
+  ],
+  "items": [
+   {
+    "label": "decision"
+   }
+  ],
+  "gaps": [],
+  "notes": [],
+  "computed": {
+   "entity": {
+    "level": "ad",
+    "name": "prs_Jackets_pre_ces_CAT_cee_3Nov"
+   },
+   "decision": {
+    "verdict": "watch",
+    "reasons": [
+     "ROAS is 113% of the account's",
+     "frequency up 16.2%",
+     "CTR down 23.7%"
+    ],
+    "roas_vs_account_pct": 113,
+    "cpa_vs_account_pct": 90,
+    "volume_ok": true,
+    "fatigue": {
+     "score": 2,
+     "signals": [
+      "frequency up 16.2%",
+      "CTR down 23.7%"
+     ]
+    },
+    "claims_checked": [
+     {
+      "metric": "frequency",
+      "claimed": "up",
+      "holds": true,
+      "now": 1.65,
+      "before": 1.42,
+      "change_pct": 16.2
+     },
+     {
+      "metric": "ctr",
+      "claimed": "down",
+      "holds": true,
+      "now": 3.92,
+      "before": 5.14,
+      "change_pct": -23.7
+     }
+    ],
+    "now": {
+     "frequency": 1.65,
+     "ctr": 3.92,
+     "cpm": 292.94,
+     "roas": 4.34,
+     "cost_per_purchase": 390.71,
+     "purchases": 31,
+     "spend": 12111.95
+    },
+    "before": {
+     "frequency": 1.42,
+     "ctr": 5.14,
+     "cpm": 436.75
+    },
+    "account": {
+     "roas": 3.84,
+     "cost_per_purchase": 434.45
+    }
+   }
+  },
+  "ledger": [],
+  "answer": "# Don't pause it — keep it running and watch: ROAS is 113% of the account's.\n\nBoth of your claims hold: frequency is up 16.2% and CTR is down 23.7%."
+ },
+ "expect": {
+  "widgetTypesOnly": [
+   "trend"
+  ],
+  "noContractIssues": true,
+  "noClaimIssues": true,
+  "noDraftTalk": true,
+  "statLabel": "Frequency"
+ }
+}

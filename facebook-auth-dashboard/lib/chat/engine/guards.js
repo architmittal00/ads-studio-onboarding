@@ -29,6 +29,10 @@ export function takeCount(question, items) {
 /** The named things the answer showed, with their ids when the data had them: { level, items: [{ id?, name }] } or null. Remembered for the next question. */
 export function entitiesFromResults(results, { max = 12, top = null } = {}) {
   for (const r of results) {
+    // a ranking (inside a scope or across the account): the ranked items, by id
+    if (r.name === "rank_entities" && ["campaign", "adset", "ad"].includes(r.data?.level) && r.data.ranked?.length) return { level: r.data.level, items: r.data.ranked.slice(0, top || max).map((x) => ({ ...(x.id ? { id: String(x.id) } : {}), name: x.name })) };
+  }
+  for (const r of results) {
     const d = r.data || {};
     if (r.name === "get_performance" && !r.args?.daily && (!r.args?.breakdown || r.args.breakdown === "none") && ["campaign", "adset", "ad"].includes(r.args?.level) && d.rows?.length) {
       return { level: r.args.level, items: d.rows.slice(0, top || max).map((x) => ({ ...(x.id ? { id: String(x.id) } : {}), name: x.name })) };
