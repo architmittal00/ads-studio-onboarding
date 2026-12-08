@@ -174,7 +174,7 @@ export async function runChatTurn(params) {
     const build = () => buildGist({ intent: u.intent, headline: headline.replace(/\*\*/g, ""), run, visuals: ctx.visuals, account: meta.name, currency: meta.currency });
     let gist = build();
     // The contract: does the headline card answer the metric and period that were asked? If not, say so on the card (it lowers the confidence).
-    const broken = contractIssues({ question: message, slots: u.slots, stat: gist.verdict.stat, results: run.results });
+    const broken = contractIssues({ question: message, intent: u.intent, slots: u.slots, stat: gist.verdict.stat, results: run.results });
     if (broken.length) { for (const b of broken) { run.gaps.push(`Headline check: ${b.text}`); checks.push({ check: "contract", reason: b.text }); } gist = build(); }
     const shown = new Set(gist.items.map((v) => v.id));
     const body = report.blocks.filter((b) => !(b.type === "visual" && shown.has(b.visual.id))).map((b, i) => (i === 0 && b.type === "markdown" ? { ...b, text: b.text.replace(/^#\s+.+\n?/m, "").trim() } : b)).filter((b) => b.type !== "markdown" || b.text);

@@ -16,7 +16,7 @@ import { BREAKDOWN_GROUPS, aggregateRowMetrics, deriveRowMetrics, getMetric, res
 // tables) and does the arithmetic in code: models are unreliable at date maths and at maths over many rows.
 
 const FUNNEL_KEYS = ["spend", "impressions", "clicks", "inline_link_clicks", "ctr", "cpc", "cpm", "frequency", "reach", "landing_page_views", "add_to_cart", "initiate_checkout", "add_payment_info", "purchases", "revenue", "roas", "cost_per_purchase", "aov", "lpv_rate", "cart_rate", "ic_rate", "ic_to_purchase_rate", "cvr_rate"];
-const ROW_KEYS = ["spend", "impressions", "clicks", "inline_link_clicks", "ctr", "cpc", "cpm", "frequency", "purchases", "revenue", "roas", "cost_per_purchase", "aov", "landing_page_views", "add_to_cart", "initiate_checkout"];
+const ROW_KEYS = ["spend", "impressions", "reach", "clicks", "inline_link_clicks", "ctr", "cpc", "cpm", "frequency", "purchases", "revenue", "roas", "cost_per_purchase", "aov", "landing_page_views", "add_to_cart", "initiate_checkout"];
 const NAME_FIELD = { campaign: "campaign_name", adset: "adset_name", ad: "ad_name" };
 const ID_FIELD = { campaign: "campaign_id", adset: "adset_id", ad: "ad_id" };
 const MAX_TOOL_CHARS = 12000;
@@ -330,7 +330,12 @@ async function runToolInner(name, args, ctx) {
     const sortKey = a.sort_by && keys.includes(a.sort_by) ? a.sort_by : "spend";
     const metricKind = { roas: "x", ctr: "pct", cpm: "money", cpc: "money", cost_per_purchase: "money", aov: "money", spend: "money", revenue: "money" }[sortKey] || "num";
     const bars = barList(`${level === "account" ? "Account" : level[0].toUpperCase() + level.slice(1) + "s"} by ${sortKey.replace(/_/g, " ")}${a.breakdown && a.breakdown !== "none" ? `, by ${String(a.breakdown).replace(/_/g, " ")}` : ""}`, rows.slice(0, 12).map((r) => ({ label: r.name, value: Number(r[sortKey]) || 0, text: fmt(metricKind, r[sortKey], cur) })), { note: scope || `${period.since} to ${period.until}` });
-    const tbl = dataTable("Detail", [{ key: "name", label: "Name" }, { key: "spend", label: "Spend", align: "right" }, { key: "roas", label: "ROAS", align: "right" }, { key: "purchases", label: "Purchases", align: "right" }, { key: "cpa", label: "Cost / purchase", align: "right" }, { key: "ctr", label: "CTR", align: "right" }, { key: "cpm", label: "CPM", align: "right" }], rows.slice(0, 15).map((r) => ({ name: r.name, spend: fmt("money", r.spend, cur), roas: fmt("x", r.roas), purchases: fmt("num", r.purchases), cpa: fmt("money", r.cost_per_purchase, cur), ctr: fmt("pct", r.ctr), cpm: fmt("money", r.cpm, cur) })), scope || `${period.since} to ${period.until}`);
+    // A ranking by a delivery metric shows the delivery columns (reach, impressions, frequency) instead of the results columns.
+    const delivery = ["reach", "impressions", "frequency"].includes(sortKey);
+    const tbl = dataTable("Detail", delivery
+      ? [{ key: "name", label: "Name" }, { key: "reach", label: "People reached", align: "right" }, { key: "impressions", label: "Impressions", align: "right" }, { key: "frequency", label: "Frequency", align: "right" }, { key: "spend", label: "Spend", align: "right" }, { key: "cpm", label: "CPM", align: "right" }, { key: "roas", label: "ROAS", align: "right" }]
+      : [{ key: "name", label: "Name" }, { key: "spend", label: "Spend", align: "right" }, { key: "roas", label: "ROAS", align: "right" }, { key: "purchases", label: "Purchases", align: "right" }, { key: "cpa", label: "Cost / purchase", align: "right" }, { key: "ctr", label: "CTR", align: "right" }, { key: "cpm", label: "CPM", align: "right" }],
+      rows.slice(0, 15).map((r) => ({ name: r.name, reach: fmt("num", r.reach), impressions: fmt("num", r.impressions), frequency: fmt("num", r.frequency), spend: fmt("money", r.spend, cur), roas: fmt("x", r.roas), purchases: fmt("num", r.purchases), cpa: fmt("money", r.cost_per_purchase, cur), ctr: fmt("pct", r.ctr), cpm: fmt("money", r.cpm, cur) })), scope || `${period.since} to ${period.until}`);
     const ids = [addVisual(ctx, bars, `Ranking chart of the ${rows.length} rows`), addVisual(ctx, tbl, "Table with spend, ROAS, purchases, cost per purchase, CTR, CPM")];
     const map = (level !== "account" && (!a.breakdown || a.breakdown === "none")) ? quadrant(`Scale / fix / cut map of ${level}s: spend against ROAS`, rows.map((r) => ({ name: r.name, spend: Number(r.spend), roas: Number(r.roas) })), { avgRoas: Number(totalsOf(raws, keys).roas), currency: cur }) : null;
     if (map) ids.push(addVisual(ctx, map, `Scatter of ${level}s by spend and ROAS with scale / protect / fix / cut quadrants`));

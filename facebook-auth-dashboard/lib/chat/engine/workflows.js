@@ -240,7 +240,8 @@ async function funnel(run, { emit }) {
 // ── lookup ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 async function lookup(run, { emit }) {
   const s = run.slots;
-  const r = await call(run, "The ranking asked for", "get_performance", { level: s.level, last_n_days: s.last_n_days || 7, breakdown: s.breakdown, sort_by: s.metric, top_n: s.order === "bottom" ? 25 : s.top_n });
+  const r = await call(run, "The ranking asked for", "get_performance", { level: s.level, last_n_days: s.last_n_days || 7, breakdown: s.breakdown, sort_by: s.metric, top_n: s.order === "bottom" ? 25 : Math.max(s.top_n || 1, 5) });
+  if (s.order !== "bottom" && (s.top_n || 1) < 5) run.notes.push(`The person asked for the top ${s.top_n || 1}: answer with that one first, the other rows are there for context.`);
   emit(0);
   if (r?.rows && s.order === "bottom") {
     const spend = num(r.totals?.spend);

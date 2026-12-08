@@ -1,6 +1,6 @@
 import { claimIssues, contractIssues, fitEvidence, metricsAsked, routeOverride, softenClaims } from "./engine/guards";
 import { sanitizeModules } from "./engine/plan";
-import { cleanSlots } from "./engine/understand";
+import { cleanSlots, fixLookupMetric } from "./engine/understand";
 import { buildGist } from "./engine/gist";
 
 // Regression checks built from real answers that went wrong. They run in code only (no model, no Meta, no cost): GET /api/chat/eval?checks=1.
@@ -45,6 +45,12 @@ export const CHECKS = [
   } },
   { name: "short evidence is left alone", run: () => { const { text, compacted } = fitEvidence({ a: [1, 2, 3] }, 6500); return compacted.length === 0 && text === '{"a":[1,2,3]}' ? null : "changed"; } },
 
+  // ── "Which ad set drove the most reach?" was ranked by spend (reach was not a lookup metric) and still said High confidence ──
+  { name: "'drove the most reach' is about reach", run: () => (bag(metricsAsked("Which ad set drove the most reach?")) === '["reach"]' ? null : bag(metricsAsked("Which ad set drove the most reach?"))) },
+  { name: "a lookup metric the model got wrong is corrected from the question", run: () => (fixLookupMetric("Which ad set drove the most reach?", { level: "adset", metric: "spend" }).metric === "reach" ? null : "still spend") },
+  { name: "a correct lookup metric is left alone", run: () => (fixLookupMetric("Which 3 campaigns spent the most?", { level: "campaign", metric: "spend" }).metric === "spend" ? null : "changed") },
+  { name: "a ranking by the wrong metric is flagged on the card", run: () => (contractIssues({ question: "Which ad set drove the most reach?", intent: "performance_lookup", slots: { metric: "spend" }, stat: { label: "22/9/26 | TOF" }, results: [] }).some((i) => i.type === "metric") ? null : "not flagged") },
+  { name: "a ranking by the right metric is not flagged", run: () => (contractIssues({ question: "Which ad set drove the most reach?", intent: "performance_lookup", slots: { metric: "reach" }, stat: { label: "22/9/26 | TOF" }, results: [] }).length === 0 ? null : "flagged wrongly") },
   // ── a lookup by frequency used to rank by spend ──
   { name: "a frequency lookup keeps its metric", run: () => (cleanSlots("performance_lookup", { level: "campaign", metric: "frequency" }).metric === "frequency" ? null : "metric lost") },
   { name: "planner modules are limited to the closed set", run: () => { const m = sanitizeModules([{ module: "compare", level: "adset", focus: "delivery" }, { module: "drop_database" }, { module: "daily", metrics: ["frequency", "evil"] }]); return m.length === 2 && m[0].focus === "delivery" && bag(m[1].metrics) === '["frequency"]' ? null : bag(m); } },

@@ -49,10 +49,12 @@ export function familyOfLabel(label) {
 // ── the contract: does the headline answer what was asked? ───────────────────────────────────
 const span = (since, until) => Math.round((new Date(`${until}T00:00:00Z`) - new Date(`${since}T00:00:00Z`)) / 86400000) + 1;
 /** -> [{ type, text }]: problems between the question (metric, period) and what the headline card and the data actually cover. */
-export function contractIssues({ question, slots = {}, stat, results = [] }) {
+export function contractIssues({ question, intent, slots = {}, stat, results = [] }) {
   const issues = [];
   const asked = metricsAsked(question);
   const slotFamily = { cpa: "cost_per_purchase", cost_per_purchase: "cost_per_purchase", cvr: "cvr" }[slots.metric] || slots.metric;
+  // A ranking must be by the metric the question names (the slot default for other intents is not a claim about the question).
+  if (intent === "performance_lookup" && asked.length && slotFamily && !asked.includes(slotFamily)) issues.push({ type: "metric", text: `The ranking is by ${STAT_SPEC[slotFamily]?.label || slotFamily} but the question is about ${asked.map((k) => STAT_SPEC[k]?.label || k).join(" / ")}.` });
   if (slotFamily && !asked.includes(slotFamily) && STAT_SPEC[slotFamily]) asked.push(slotFamily);
   if (asked.length && stat) {
     const shown = familyOfLabel(stat.label);
