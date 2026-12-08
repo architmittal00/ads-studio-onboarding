@@ -5,7 +5,7 @@ import { detectBreak } from "../visuals";
 import { Cancelled } from "../llm";
 import { describe } from "./describe";
 import { planQueries } from "./plan";
-import { DEFAULT_SHIFT_PCT, EVENT_Q, entityColumns, coverageOf, fitEvidence, matchEntities, scenarioMove, takeCount } from "./guards";
+import { CART_LEAK_Q, DEFAULT_SHIFT_PCT, EVENT_Q, entityColumns, coverageOf, fitEvidence, matchEntities, scenarioMove, takeCount } from "./guards";
 
 // Step 2 of a turn: a CODED workflow per intent. The fixed list of data steps runs in code (in parallel where it can); the model never
 // chooses tools here. Each workflow returns an evidence bundle for the writer, or { ask } when a required input is missing.
@@ -298,6 +298,16 @@ async function accountHealth(run, { emit }) {
 async function funnel(run, { emit }) {
   const p = period(run.slots, 14);
   const a = p.cmp.since ? p.cmp : { last_n_days: p.days };
+  if (CART_LEAK_Q.test(run.question)) {
+    // "Who adds to cart but does not buy?": the metric is the cart-to-purchase rate of each cohort against the account's own, not the number of carts.
+    await Promise.all([
+      call(run, "Cart-to-purchase rate by device, age, placement, campaign and ad set", "get_cart_leak", a),
+      call(run, "The funnel, for context", "get_funnel", { compare: false, ...a }, { quiet: true }),
+    ]);
+    run.notes.push("The question is about carts that do NOT become purchases. The measure is the cart-to-purchase rate (purchases per add to cart) of each cohort against the account's own rate, and purchases missing versus that rate (get_cart_leak). The NUMBER of carts only says where the traffic is, never where carts leak: do not name a cohort because it has the most carts. Name cohorts only from worst_overall / by_kind (they have enough carts), say how far each is below the account rate, and say which kind of cohort (device, age, placement, campaign, ad set) the leak sits in. A cohort inside another (a device inside a campaign) was not tested: say so if it matters.");
+    emit(0); emit(1); emit(2);
+    return;
+  }
   await Promise.all([
     call(run, "Funnel, now vs before, by device", "get_funnel", { compare: true, split_by: "device", ...a }),
     call(run, "Funnel by campaign", "get_funnel", { compare: false, split_by: "campaign", ...a }),

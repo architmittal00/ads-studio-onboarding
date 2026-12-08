@@ -1,4 +1,4 @@
-import { EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
+import { CART_LEAK_Q, rankCartCohorts, EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
 import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric } from "./engine/understand";
 import { buildGist } from "./engine/gist";
@@ -98,6 +98,16 @@ export const CHECKS = [
   { name: "'which campaigns are these ad sets inside' gets the campaign column only", run: () => (bag(entityColumns("Which campaigns are these five ad sets sitting inside?")) === '["campaign"]' ? null : bag(entityColumns("Which campaigns are these five ad sets sitting inside?"))) },
   { name: "asking for launch date and status adds just those columns", run: () => (bag(entityColumns("When were they launched and are they still active?")) === '["status","launched"]' ? null : bag(entityColumns("When were they launched and are they still active?"))) },
   { name: "asking how they performed adds spend and ROAS", run: () => (bag(entityColumns("How did those perform?")) === '["spend","roas"]' ? null : bag(entityColumns("How did those perform?"))) },
+  // ── "Who is adding to cart but not buying: which device or campaign?" ranked by cart COUNT (Android had the most carts) instead of the cart-to-purchase rate ──
+  { name: "'adding to cart but not buying' is a cart-leak question", run: () => (CART_LEAK_Q.test("Who is adding to cart but not buying: which device or campaign?") && CART_LEAK_Q.test("which ad sets have the worst ATC to purchase rate?") && CART_LEAK_Q.test("what is my cart abandonment by age?") ? null : "not recognised") },
+  { name: "an ordinary add-to-cart question is not a cart-leak question", run: () => (CART_LEAK_Q.test("How many add to carts did I get yesterday?") || CART_LEAK_Q.test("Which campaign has the best ROAS?") ? "matched" : null) },
+  { name: "a cart-leak question is routed to the funnel workflow", run: () => (routeOverride("Who is adding to cart but not buying: which device or campaign?", "breakdown_analysis") === "funnel_diagnosis" && routeOverride("Who is adding to cart but not buying: which device or campaign?", "explore") === "funnel_diagnosis" ? null : "not rerouted") },
+  { name: "cohorts are ranked by missing purchases, not by cart count", run: () => {
+    const r = rankCartCohorts([{ kind: "device", name: "android", carts: 5657, purchases: 835 }, { kind: "device", name: "iphone", carts: 1819, purchases: 296 }, { kind: "campaign", name: "LAL", carts: 1749, purchases: 156 }, { kind: "campaign", name: "ASC", carts: 880, purchases: 171 }], { carts: 7514, purchases: 1140 });
+    return r.ranked[0].name === "LAL" && r.ranked[0].excess_abandoned > 100 ? null : bag(r.ranked.map((c) => [c.name, c.excess_abandoned]));
+  } },
+  { name: "a cohort with very few carts is never ranked", run: () => { const r = rankCartCohorts([{ kind: "device", name: "ipod", carts: 3, purchases: 0 }, { kind: "device", name: "android", carts: 900, purchases: 100 }], { carts: 903, purchases: 100 }); return !r.ranked.some((c) => c.name === "ipod") && r.small_left_out === 1 ? null : bag(r); } },
+  { name: "no carts means no cohort ranking", run: () => (rankCartCohorts([{ kind: "device", name: "a", carts: 0, purchases: 0 }], { carts: 0, purchases: 0 }).account_rate_pct === null ? null : "ranked") },
 ];
 
 export function runChecks() {
