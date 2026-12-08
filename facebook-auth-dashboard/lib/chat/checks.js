@@ -1,3 +1,4 @@
+import { cleanDo, entityRegistry, resolveId, specFromModel } from "./actions";
 import { CART_LEAK_Q, rankCartCohorts, EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
 import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric } from "./engine/understand";
@@ -108,6 +109,13 @@ export const CHECKS = [
   } },
   { name: "a cohort with very few carts is never ranked", run: () => { const r = rankCartCohorts([{ kind: "device", name: "ipod", carts: 3, purchases: 0 }, { kind: "device", name: "android", carts: 900, purchases: 100 }], { carts: 903, purchases: 100 }); return !r.ranked.some((c) => c.name === "ipod") && r.small_left_out === 1 ? null : bag(r); } },
   { name: "no carts means no cohort ranking", run: () => (rankCartCohorts([{ kind: "device", name: "a", carts: 0, purchases: 0 }], { carts: 0, purchases: 0 }).account_rate_pct === null ? null : "ranked") },
+  // ── actions from the chat: what a model may suggest and what the executor accepts ──
+  { name: "a pause spec from the model has no id until the evidence gives one", run: () => { const s = specFromModel({ type: "pause", level: "ad set", name: "AAA | june 26" }); return s?.kind === "pause" && s.level === "adset" && s.id === null ? null : bag(s); } },
+  { name: "a budget spec is capped at 50% and signed by its type", run: () => { const a = specFromModel({ type: "cut_budget", level: "campaign", name: "X", pct: 80 }); const b = specFromModel({ type: "raise_budget", level: "campaign", name: "X", pct: 15 }); return a?.pct === -50 && b?.pct === 15 ? null : bag([a, b]); } },
+  { name: "an unknown action type or a missing name is not a spec", run: () => (specFromModel({ type: "delete", level: "campaign", name: "X" }) === null && specFromModel({ type: "pause", level: "campaign" }) === null ? null : "accepted") },
+  { name: "the executor refuses a spec without an id, a bad id or a 90% jump", run: () => (cleanDo({ kind: "pause", level: "ad", id: "abc", name: "x" })?.id === null && cleanDo({ kind: "budget", level: "adset", id: "1234567", pct: 90 }) === null && cleanDo({ kind: "budget", level: "adset", id: "1234567", pct: 0 }) === null ? null : "accepted") },
+  { name: "a name in the evidence resolves to its id; a duplicated or unknown name does not", run: () => { const reg = entityRegistry([{ name: "get_performance", args: { level: "adset" }, data: { rows: [{ id: "111111", name: "AAA | june 26" }, { id: "222222", name: "TOF" }, { id: "333333", name: "TOF" }] } }]); return resolveId(reg, "adset", "aaa | june 26") === "111111" && resolveId(reg, "adset", "TOF") === null && resolveId(reg, "campaign", "AAA | june 26") === null ? null : "wrong"; } },
+  { name: "a cart-leak ad set cohort resolves by its name without the campaign suffix", run: () => { const reg = entityRegistry([{ name: "get_cart_leak", data: { worst_overall: [{ kind: "adset", id: "444444", name: "22/9/26 | TOF (in SR1201_LAL)" }] } }]); return resolveId(reg, "adset", "22/9/26 | TOF") === "444444" ? null : bag(reg); } },
 ];
 
 export function runChecks() {

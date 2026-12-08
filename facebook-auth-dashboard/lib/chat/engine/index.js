@@ -7,6 +7,9 @@ import { cleanFactValue, FACT_KEYS } from "../accountContext";
 import { saveFact } from "../chatDb";
 import { headlineOf, stripUngrounded, ungroundedQuotes } from "../grounding";
 import { parseReport } from "../report";
+import { cleanDo, executeAction, proposeFromChat, resolveActions } from "../actions";
+import { logChatAction } from "../chatDb";
+import { runTool } from "../tools";
 import { buildGist } from "./gist";
 import { claimIssues, contractIssues, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
@@ -16,7 +19,7 @@ import { write } from "./writer";
 // A turn, end to end:  understand → (coded workflow → one narrow write → checks)  |  ask for a missing input  |  explore (the old free agent).
 // The model is only ever asked a narrow question: classify this message / write this answer from this evidence / does it answer the question.
 
-const INTENT_LABEL = { site_audit: "a website audit", entity_followup: "a question about what I just showed", lifecycle: "a question about launches and changes", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
+const INTENT_LABEL = { take_action: "a request to change something", site_audit: "a website audit", entity_followup: "a question about what I just showed", lifecycle: "a question about launches and changes", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
 
 const REWRITE_ON = new Set(["site_audit", "explore", "performance_lookup", "breakdown_analysis", "segment_trend", "funnel_diagnosis", "creative_review"]);
 
@@ -87,11 +90,11 @@ export async function runChatTurn(params) {
   if (u.offTopic && !ON_TOPIC.test(message)) return reply(REFUSAL, { refused: true });
   u.intent = routeOverride(message, u.intent); // a safety net over the model's classification: delivery-only questions are delivery questions
   // "these five ad sets" with nothing remembered to point at: ask which ones, never guess.
-  if (history.length && !lastEntities?.items?.length && strongRefersBack(message) && !["site_audit", "explain_concept", "save_context"].includes(u.intent)) {
+  if (history.length && !lastEntities?.items?.length && strongRefersBack(message) && !["site_audit", "explain_concept", "save_context", "take_action"].includes(u.intent)) {
     return reply("I do not have a list from my previous answer to match that to. Tell me which ad sets, campaigns or ads you mean (or ask for a ranking first, for example the top 5 ad sets by spend) and I will look them up.", { intent: u.intent });
   }
   // "these five ad sets": the question points at what the last answer showed, so it is about exactly those (never a fresh ranking).
-  if (lastEntities?.items?.length && refersBack(message) && !["site_audit", "explain_concept", "save_context", "what_if"].includes(u.intent)) {
+  if (lastEntities?.items?.length && refersBack(message) && !["site_audit", "explain_concept", "save_context", "what_if", "take_action"].includes(u.intent)) {
     u.intent = "entity_followup";
     u.slots = { ...u.slots, refs: lastEntities, last_n_days: u.slots?.last_n_days || 14 };
   }
@@ -107,6 +110,20 @@ export async function runChatTurn(params) {
       ? `Saved to your account context, shared with your team:\n\n${savedNow.map((s) => `- ${s}`).join("\n")}\n\nI will use it in every answer from now on. What would you like to look at?`
       : "I could not save that as a business fact. Tell me things like your website address, what you sell, your target ROAS, an offer or a change you made to the site (with its date), and I will remember it for your team.";
     return reply(text, { intent: u.intent, memo: savedNow.length ? `saved to the account context: ${savedNow.join("; ")}` : undefined });
+  }
+
+  if (u.intent === "take_action") {
+    // Changes in the account: always previewed first and run only after a Confirm (the card's button or a typed yes). Never from a model's say-so alone.
+    if (u.slots.cancel) return reply("Cancelled. Nothing was changed.", { intent: u.intent });
+    if (u.slots.confirm && pending?.spec) {
+      const spec = cleanDo(pending.spec);
+      const out = spec ? await executeAction({ token, accountId, email, spec, currency: meta.currency, log: (entry) => logChatAction(email, accountId, entry).catch(() => null) }) : { ok: false, error: "That request is no longer valid." };
+      return reply(out.ok ? `${out.done}\n\n${out.change.text} You can undo it from the Ask Sentinel history of changes, or by asking me to turn it back.` : out.error, { intent: u.intent, memo: out.ok ? `changed in the account at the person's confirmation: ${out.done}` : undefined });
+    }
+    const search = async (level, text) => { const r = await runTool("list_entities", { level, name_contains: text, only_active: false }, ctx); return (r?.items || []).map((x) => ({ id: x.id, name: x.name, status: x.status })); };
+    const p = await proposeFromChat({ token, accountId, slots: u.slots, currency: meta.currency, search });
+    const blocks = [{ type: "markdown", text: p.text }, ...(p.item ? [{ type: "actions", items: [p.item] }] : [])];
+    return { ...reply(p.text, { intent: u.intent, ...(p.spec ? { pending: { intent: "take_action", ask: "confirm", spec: p.spec } } : {}), memo: p.spec ? `proposed to ${p.spec.kind} ${p.spec.name}; waiting for the person to confirm` : undefined }), blocks };
   }
 
   const wf = WORKFLOWS[u.intent];
@@ -191,6 +208,11 @@ export async function runChatTurn(params) {
 
   onAction({ id: "check", label: "Checked the answer", state: "done", ms: Date.now() - mark });
   const report = failed ? { blocks: [{ type: "markdown", text: answer }], followups: [] } : parseReport(answer, ctx.visuals);
+  // "Do it" buttons: an action item the writer tied to a named campaign / ad set / ad becomes runnable only when that item is found by id in the evidence.
+  if (!failed) {
+    const byName = async (level, name) => { const r = await runTool("list_entities", { level, names: [name] }, ctx); const hit = (r?.items || []).filter((x) => String(x.name).toLowerCase() === String(name).toLowerCase()); return hit.length === 1 ? hit[0].id : null; };
+    for (const b of report.blocks) if (b.type === "actions") b.items = await resolveActions(b.items, run.results, byName);
+  }
   // The at-a-glance layer goes on top; the written answer stays below it, without the headline (the card has it) and without repeating the charts already shown.
   if (!failed) {
     const headline = (String(answer).match(/^#\s+(.+)$/m) || [])[1] || "";

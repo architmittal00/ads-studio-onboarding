@@ -489,3 +489,17 @@
   .factInput { min-width: 0; flex-basis: 100%; }
 }
 @media (hover: none) { .askBtn { opacity: 1; } .threadDel { display: flex; } }
+
+/* "Do it" buttons on action cards: preview, Confirm, Done with Undo */
+.doBox { flex-basis: 100%; display: flex; flex-direction: column; gap: 8px; }
+.doBtn { align-self: flex-start; padding: 7px 14px; border-radius: 20px; border: 0; background: var(--purple); color: #fff; font: inherit; font-size: 12.5px; font-weight: 800; cursor: pointer; }
+.doBtn:hover { filter: brightness(1.08); }
+.doPanel { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(var(--purple-rgb), 0.45); background: rgba(var(--purple-rgb), 0.06); }
+.doTitle { font-weight: 800; font-size: 13px; color: var(--t1); overflow-wrap: anywhere; }
+.doText { font-size: 12.5px; color: var(--t1); }
+.doDiff { font-size: 13px; color: var(--t2); }
+.doRow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.doNote { font-size: 11.5px; color: var(--t3, var(--t2)); }
+.doDone { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12.5px; font-weight: 700; color: var(--t1); }
+.doError { font-size: 12.5px; color: #c0392b; }
+@media (max-width: 768px) { .doBtn { padding: 10px 16px; } .doPanel .doRow button { min-height: 40px; } }

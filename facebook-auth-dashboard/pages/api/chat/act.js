@@ -1,0 +1,56 @@
+import { getServerSession } from "next-auth/next";
+import { authOptions } from "../auth/[...nextauth]";
+import { chatConfigured, getChatAction, listChatActions, logChatAction, markChatActionUndone } from "@/lib/chat/chatDb";
+import { cleanDo, executeAction, previewAction, undoAction } from "@/lib/chat/actions";
+import { accountMeta } from "@/lib/chat/tools";
+
+// Actions from the chat. The browser sends WHAT to do (kind, level, entity id, percent); the server checks the item belongs to the ad account,
+// recomputes the change from Meta's current values, and only then writes.
+// GET ?account=act_1                       -> { actions }   (what was done in the last 30 days, for the cards)
+// POST { op: "preview", accountId, do }    -> { ok, entity, change } | { ok: false, error }
+// POST { op: "run", accountId, do }        -> { ok, done, actionId, confirmed } | { ok: false, error }   (only after the person pressed Confirm)
+// POST { op: "undo", actionId }            -> { ok, done } | { ok: false, error }
+const recent = new Map();
+export default async function handler(req, res) {
+  const session = await getServerSession(req, res, authOptions);
+  const email = session?.googleEmail ? String(session.googleEmail).toLowerCase() : null;
+  if (!email || !session?.accessToken) return res.status(401).json({ error: "Sign in to use the chat" });
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method === "GET") {
+    const account = typeof req.query.account === "string" ? req.query.account : "";
+    if (!/^act_\d+$/.test(account)) return res.status(400).json({ error: "Bad ad account" });
+    return res.status(200).json({ actions: chatConfigured() ? await listChatActions(email, account).catch(() => []) : [] });
+  }
+  if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+  const origin = req.headers.origin;
+  if (origin && new URL(origin).host !== req.headers.host) return res.status(403).json({ error: "Cross-site request" });
+  const now = Date.now();
+  const hits = (recent.get(email) || []).filter((t) => now - t < 60000);
+  if (hits.length >= 30) return res.status(429).json({ error: "Too many requests: wait a moment" });
+  recent.set(email, [...hits, now]);
+  const { op, accountId, actionId } = req.body || {};
+  const token = session.accessToken;
+  try {
+    if (op === "undo") {
+      const row = await getChatAction(email, actionId);
+      if (!row) return res.status(404).json({ ok: false, error: "That action was not found" });
+      if (row.undone) return res.status(200).json({ ok: false, error: "That action was already undone" });
+      const out = await undoAction({ token, accountId: row.accountId, email, entry: row.entry });
+      if (out.ok) await markChatActionUndone(email, row.id);
+      return res.status(200).json(out);
+    }
+    if (!/^act_\d+$/.test(String(accountId || ""))) return res.status(400).json({ ok: false, error: "Pick an ad account first" });
+    const spec = cleanDo(req.body?.do);
+    if (!spec) return res.status(400).json({ ok: false, error: "This action cannot be run" });
+    const { currency } = await accountMeta(accountId, token);
+    if (op === "preview") return res.status(200).json(await previewAction({ token, accountId, spec, currency }));
+    if (op === "run") {
+      const out = await executeAction({ token, accountId, email, spec, currency, log: (entry) => logChatAction(email, accountId, entry).catch(() => null) });
+      return res.status(200).json(out);
+    }
+    return res.status(400).json({ ok: false, error: "Unknown operation" });
+  } catch (err) {
+    console.error("chat act failed:", err?.message);
+    return res.status(502).json({ ok: false, error: "Could not reach Meta: nothing was changed" });
+  }
+}
