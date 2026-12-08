@@ -8,10 +8,11 @@ import AccountSelect from "@/components/AccountSelect";
 import ChatMarkdown from "@/components/chat/ChatMarkdown";
 import ReportView from "@/components/chat/ReportView";
 import AccountContext from "@/components/chat/AccountContext";
+import PinBoard from "@/components/chat/PinBoard";
 import { DICTATION_LANGS, useDictation } from "@/components/chat/useDictation";
 import { useAccounts } from "@/components/AccountProvider";
 import { DRAFT_KEY, useChatRuns } from "@/components/chat/ChatRuns";
-import { ChatIcon, CheckIcon, CloseIcon, CopyIcon, HistoryIcon, MicIcon, PlusIcon, SendIcon, StopIcon } from "@/components/icons";
+import { ChatIcon, CheckIcon, CloseIcon, CopyIcon, HistoryIcon, MicIcon, PinIcon, PlusIcon, SendIcon, StopIcon } from "@/components/icons";
 import styles from "@/styles/Chat.module.css";
 
 const SUGGESTIONS = [
@@ -124,6 +125,11 @@ export default function Chat() {
   const [loadingThread, setLoadingThread] = useState(false);
   const [ctxOpen, setCtxOpen] = useState(false);
   const [histOpen, setHistOpen] = useState(false);
+  const [pinData, setPinData] = useState({ account: null, list: [] });
+  const pins = useMemo(() => (pinData.account === selectedAccountId ? pinData.list : []), [pinData, selectedAccountId]);
+  const pinsLoading = !!selectedAccountId && pinData.account !== selectedAccountId;
+  const setPins = (fn) => setPinData((d) => (d.account === selectedAccountId ? { ...d, list: fn(d.list) } : d));
+  const [boardOpen, setBoardOpen] = useState(false);
   const [ctxCount, setCtxCount] = useState(null);
   const inputRef = useRef("");
   const dictation = useDictation({ getText: () => inputRef.current, setText: (t) => setInput(t) });
@@ -164,6 +170,12 @@ export default function Chat() {
       if (off || !j) return;
       setCtxData({ account: selectedAccountId, facts: j.facts, keys: j.keys }); setCtxCount(j.facts.length);
     }).catch(() => {});
+    return () => { off = true; };
+  }, [selectedAccountId]);
+  useEffect(() => {
+    if (!selectedAccountId) return undefined;
+    let off = false;
+    fetch(`/api/chat/pins?account=${encodeURIComponent(selectedAccountId)}`).then((r) => (r.ok ? r.json() : { pins: [] })).then((j) => { if (!off) setPinData({ account: selectedAccountId, list: j.pins || [] }); }).catch(() => { if (!off) setPinData({ account: selectedAccountId, list: [] }); });
     return () => { off = true; };
   }, [selectedAccountId]);
   useEffect(() => {
@@ -259,6 +271,28 @@ export default function Chat() {
   }
 
   // "Ask about this" on any widget: puts it into the message box as the subject of the next question.
+  const pinKeys = useMemo(() => new Set(pins.map((p) => p.key)), [pins]);
+  async function togglePin(visual, key) {
+    if (!selectedAccountId) return;
+    if (pinKeys.has(key)) {
+      setPins((l) => l.filter((p) => p.key !== key));
+      fetch(`/api/chat/pins?account=${encodeURIComponent(selectedAccountId)}&key=${encodeURIComponent(key)}`, { method: "DELETE" }).catch(() => {});
+      return;
+    }
+    const { id, ...snapshot } = visual; void id;
+    const temp = { id: `tmp-${key}`, key, title: visual.title, visual: snapshot, createdAt: new Date().toISOString() };
+    setPins((l) => [temp, ...l]);
+    try {
+      const r = await fetch("/api/chat/pins", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accountId: selectedAccountId, key, visual: snapshot }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.pin) throw new Error(j.error || "Could not pin");
+      setPins((l) => l.map((p) => (p.key === key ? j.pin : p)));
+    } catch (e) { setPins((l) => l.filter((p) => p.key !== key)); setError(String(e.message || "Could not pin this widget")); }
+  }
+  function unpinFromBoard(p) {
+    setPins((l) => l.filter((x) => x.id !== p.id));
+    fetch(`/api/chat/pins?id=${encodeURIComponent(p.id)}`, { method: "DELETE" }).catch(() => {});
+  }
   const askAbout = (title) => { setInput(`About "${title}": `); setTimeout(() => box.current?.focus(), 0); };
 
   async function send(text) {
@@ -302,6 +336,7 @@ export default function Chat() {
           <header className={styles.head}>
             <button type="button" className={styles.histBtn} aria-label="Conversations" onClick={() => setHistOpen(true)}><HistoryIcon size={16} />{Object.keys(runs).length > 0 || unread.size > 0 ? <i className={styles.unreadDot} /> : null}</button>
             <div className={styles.headTitle}><ChatIcon size={16} /> Ask Sentinel</div>
+            <button type="button" className={styles.ctxBtn} disabled={!selectedAccountId} onClick={() => setBoardOpen(true)} title="Widgets you pinned from answers"><PinIcon size={13} /> Pinned{pins.length ? <b>{pins.length}</b> : null}</button>
             <button type="button" className={styles.ctxBtn} disabled={!selectedAccountId} onClick={() => setCtxOpen(true)} title="What Sentinel knows about this account: shared with your team">Account context{ctxCount ? <b>{ctxCount}</b> : null}</button>
             <div className={styles.headAcct}>
               <AccountSelect accounts={adAccounts} value={selectedAccountId} onChange={pickAccount} placeholder="Select an ad account…" loading={accountsLoading} />
@@ -322,7 +357,7 @@ export default function Chat() {
             {messages.map((m) => (
               <div key={m.id} className={m.role === "user" ? styles.rowUser : styles.rowBot}>
                 <div className={m.role === "user" ? styles.bubbleUser : styles.bubbleBot}>
-                  {m.role === "user" ? m.content : m.meta?.blocks?.length ? <ReportView blocks={m.meta.blocks} onAsk={askAbout} /> : <ChatMarkdown text={m.content} />}
+                  {m.role === "user" ? m.content : m.meta?.blocks?.length ? <ReportView blocks={m.meta.blocks} onAsk={askAbout} onPin={togglePin} pinKeys={pinKeys} msgId={m.id} accountId={selectedAccountId} /> : <ChatMarkdown text={m.content} />}
                 </div>
                 {m.role === "assistant" && <AssistantFooter meta={m.meta} text={m.content} />}
                 {m.role === "assistant" && !busy && m.id === lastBotId && m.meta?.followups?.length > 0 && (
@@ -376,6 +411,7 @@ export default function Chat() {
           </div>
         </section>
       </div>
+      {boardOpen && selectedAccountId && <PinBoard pins={pins} accountName={accountName} loading={pinsLoading} onUnpin={unpinFromBoard} onAsk={(t) => { setBoardOpen(false); askAbout(t); }} onClose={() => setBoardOpen(false)} />}
       {ctxOpen && selectedAccountId && <AccountContext accountId={selectedAccountId} accountName={accountName} initial={ctxData?.account === selectedAccountId ? ctxData : null} onClose={() => setCtxOpen(false)} onChange={setCtxCount} />}
     </Layout>
   );

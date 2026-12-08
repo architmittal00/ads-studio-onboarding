@@ -13,16 +13,16 @@ const short = (s, n = 30) => (String(s).length > n ? `${String(s).slice(0, n - 1
 // which widgets carry the story, per kind of question (first of each type, in the order the data arrived)
 const PICKS = {
   why_changed: ["waterfall", "trend", "movers"],
-  account_health: ["kpis", "quadrant", "funnel"],
+  account_health: ["scorecard", "kpis", "quadrant", "fatigue"],
   funnel_diagnosis: ["funnel", "table"],
   performance_lookup: ["bars", "table"],
-  breakdown_analysis: ["cards", "bars"],
+  breakdown_analysis: ["cards", "heatmap", "bars"],
   segment_trend: ["trend", "cards"],
-  what_if: ["table"],
+  what_if: ["whatif", "table"],
   site_audit: ["screenshots"],
-  creative_review: ["movers", "table"],
+  creative_review: ["creatives", "fatigue", "movers"],
   budget_advice: ["quadrant", "movers"],
-  explore: ["trend", "bars", "table"],
+  explore: ["heatmap", "trend", "bars", "table"],
 };
 
 export function pickVisuals(intent, visuals) {

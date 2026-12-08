@@ -43,30 +43,32 @@ function Actions({ items }) {
 }
 
 /** One assistant answer: text, charts and the action plan in the order the agent placed them. */
-class Safe extends Component {
+export class Safe extends Component {
   state = { bad: false };
   static getDerivedStateFromError() { return { bad: true }; }
   render() { return this.state.bad ? null : this.props.children; }
 }
 
-function Gist({ b, onAsk }) {
+function Gist({ b, ...vp }) {
   return (
     <section className={styles.gist}>
       <div className={styles.gistTag}>At a glance</div>
       <VerdictCard v={b.verdict} />
-      {b.items.map((v) => <Safe key={v.id}><Visual v={v} onAsk={onAsk} /></Safe>)}
+      {b.items.map((v) => <Safe key={v.id}><Visual v={v} {...vp.of(v)} /></Safe>)}
     </section>
   );
 }
 
-function ReportView({ blocks, onAsk }) {
+function ReportView({ blocks, onAsk, onPin, pinKeys, msgId, accountId }) {
   const hasGist = blocks[0]?.type === "gist";
+  // the props every widget in this answer gets: ask, pin (keyed by message and widget), and the account for period switching
+  const of = (v) => ({ onAsk, accountId, onPin: onPin ? (vis) => onPin(vis, `${msgId}:${v.id}`) : undefined, pinned: !!pinKeys?.has(`${msgId}:${v.id}`) });
   return (
     <div className={styles.report}>
       {blocks.map((b, i) => (
         <div key={i} className={styles.blockWrap}>
           {hasGist && i === 1 && <div className={styles.detailTag}>The detail</div>}
-          {b.type === "gist" ? <Gist b={b} onAsk={onAsk} /> : b.type === "markdown" ? <ChatMarkdown text={b.text} /> : b.type === "visual" ? <Safe><Visual v={b.visual} onAsk={onAsk} /></Safe> : b.type === "actions" ? <Actions items={b.items} /> : null}
+          {b.type === "gist" ? <Gist b={b} of={of} /> : b.type === "markdown" ? <ChatMarkdown text={b.text} /> : b.type === "visual" ? <Safe><Visual v={b.visual} {...of(b.visual)} /></Safe> : b.type === "actions" ? <Actions items={b.items} /> : null}
         </div>
       ))}
     </div>
