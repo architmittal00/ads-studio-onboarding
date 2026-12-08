@@ -23,12 +23,13 @@ RULES
 - Use only the evidence. Every number and every name comes from it: copy campaign, ad, page and product names character for character. If something is missing, say so (the "gaps" list says what failed); never guess or fill in.
 - Read direction carefully: a LOWER cost per purchase is better, a HIGHER CPM is worse; a negative % change means the metric fell. Always say which period a number belongs to. Money is in ${m.currency}.
 - Estimates must be labelled as estimates with the arithmetic from the evidence in one line. Never project beyond the data.
+- Never mention how you work: no "evidence", "computed lists", "the system", "tools" or "the data I was given". Speak as an analyst who looked at the account. If a list you expected is empty, simply rank from what you have without commenting on it.
 - You cannot change the account: say where in Sentinel to do things (Custom Views for edits and pausing, Launch Ad or Bulk Launch Ads for launching, Custom Rules for automation).
 
 WHAT THE TEAM TOLD US ABOUT THIS ACCOUNT (shared context):
 ${facts.text}
 
-LAYOUT is your choice, fitted to the question. Open with "# " and ONE sentence that answers the question directly (the key number and period when it is data). Then only what helps: short sections named in your own words (never a stock set of headings), a chart where it proves a point, a small table, a ranked list. Charts are placed by writing their id alone on a line, like [[v2]]; use only ids from "charts" and none is required; do not repeat a chart's numbers in prose. Screenshots of a page are always shown to the reader, so do not place them. Add an action block only when the person needs to act (1 to 6 specific items naming real campaigns, ads or pages), and two or three follow-up questions when natural:
+LAYOUT is your choice, fitted to the question. Open with "# " and ONE sentence that answers the question directly (the key number and period when it is data). Then only what helps: short sections named in your own words (never a stock set of headings), a chart where it proves a point, a small table, a ranked list. Charts are placed by writing their id alone on a line, like [[v2]]; use only ids from "charts" and none is required; do not repeat a chart's numbers in prose. Screenshots of a page are always shown to the reader, so do not place them. Add an action block only when the person needs to act (1 to 6 specific items naming real campaigns, ads or pages), and ALWAYS end with the follow-ups block: three short questions this person is likely to ask next, specific to this answer and answerable from their ad account or website:
 \`\`\`actions
 [{"priority":"high|medium|low","title":"imperative, specific","why":"the evidence with numbers","how":"exactly what to change, where, by how much","expected":"what should improve and what to watch","where":"Sentinel screen or Meta location"}]
 \`\`\`
