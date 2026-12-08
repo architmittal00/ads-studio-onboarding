@@ -1,4 +1,4 @@
-import { claimIssues, contractIssues, fitEvidence, metricsAsked, routeOverride, softenClaims } from "./engine/guards";
+import { EVENT_Q, claimIssues, contractIssues, createdIn, fitEvidence, metricsAsked, routeOverride, softenClaims } from "./engine/guards";
 import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric } from "./engine/understand";
 import { buildGist } from "./engine/gist";
@@ -35,6 +35,12 @@ export const CHECKS = [
   { name: "'none of them crossed the threshold' is not a claim about edits", run: () => (claimIssues("The seven not listed each spent less: none of them crossed the threshold.", []).length === 0 ? null : "flagged wrongly") },
   { name: "a flagged sentence is softened", run: () => { const i = claimIssues("The change history only records events on 8 Dec.", [{ tool: "get_changes", cut: true, listed: 60, total: 523, since: "a", until: "b" }]); return softenClaims("The change history only records events on 8 Dec.", i).includes("cannot rule that out") ? null : "not softened"; } },
 
+  // ── "when did i launch adsets in last 30 days?" was answered with a spend ranking and "I can't give you launch dates" ──
+  { name: "launch and who questions are event questions", run: () => (["when did i launch adsets in last 30 days?", "who paused the retargeting campaign", "which campaigns did we create this month"].every((q) => EVENT_Q.test(q)) ? null : "missed one") },
+  { name: "performance questions are not event questions", run: () => (["Which ad set drove the most reach?", "what is my ROAS", "top 5 ad sets by spend"].some((q) => EVENT_Q.test(q)) ? "matched one" : null) },
+  { name: "an event question with no launch or edit history read is flagged", run: () => (contractIssues({ question: "when did i launch adsets in last 30 days?", intent: "performance_lookup", slots: {}, stat: { label: "x" }, results: [], ledger: [{ tool: "get_performance" }] }).some((i) => i.type === "source") ? null : "not flagged") },
+  { name: "an event question with the edit history read is not flagged", run: () => (contractIssues({ question: "when did i launch adsets in last 30 days?", intent: "performance_lookup", slots: {}, stat: { label: "x" }, results: [], ledger: [{ tool: "get_changes" }] }).some((i) => i.type === "source") ? "flagged wrongly" : null) },
+  { name: "launches inside the window are listed newest first", run: () => { const l = createdIn([{ n: "a", created: "2026-11-02" }, { n: "b", created: "2026-12-01" }, { n: "c", created: "2026-11-20" }, { n: "d", created: "" }], "2026-11-08", "2026-12-07"); return bag(l.map((x) => x.n)) === '["b","c"]' ? null : bag(l); } },
   // ── ad set names are full of pipes and broke the answer's tables ("ASC+ | Catalogue | June 26" became three cells) ──
   { name: "an escaped pipe stays inside its table cell", run: () => { const c = splitCells("| ASC+ \\| Catalogue \\| June 26 | INR 38,007.06 |", 2); return bag(c) === '["ASC+ | Catalogue | June 26","INR 38,007.06"]' ? null : bag(c); } },
   { name: "an unescaped pipe in a name is folded into the first column", run: () => { const c = splitCells("| 22/9/26 | 12:20 | PM | TOF | 1 % value pixel | INR 32,053.21 |", 2); return bag(c) === '["22/9/26 | 12:20 | PM | TOF | 1 % value pixel","INR 32,053.21"]' ? null : bag(c); } },

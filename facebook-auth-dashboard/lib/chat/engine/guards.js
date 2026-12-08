@@ -2,6 +2,14 @@
 // without hiding its ends, checking the answer's claims of absence against that coverage, and checking that the headline answers the metric and
 // period the person asked about. Pure functions (no model, no network), so lib/chat/checks.js can test them with the real failures.
 
+// ── questions about WHEN or BY WHOM something happened (launched, created, paused, edited) need dates and events, not performance numbers ──
+export const EVENT_Q = /\b(when|what date|launch(ed|es|ing)?|created?|set up|started|paused?|turned (it )?(off|on)|switched (it )?(off|on)|edited|changed|who (made|did|changed|paused|edited|created|launched|turned))\b/i;
+const EVENT_EXEMPT = new Set(["site_audit", "explain_concept", "what_if", "lifecycle", "delivery_check", "why_changed", "save_context"]);
+/** Entities (ad sets, campaigns, ads) created inside a window of dates, newest first. Each needs `created` as YYYY-MM-DD. */
+export function createdIn(items, since, until) {
+  return items.filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(String(e.created || "")) && (!since || e.created >= since) && (!until || e.created <= until)).sort((a, b) => String(b.created).localeCompare(String(a.created)));
+}
+
 // ── what metric is being asked about ─────────────────────────────────────────────────────────
 const ASK = [
   ["frequency", /\bfrequen|how often (do )?(people|they)|seeing (my |our )?ads (too )?(often|repeatedly)|too often|repeat(ed)? (view|impression)/i],
@@ -49,8 +57,10 @@ export function familyOfLabel(label) {
 // ── the contract: does the headline answer what was asked? ───────────────────────────────────
 const span = (since, until) => Math.round((new Date(`${until}T00:00:00Z`) - new Date(`${since}T00:00:00Z`)) / 86400000) + 1;
 /** -> [{ type, text }]: problems between the question (metric, period) and what the headline card and the data actually cover. */
-export function contractIssues({ question, intent, slots = {}, stat, results = [] }) {
+export function contractIssues({ question, intent, slots = {}, stat, results = [], ledger = null }) {
   const issues = [];
+  // A question about when or who needs the launch or edit history: if none was read the card must not claim to answer it.
+  if (ledger && EVENT_Q.test(question) && !EVENT_EXEMPT.has(intent) && !ledger.some((l) => l.tool === "get_changes" || l.tool === "list_entities")) issues.push({ type: "source", text: "The question asks when or by whom something happened, but no launch or change history was read." });
   const asked = metricsAsked(question);
   const slotFamily = { cpa: "cost_per_purchase", cost_per_purchase: "cost_per_purchase", cvr: "cvr" }[slots.metric] || slots.metric;
   // A ranking must be by the metric the question names (the slot default for other intents is not a claim about the question).
@@ -73,6 +83,7 @@ const win = (p) => (p?.since && p?.until ? `${p.since} to ${p.until}` : null);
 export function coverageOf(label, name, args, data) {
   const e = { label, tool: name };
   if (name === "get_changes" && data?.coverage) { const c = data.coverage; return { ...e, window: `${c.since} to ${c.until}`, since: c.since, until: c.until, total: c.edits_by_people, listed: c.listed, cut: !!c.cut }; }
+  if (name === "list_entities") return { ...e, window: data?.created_window ? `${data.created_window.since} to ${data.created_window.until}` : null, total: data?.total_matching, listed: data?.items?.length };
   if (name === "compare_periods") return { ...e, window: `${win(data?.period_a)} vs ${win(data?.period_b)}`, since: data?.period_a?.since, until: data?.period_a?.until, total: data?.entities_seen, listed: data?.biggest_movers?.length };
   if (name === "get_performance") return { ...e, window: win(data?.period), since: data?.period?.since, until: data?.period?.until, total: data?.rows_in_data, listed: data?.rows?.length };
   const p = data?.period || data?.period_a;
