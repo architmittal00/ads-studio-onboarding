@@ -29,8 +29,8 @@ export function metricsAsked(question) {
 export function routeOverride(question, intent) {
   const asked = metricsAsked(question);
   if (!asked.length || !asked.every((k) => DELIVERY_FAMILY.has(k))) return intent;
-  if (!["why_changed", "account_health", "explore"].includes(intent)) return intent;
-  return /\b(chang|increase|decrease|drop|rose|rise|risen|went|up|down|after|since|before|vs|versus|compared|trend|too often|high|higher|lower)\b/i.test(question) ? "delivery_check" : intent;
+  if (!["why_changed", "account_health", "explore", "segment_trend"].includes(intent)) return intent;
+  return /\b(chang|increase|decrease|drop|rose|rise|risen|went|up|down|after|since|before|vs|versus|compared|trend|gone|gotten|getting|too often|high|higher|lower)\b/i.test(question) ? "delivery_check" : intent;
 }
 
 export const STAT_SPEC = {
