@@ -106,6 +106,18 @@ export function scenarioMove(slots, fromSpend) {
   return { moved: (spend * DEFAULT_SHIFT_PCT) / 100, defaulted: true };
 }
 
+// ── which columns a follow-up about listed items asks for: a table of facts the person did not ask for is noise ──
+/** Extra columns (beyond the item's name) the question asks for: campaign (parent), status, launched, spend, roas. Empty: no table, the written answer is enough. */
+export function entityColumns(question) {
+  const q = String(question || "");
+  const cols = [];
+  if (/\b(which|what)\s+(campaigns?|ad ?sets?)\b|\b(inside|sit(ting|s)?|belong|part of|parent|under|within)\b/i.test(q) && !/\b(cbo|abo)\b/i.test(q)) cols.push("campaign");
+  if (/\b(status|active|paused|live|running|on or off)\b/i.test(q)) cols.push("status");
+  if (/\b(launch(ed)?|created|when|date|start(ed)?|how old|age of)\b/i.test(q)) cols.push("launched");
+  if (/\b(spen[dt]|spent|cost|budget|perform|roas|return|revenue|purchases?|cpa|ctr|cpm|results?|doing|numbers?)\b/i.test(q)) cols.push("spend", "roas");
+  return cols;
+}
+
 // ── what metric is being asked about ─────────────────────────────────────────────────────────
 const ASK = [
   ["frequency", /\bfrequen|how often (do )?(people|they)|seeing (my |our )?ads (too )?(often|repeatedly)|too often|repeat(ed)? (view|impression)/i],
