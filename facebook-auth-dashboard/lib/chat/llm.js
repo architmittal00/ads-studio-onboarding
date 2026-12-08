@@ -12,14 +12,22 @@ export const textOf = (msg) => {
 
 export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, temperature = 0.2, signal, timeoutMs = 90000, fast = false }) {
   let res; let text;
-  try {
-    res = await fetch(`${(process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "")}/chat/completions`, {
+  // Quick calls (understanding, planning, writing from evidence) do not need hidden reasoning, which made a write take anywhere from 2 to 70 seconds.
+  // CHAT_REASONING=on turns it back on; a provider that rejects the setting is retried without it.
+  const send = async (withReasoning) => {
+    const r = await fetch(`${(process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "")}/chat/completions`, {
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "HTTP-Referer": process.env.APP_URL || "http://localhost", "X-Title": "Sentinel chat" },
-      body: JSON.stringify({ model, messages, temperature, max_tokens: maxTokens, usage: { include: true }, provider: { data_collection: "deny", ...(fast ? { sort: "throughput" } : {}) } }),
+      body: JSON.stringify({ model, messages, temperature, max_tokens: maxTokens, usage: { include: true }, provider: { data_collection: "deny", ...(fast ? { sort: "throughput" } : {}) }, ...(withReasoning ? {} : { reasoning: { enabled: false } }) }),
     });
-    text = await res.text();
+    return { r, t: await r.text() };
+  };
+  try {
+    const noReasoning = fast && process.env.CHAT_REASONING !== "on";
+    let got = await send(!noReasoning);
+    if (noReasoning && !got.r.ok && /reasoning/i.test(got.t)) got = await send(true);
+    res = got.r; text = got.t;
   } catch (e) {
     if (signal?.aborted) throw new Cancelled();
     throw e;

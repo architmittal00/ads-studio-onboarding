@@ -1,5 +1,6 @@
 import { memo } from "react";
 import styles from "@/styles/Chat.module.css";
+import { splitCells } from "@/lib/chat/mdCells";
 
 // The small slice of markdown the model is told to use: headings, "-" and "1." lists, **bold**, `code`, pipe tables.
 // Everything is rendered as React nodes (no HTML injection).
@@ -11,7 +12,6 @@ function inline(text, key) {
   });
 }
 
-const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
 const isTableSep = (line) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line);
 
 function ChatMarkdown({ text }) {
@@ -22,10 +22,10 @@ function ChatMarkdown({ text }) {
     const line = lines[i];
     if (!line.trim()) { i += 1; continue; }
     if (line.includes("|") && isTableSep(lines[i + 1] || "")) {
-      const head = cells(line);
+      const head = splitCells(line);
       const rows = [];
       i += 2;
-      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) { rows.push(cells(lines[i])); i += 1; }
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) { rows.push(splitCells(lines[i], head.length)); i += 1; }
       out.push(
         <div key={out.length} className={styles.mdTableWrap}>
           <table className={styles.mdTable}>

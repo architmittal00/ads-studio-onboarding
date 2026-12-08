@@ -2,6 +2,7 @@ import { claimIssues, contractIssues, fitEvidence, metricsAsked, routeOverride, 
 import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric } from "./engine/understand";
 import { buildGist } from "./engine/gist";
+import { splitCells } from "./mdCells";
 
 // Regression checks built from real answers that went wrong. They run in code only (no model, no Meta, no cost): GET /api/chat/eval?checks=1.
 // Every time an answer is reported as unsatisfactory, add a check here that fails if the same mistake can happen again.
@@ -32,6 +33,10 @@ export const CHECKS = [
   { name: "an honest hedge is not flagged", run: () => (claimIssues("I cannot confirm any change on 23 Nov because the list was cut.", [{ tool: "get_changes", cut: true, listed: 60, total: 523, since: "2026-11-08", until: "2026-12-07" }]).length === 0 ? null : "flagged wrongly") },
   { name: "a flagged sentence is softened", run: () => { const i = claimIssues("The change history only records events on 8 Dec.", [{ tool: "get_changes", cut: true, listed: 60, total: 523, since: "a", until: "b" }]); return softenClaims("The change history only records events on 8 Dec.", i).includes("cannot rule that out") ? null : "not softened"; } },
 
+  // ── ad set names are full of pipes and broke the answer's tables ("ASC+ | Catalogue | June 26" became three cells) ──
+  { name: "an escaped pipe stays inside its table cell", run: () => { const c = splitCells("| ASC+ \\| Catalogue \\| June 26 | INR 38,007.06 |", 2); return bag(c) === '["ASC+ | Catalogue | June 26","INR 38,007.06"]' ? null : bag(c); } },
+  { name: "an unescaped pipe in a name is folded into the first column", run: () => { const c = splitCells("| 22/9/26 | 12:20 | PM | TOF | 1 % value pixel | INR 32,053.21 |", 2); return bag(c) === '["22/9/26 | 12:20 | PM | TOF | 1 % value pixel","INR 32,053.21"]' ? null : bag(c); } },
+  { name: "a normal table row is unchanged", run: () => { const c = splitCells("| Impressions | 1,563,749 | 2,178,554 | +39.3% |", 4); return bag(c) === '["Impressions","1,563,749","2,178,554","+39.3%"]' ? null : bag(c); } },
   // ── evidence is shortened without losing its ends (the writer once saw only the earliest edits) ──
   { name: "long evidence keeps the first and the last items", run: () => {
     const events = Array.from({ length: 160 }, (_, i) => ({ date: `2026-11-${String(1 + (i % 28)).padStart(2, "0")}`, who: "Anant Verma", what: "Ad set budget updated", on: `Ad set number ${i} with a long name to take up room`, n: i }));
