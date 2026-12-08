@@ -1,5 +1,6 @@
 import { addVisual, hostOf, runTool } from "../tools";
 import { GRID_METRICS } from "../metrics";
+import { DECISION_RULES, decideEntity, premiseCheck } from "./analyzers";
 import { dataTable, fmt } from "../visuals";
 import { fatigueMeters, scorecard, whatIfSlider } from "../widgets";
 import { detectBreak } from "../visuals";
@@ -184,6 +185,33 @@ async function entityFollowup(run, { emit }) {
   if (wanted.length) addVisual(run.ctx, dataTable(`The ${these.length} ${noun} you asked about`, [{ key: "n", label: "#" }, { key: "name", label: "Name" }, ...wanted.map((k) => COL[k])], these.map((t) => ({ n: String(t.n), name: t.name, campaign: t.campaign || "not found", status: String(t.status || "").toLowerCase().replace(/_/g, " "), launched: t.launched || "", spend: t.spend != null ? fmt("money", t.spend, run.ctx.currency) : "", roas: t.roas != null ? fmt("x", t.roas) : "" })), `The same ${noun} as in the previous answer, in the same order${ids.length ? ", matched by id" : ""}.${wanted.includes("spend") ? ` Performance: last ${n} days.` : ""}`), `Table of the ${noun} the person is asking about`);
   run.notes.push(`The question is about EXACTLY these ${these.length} ${noun} from the previous answer (see computed these and parent_groups). Answer about them only, in their order: no other ${level === "campaign" ? "campaigns" : "campaigns or ad sets"} may appear. Two entries can share a name: they are different ${noun}, tell them apart by ${parentNoun.toLowerCase()} and never merge them.`);
   emit(2);
+}
+
+// ── a decision about ONE named item (skill: decide pause / keep / scale) ─────────────────────────────────────────────────────────
+async function entityDecision(run, { emit }) {
+  const e = run.slots.entity;
+  const n = run.slots.last_n_days || 14;
+  const yest = addDays(run.ctx.today, -1);
+  const now = { since: addDays(yest, -(n - 1)), until: yest };
+  const before = { since: addDays(now.since, -n), until: addDays(now.since, -1) };
+  const one = { level: e.level, ids: [e.id], top_n: 1 };
+  const [c, p, acct, d] = await Promise.all([
+    call(run, `${e.name}: the last ${n} days`, "get_performance", { ...one, ...now }, { quiet: true }),
+    call(run, `${e.name}: the ${n} days before`, "get_performance", { ...one, ...before }, { quiet: true }),
+    call(run, "The whole account, for comparison", "get_performance", { level: "account", ...now }, { quiet: true }),
+    call(run, `${e.name}: day by day`, "get_performance", { ...one, since: before.since, until: now.until, daily: true, daily_metrics: ["frequency", "ctr", "cpm", "roas"], mark_break: false }),
+  ]);
+  emit(0); emit(1); emit(2);
+  local(run, "Applying the pause / keep / scale rules to this one item");
+  const curRow = c?.rows?.[0] || null; const prevRow = p?.rows?.[0] || null; const account = acct?.totals || null;
+  const daily = (d?.daily || []).filter((x) => x.date >= now.since);
+  const pick = (r) => (r ? { spend: r.spend, impressions: r.impressions, reach: r.reach, frequency: r.frequency, ctr: r.ctr, cpm: r.cpm, purchases: r.purchases, roas: r.roas, cost_per_purchase: r.cost_per_purchase } : null);
+  const decision = curRow ? decideEntity(curRow, prevRow, account) : { verdict: "not_enough_data", reasons: ["it had no delivery in the period"], volume_ok: false };
+  run.computed.entity = { level: e.level, id: e.id, name: e.name, status: e.status, ...(e.campaign ? { campaign: e.campaign } : {}), ...(e.adset ? { ad_set: e.adset } : {}) };
+  run.computed.decision = { ...decision, claims_checked: premiseCheck(run.slots.claims || [], curRow, prevRow, daily), period_now: now, period_before: before, now: pick(curRow), before: pick(prevRow), account: account ? { roas: account.roas, cost_per_purchase: account.cost_per_purchase, frequency: account.frequency, ctr: account.ctr } : null, rules: { min_purchases: DECISION_RULES.minPurchases, scale_step_pct: DECISION_RULES.scaleStepPct, review_after_hours: DECISION_RULES.reviewAfterHours } };
+  if (!curRow) run.gaps.push(`${e.name} had no delivery in the last ${n} days.`);
+  run.notes.push(`The question is about ONE item: ${e.name} (${{ campaign: "campaign", adset: "ad set", ad: "ad" }[e.level]}). Answer the decision about it first, then whether each claim the person made holds (computed.decision.claims_checked, with numbers). Do not discuss other campaigns, ad sets or ads, and do not use account-level numbers as if they were this item's.`);
+  emit(3);
 }
 
 // ── when / by whom was something launched or changed ────────────────────────────────────────
@@ -519,6 +547,7 @@ async function explain(run, { emit }) { emit(0); run.noData = true; }
 
 export const WORKFLOWS = {
   site_audit: { plan: ["Find the website to review", "Screenshot the page on phone and desktop", "Review it like a conversion specialist", "Check how its traffic behaves", "Write the audit"], run: siteAudit },
+  entity_decision: { plan: ["Find the item you mean", "Read how it did now and before", "Check what you said about it", "Apply the pause / keep / scale rules"], run: entityDecision },
   entity_followup: { plan: ["Find the items you mean", "Look up where they sit and how they are doing", "Write the answer"], run: entityFollowup },
   lifecycle: { plan: ["List what was launched in the window", "Read the edits people made", "Line launches up with who made them", "Write the answer"], run: lifecycle },
   delivery_check: { plan: ["Compare delivery now vs before", "Split it by campaign and ad set", "Plot impressions and frequency day by day", "Check the edits people made", "Write the answer"], run: deliveryCheck },

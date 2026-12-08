@@ -1,0 +1,66 @@
+import { graphGet, graphGetAllPages } from "../facebookGraph";
+import { nameHas } from "./engine/guards";
+
+// The account catalogue: what exists in the ad account (campaigns and ad sets as cached lists, ads searched by name), and ONE resolver that finds the item a
+// person means, at any level. It answers found / ambiguous / none and never guesses: when it is not sure the conversation asks.
+const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim();
+
+/**
+ * Candidates for a typed name, best first. items: [{ level, id, name, ... }]. level: optional, limits the search.
+ * "exact" = same words in the same order; otherwise every typed word must appear in the name (nameHas).
+ */
+export function rankCandidates(items, text, level = null) {
+  const want = norm(text);
+  if (!want) return [];
+  const pool = level ? items.filter((x) => x.level === level) : items;
+  const exact = pool.filter((x) => norm(x.name) === want);
+  if (exact.length) return exact.map((x) => ({ ...x, match: "exact" }));
+  return pool.filter((x) => nameHas(x.name, text)).map((x) => ({ ...x, match: "words" })).sort((a, b) => a.name.length - b.name.length);
+}
+
+/** -> { status: "found" | "ambiguous" | "none", candidates }. Several exact matches of the same name are ambiguous (two ad sets can share a name). */
+export function decide(cands) {
+  const best = cands.filter((c) => c.match === "exact").length ? cands.filter((c) => c.match === "exact") : cands;
+  if (!best.length) return { status: "none", candidates: [] };
+  if (best.length === 1) return { status: "found", candidates: best };
+  return { status: "ambiguous", candidates: best.slice(0, 6) };
+}
+
+const cache = new Map(); // account -> { at, items }  (one list per server instance; short-lived)
+const TTL_MS = 10 * 60 * 1000;
+async function structure(ctx) {
+  const hit = cache.get(ctx.accountId);
+  if (hit && Date.now() - hit.at < TTL_MS) return hit.items;
+  const [camps, sets] = await Promise.all([
+    graphGetAllPages(`/${ctx.accountId}/campaigns`, ctx.token, { fields: "id,name,effective_status", limit: 200 }),
+    graphGetAllPages(`/${ctx.accountId}/adsets`, ctx.token, { fields: "id,name,effective_status,campaign{name}", limit: 200 }),
+  ]);
+  const items = [
+    ...(camps.data || []).map((e) => ({ level: "campaign", id: e.id, name: e.name, status: e.effective_status })),
+    ...(sets.data || []).map((e) => ({ level: "adset", id: e.id, name: e.name, status: e.effective_status, campaign: e.campaign?.name || null })),
+  ];
+  cache.set(ctx.accountId, { at: Date.now(), items });
+  return items;
+}
+
+// Ads are too many to list for a big account: ask Meta for the ones whose name contains the typed text's longest word, then rank locally.
+async function searchAds(ctx, text) {
+  const words = norm(text).split(" ").filter(Boolean).sort((a, b) => b.length - a.length);
+  if (!words.length) return [];
+  const res = await graphGet(`/${ctx.accountId}/ads`, ctx.token, { fields: "id,name,effective_status,adset{name},campaign{name}", filtering: [{ field: "name", operator: "CONTAIN", value: words[0] }], limit: 100 });
+  return (res.data || []).map((e) => ({ level: "ad", id: e.id, name: e.name, status: e.effective_status, adset: e.adset?.name || null, campaign: e.campaign?.name || null }));
+}
+
+/**
+ * Finds the item a typed name stands for. `level` limits the search to one level when the person said which. Campaigns and ad sets come from the cached
+ * list; ads are searched when nothing was found above (or the person said "ad").
+ */
+export async function resolveEntity(ctx, text, level = null) {
+  let items = [];
+  if (level !== "ad") items = await structure(ctx);
+  let res = decide(rankCandidates(items, text, level));
+  if (res.status === "none" && (!level || level === "ad")) {
+    try { res = decide(rankCandidates(await searchAds(ctx, text), text, "ad")); } catch { /* an ad search that fails is "not found", not an error */ }
+  }
+  return res;
+}

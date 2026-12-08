@@ -124,6 +124,41 @@ export function entityColumns(question) {
   return cols;
 }
 
+// ── a decision about one named item ("Should I pause X given its frequency is rising?") ──
+export const DECIDE_Q = /\bshould i (pause|stop|turn (it )?off|kill|switch (it )?off|scale|increase|raise|cut|reduce|decrease|keep|boost)\b|\b(is it|would it be) (worth|better|wise) (to )?(pausing|scaling|pause|scale|keeping|cutting)\b|\b(pause|scale) (it|this|that)\b.*\?/i;
+const STOP_WORDS = new Set(["the", "my", "this", "that", "our", "campaign", "ad", "adset", "set", "ads", "campaigns"]);
+/**
+ * The names a question points at, read from its own words: an identifier written as one token with underscores or pipes (prs_Jackets_pre_ces_CAT_cee_3Nov),
+ * text in quotes, or "the <words> campaign / ad set / ad". -> [{ text, level|null }]. The understanding step may add more; these never need a model.
+ */
+export function mentionsFromText(question) {
+  const q = String(question || "");
+  const out = [];
+  const add = (text, level = null) => { const t = text.trim().replace(/[.,;:!?]+$/, ""); if (t.length >= 3 && !out.some((m) => m.text.toLowerCase() === t.toLowerCase())) out.push({ text: t, level }); };
+  for (const m of q.matchAll(/["“']([^"”']{4,160})["”']/g)) add(m[1]);
+  for (const m of q.matchAll(/\b[A-Za-z0-9+|.-]+(?:_[A-Za-z0-9+|.-]+){2,}\b/g)) add(m[0]);
+  for (const m of q.matchAll(/\bthe ([A-Za-z0-9+|/ ._-]{3,80}?) (campaign|ad ?set|ad)\b/gi)) {
+    const words = m[1].trim().split(/\s+/).filter((w) => !STOP_WORDS.has(w.toLowerCase()));
+    if (words.length) add(words.join(" "), m[2].toLowerCase().replace(/\s/g, "").replace("adset", "adset"));
+  }
+  return out.slice(0, 3);
+}
+
+const DIR_RE = /\b(rising|rises?|rose|going up|goes up|increas\w+|higher|growing|climbing|creeping up|up)\b|\b(falling|falls?|fell|dropping|drops?|dropped|going down|goes down|declin\w+|lower|decreas\w+|shrinking|dipping|down)\b/i;
+/** The claims a question states about metrics ("its frequency is rising and CTR is falling") -> [{ metric, direction: "up"|"down" }]. They are checked against the data, not assumed. */
+export function claimsFromText(question) {
+  const q = String(question || "");
+  const out = [];
+  for (const [id, re] of ASK_PATTERNS) {
+    if (id === "cart_to_purchase" || id === "cvr") continue;
+    const m = q.match(re);
+    if (!m) continue;
+    const d = q.slice(m.index + m[0].length, m.index + m[0].length + 45).split(/[.?!]/)[0].match(DIR_RE);
+    if (d && !out.some((c) => c.metric === id)) out.push({ metric: id, direction: d[1] ? "up" : "down" });
+  }
+  return out;
+}
+
 // ── draft talk: the writer thinking aloud inside the answer ("Wait, I need to correct the framing") is never part of an answer ──
 const DRAFT_RE = /(^|\n|[.!?]\s+)(wait\b|hold on\b|let me (re-?rank|re-?do|redo|correct|recalculate|recompute|fix)|i need to (correct|redo|fix|re-?rank)|oops\b|actually,? (the|i|that|this)\b|scratch that)[^\n]{0,120}/i;
 /** The first sentence that reads like the writer correcting itself, or null. */

@@ -13,6 +13,7 @@ const short = (s, n = 30) => (String(s).length > n ? `${String(s).slice(0, n - 1
 // which widgets carry the story, per kind of question (first of each type, in the order the data arrived)
 const PICKS = {
   entity_followup: ["table"],
+  entity_decision: ["trend"],
   lifecycle: ["table", "table"],
   delivery_check: ["kpis", "trend", "movers", "table"],
   why_changed: ["waterfall", "trend", "movers"],
@@ -47,7 +48,16 @@ function statFor(intent, run, cur) {
   const one = (name) => res(name)[0];
   const small = [];
   let main = null;
-  if (intent === "entity_followup") {
+  if (intent === "entity_decision") {
+    const d = run.computed.decision;
+    if (d?.now) {
+      const k = (d.claims_checked?.[0]?.metric) || "frequency";
+      const chg = d.claims_checked?.[0]?.change_pct ?? (d.before && d.before[k] ? Math.round(((d.now[k] - d.before[k]) / Math.abs(d.before[k])) * 1000) / 10 : null);
+      const good = chg === null || chg === undefined ? null : (STAT_SPEC[k]?.dir === -1 ? chg < 0 : STAT_SPEC[k]?.dir === 1 ? chg > 0 : null);
+      main = { label: LABEL[k] || k, value: fmt(FMT[k] || "num", d.now[k], cur), delta: chg, good, sub: d.before ? `from ${fmt(FMT[k] || "num", d.before[k], cur)}, this ${run.computed.entity?.level === "ad" ? "ad" : run.computed.entity?.level === "adset" ? "ad set" : "campaign"}` : "this item" };
+      if (d.roas_vs_account_pct != null) small.push({ label: "ROAS vs account", value: `${d.roas_vs_account_pct}%`, delta: null, good: d.roas_vs_account_pct >= 100 });
+    }
+  } else if (intent === "entity_followup") {
     const t = run.computed.these || []; const g = run.computed.parent_groups || [];
     const noun = { adset: "ad sets", ad: "ads", campaign: "campaigns" }[run.computed.entity_level] || "items";
     const parentNoun = run.computed.entity_level === "ad" ? "ad sets" : "campaigns";
