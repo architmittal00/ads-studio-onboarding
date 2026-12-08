@@ -8,7 +8,7 @@ import { saveFact } from "../chatDb";
 import { headlineOf, stripUngrounded, ungroundedQuotes } from "../grounding";
 import { parseReport } from "../report";
 import { buildGist } from "./gist";
-import { claimIssues, contractIssues, routeOverride, softenClaims } from "./guards";
+import { claimIssues, contractIssues, entitiesFromResults, refersBack, routeOverride, softenClaims } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -16,12 +16,13 @@ import { write } from "./writer";
 // A turn, end to end:  understand → (coded workflow → one narrow write → checks)  |  ask for a missing input  |  explore (the old free agent).
 // The model is only ever asked a narrow question: classify this message / write this answer from this evidence / does it answer the question.
 
-const INTENT_LABEL = { site_audit: "a website audit", lifecycle: "a question about launches and changes", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
+const INTENT_LABEL = { site_audit: "a website audit", entity_followup: "a question about what I just showed", lifecycle: "a question about launches and changes", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
 
 const REWRITE_ON = new Set(["site_audit", "explore", "performance_lookup", "breakdown_analysis", "segment_trend", "funnel_diagnosis", "creative_review"]);
 
 const DEFAULT_FOLLOWUPS = {
   site_audit: ["Which of these changes should I test first?", "How does the cart page compare?", "What is my mobile checkout rate?"],
+  entity_followup: ["How are they performing now?", "Which of them should I scale?", "When were they launched?"],
   lifecycle: ["Who made those changes?", "Did performance change after the newest launch?", "Which of the new ones are working?"],
   delivery_check: ["Which campaigns have the highest frequency now?", "Did this change ROAS or cost per purchase?", "Which ads are tiring?"],
   why_changed: ["Which campaigns drove this the most?", "What should I do about it first?", "When exactly did it start?"],
@@ -64,7 +65,7 @@ async function saveStated({ u, message, ctx, accountFacts, email, accountId }) {
 }
 
 export async function runChatTurn(params) {
-  const { token, accountId, email, threadId, accountFacts = [], history = [], pending = null, message, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
+  const { token, accountId, email, threadId, accountFacts = [], history = [], pending = null, lastEntities = null, message, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
   const started = Date.now();
   const stopCheck = () => { if (shouldStop()) throw new Cancelled(); };
   // The live activity log: every step that really runs is announced with what it does, and finished with how long it took.
@@ -85,6 +86,11 @@ export async function runChatTurn(params) {
   const tUnderstand = Date.now() - mark;
   if (u.offTopic && !ON_TOPIC.test(message)) return reply(REFUSAL, { refused: true });
   u.intent = routeOverride(message, u.intent); // a safety net over the model's classification: delivery-only questions are delivery questions
+  // "these five ad sets": the question points at what the last answer showed, so it is about exactly those (never a fresh ranking).
+  if (lastEntities?.items?.length && refersBack(message) && !["site_audit", "explain_concept", "save_context", "what_if"].includes(u.intent)) {
+    u.intent = "entity_followup";
+    u.slots = { ...u.slots, refs: lastEntities, last_n_days: u.slots?.last_n_days || 14 };
+  }
   act({ id: "understood", label: `Understood this as ${INTENT_LABEL[u.intent] || "a question"}`, state: "done", ms: tUnderstand });
 
   const savedNow = await saveStated({ u, message, ctx, accountFacts, email, accountId });
@@ -204,5 +210,7 @@ export async function runChatTurn(params) {
     if (report.followups.length < 2) report.followups = DEFAULT_FOLLOWUPS[u.intent] || DEFAULT_FOLLOWUPS.explore;
   }
   const memo = [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", ctx.reviewed?.length ? `pages reviewed with screenshots: ${[...new Set(ctx.reviewed)].join(", ")}` : "", run.notes.find((n) => n.startsWith("Website under review")) || "", savedNow.length ? `saved to the account context: ${savedNow.join("; ")}` : ""].filter(Boolean).join(" | ");
-  return { memo, answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
+  // What this answer showed, remembered for the next question ("these five", "the first one"). A follow-up about them keeps the same set.
+  const entities = u.intent === "entity_followup" ? run.slots.refs : entitiesFromResults(run.results);
+  return { memo, entities, answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
 }

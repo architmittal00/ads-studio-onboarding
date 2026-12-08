@@ -42,13 +42,14 @@ function periodOf(args, today, which = "a") {
   return { since: addDays(a.since, -len), until: addDays(a.since, -1) };
 }
 
-async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_KEYS, daily = false, campaignIds = null } = {}) {
+async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_KEYS, daily = false, campaignIds = null, entityIds = null } = {}) {
   const group = BREAKDOWN_GROUPS.find((g) => g.value === breakdown) || BREAKDOWN_GROUPS[0];
   const fields = resolveGraphFields(keys, [], level === "account" ? "account" : level);
   const params = { level: level === "account" ? "account" : level, fields: fields.join(","), time_range: { since: period.since, until: period.until }, limit: 500 };
   if (group.breakdowns.length) params.breakdowns = group.breakdowns.join(",");
   if (daily) params.time_increment = 1;
   if (campaignIds?.length) params.filtering = [{ field: "campaign.id", operator: "IN", value: campaignIds }];
+  if (entityIds?.length && level !== "account") params.filtering = [{ field: `${level}.id`, operator: "IN", value: entityIds }];
   const json = await graphGetInsights(`/${ctx.accountId}/insights`, ctx.token, params);
   return json.data || [];
 }
@@ -63,7 +64,7 @@ const labelOf = (raw, level, group) => {
 const RATE_METRICS = new Set(["ctr", "cpm", "cpc", "roas", "cost_per_purchase", "aov", "frequency"]);
 
 function topRows(raws, level, { keys, top_n = 12, sort_by = "spend", breakdown = "none" }) {
-  let derived = raws.map((raw) => ({ label: labelOf(raw, level, breakdown), date: raw.date_start, m: deriveRowMetrics(raw, keys, []) }));
+  let derived = raws.map((raw) => ({ label: labelOf(raw, level, breakdown), id: level !== "account" && breakdown === "none" ? raw[ID_FIELD[level]] : undefined, date: raw.date_start, m: deriveRowMetrics(raw, keys, []) }));
   const sortKey = keys.includes(sort_by) ? sort_by : "spend";
   // A ranking by a RATE (CTR, ROAS, cost per purchase...) is meaningless on tiny rows (1 impression, 1700% CTR): require real volume.
   if (RATE_METRICS.has(sortKey) && keys.includes("impressions")) {
@@ -73,7 +74,7 @@ function topRows(raws, level, { keys, top_n = 12, sort_by = "spend", breakdown =
     if (kept.length) derived = kept;
   }
   derived.sort((a, b) => (Number(b.m[sortKey]) || 0) - (Number(a.m[sortKey]) || 0));
-  return derived.slice(0, Math.min(Math.max(Number(top_n) || 12, 1), 25)).map((d) => ({ name: d.label, ...(d.date ? { date: d.date } : {}), ...roundObj(d.m) }));
+  return derived.slice(0, Math.min(Math.max(Number(top_n) || 12, 1), 25)).map((d) => ({ name: d.label, ...(d.id ? { id: String(d.id) } : {}), ...(d.date ? { date: d.date } : {}), ...roundObj(d.m) }));
 }
 
 function totalsOf(raws, keys) {
@@ -283,7 +284,7 @@ export const TOOL_DEFS = [
     function: {
       name: "list_entities",
       description: "The structure of the account: campaigns, ad sets or ads with status, objective, budget and the day each was CREATED. Use to find ids/names, check what is active, or list what was LAUNCHED in a window (created_since / created_until, every status, newest first).",
-      parameters: { type: "object", properties: { level: { type: "string", enum: ["campaign", "adset", "ad"] }, only_active: { type: "boolean", description: "Default true." }, name_contains: { type: "string" }, created_since: { type: "string", description: "YYYY-MM-DD: list what was created from this date" }, created_until: { type: "string", description: "YYYY-MM-DD, default today" } }, required: ["level"] },
+      parameters: { type: "object", properties: { level: { type: "string", enum: ["campaign", "adset", "ad"] }, only_active: { type: "boolean", description: "Default true." }, name_contains: { type: "string" }, created_since: { type: "string", description: "YYYY-MM-DD: list what was created from this date" }, created_until: { type: "string", description: "YYYY-MM-DD, default today" }, ids: { type: "array", items: { type: "string" }, description: "only these ids (every status)" }, names: { type: "array", items: { type: "string" }, description: "only these exact names" } }, required: ["level"] },
     },
   },
 ];
@@ -305,8 +306,10 @@ async function runToolInner(name, args, ctx) {
   if (name === "get_performance") {
     const level = ["account", "campaign", "adset", "ad"].includes(a.level) ? a.level : "campaign";
     const period = periodOf(a, ctx.today);
-    const { campaignIds, scope } = await scopeFor(ctx, level, period);
-    const raws = await insightRows(ctx, level, period, { breakdown: a.breakdown, keys: level === "account" && !a.breakdown ? FUNNEL_KEYS : ROW_KEYS, daily: !!a.daily, campaignIds });
+    // Named entities (ids from an earlier answer) are fetched directly: the "highest-spend campaigns" scope would hide the ones outside it.
+    const entityIds = Array.isArray(a.ids) ? a.ids.map(String).filter((x) => /^\d+$/.test(x)).slice(0, 40) : null;
+    const { campaignIds, scope } = entityIds?.length ? { campaignIds: null, scope: null } : await scopeFor(ctx, level, period);
+    const raws = await insightRows(ctx, level, period, { breakdown: a.breakdown, keys: level === "account" && !a.breakdown ? FUNNEL_KEYS : ROW_KEYS, daily: !!a.daily, campaignIds, entityIds });
     const keys = level === "account" && !a.breakdown ? FUNNEL_KEYS : ROW_KEYS;
     const rows = topRows(raws, level, { keys, top_n: a.top_n, sort_by: a.sort_by, breakdown: a.breakdown || "none" });
     const cur = ctx.currency;
@@ -707,8 +710,10 @@ async function runToolInner(name, args, ctx) {
     const fields = { campaign: "id,name,effective_status,objective,daily_budget,lifetime_budget,created_time", adset: "id,name,effective_status,campaign{name},daily_budget,lifetime_budget,optimization_goal,created_time", ad: "id,name,effective_status,adset{name},campaign{name},created_time" }[level];
     const res = await graphGetAllPages(`/${ctx.accountId}/${level}s`, ctx.token, { fields, limit: 200 });
     const windowed = /^\d{4}-\d{2}-\d{2}$/.test(String(a.created_since || ""));
-    const active = windowed ? false : a.only_active !== false;
-    const named = (e) => !a.name_contains || String(e.name).toLowerCase().includes(String(a.name_contains).toLowerCase());
+    const wantIds = Array.isArray(a.ids) && a.ids.length ? new Set(a.ids.map(String)) : null;
+    const wantNames = Array.isArray(a.names) && a.names.length ? new Set(a.names.map((x) => String(x).toLowerCase())) : null;
+    const active = windowed || wantIds || wantNames ? false : a.only_active !== false;
+    const named = (e) => (!a.name_contains || String(e.name).toLowerCase().includes(String(a.name_contains).toLowerCase())) && (!wantIds && !wantNames ? true : (wantIds && wantIds.has(String(e.id))) || (wantNames && wantNames.has(String(e.name).toLowerCase())));
     let items = (res.data || []).filter((e) => (!active || e.effective_status === "ACTIVE") && named(e)).map((e) => ({ id: e.id, name: e.name, status: e.effective_status, created: String(e.created_time || "").slice(0, 10), ...(e.objective ? { objective: e.objective } : {}), ...(e.campaign?.name ? { campaign: e.campaign.name } : {}), ...(e.adset?.name ? { ad_set: e.adset.name } : {}), ...(e.optimization_goal ? { goal: e.optimization_goal } : {}), budget: e.daily_budget ? `${Math.round(Number(e.daily_budget) / 100)}/day` : e.lifetime_budget ? `${Math.round(Number(e.lifetime_budget) / 100)} lifetime` : "set at campaign level" }));
     if (windowed) {
       const until = /^\d{4}-\d{2}-\d{2}$/.test(String(a.created_until || "")) ? a.created_until : ctx.today;
@@ -717,7 +722,7 @@ async function runToolInner(name, args, ctx) {
       const id = addVisual(ctx, dataTable(`${label} launched, ${a.created_since} to ${until}`, [{ key: "created", label: "Launched" }, { key: "name", label: "Name" }, { key: "status", label: "Status" }, { key: "campaign", label: "Campaign" }], items.slice(0, 25).map((e) => ({ created: e.created, name: e.name, status: String(e.status || "").toLowerCase().replace(/_/g, " "), campaign: e.campaign || e.ad_set || "" })), `The launch date is the day the ${level === "adset" ? "ad set" : level} was created in the account; a copy of an existing one gets the date of the copy.${items.length > 25 ? ` The latest 25 of ${items.length} are shown.` : ""}`), `Table of ${level}s created in the window`);
       return { level, created_window: { since: a.created_since, until }, total_matching: items.length, items: items.slice(0, 60), visuals: takeListed(ctx), visual_ids: [id] };
     }
-    return { level, total_matching: items.length, items: items.slice(0, 50) };
+    return { level, total_matching: items.length, items: items.slice(0, wantIds || wantNames ? 60 : 50) };
   }
   throw new Error(`Unknown tool ${name}`);
 }

@@ -10,6 +10,42 @@ export function createdIn(items, since, until) {
   return items.filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(String(e.created || "")) && (!since || e.created >= since) && (!until || e.created <= until)).sort((a, b) => String(b.created).localeCompare(String(a.created)));
 }
 
+// ── follow-ups that point at what the last answer showed ("which campaigns are these five ad sets in?") ──
+export const REFERS_BACK = /\b(these|those|them|the same (ones?|five|three|four|ad sets?|campaigns?|ads?)|the (above|previous|top (\d+|five|three|four|ten))|each of (them|these|those)|(first|second|third|top|last) one|that (ad set|campaign|ad)|this (ad set|campaign|ad))\b/i;
+const NOT_ENTITY = /\b(these|those)\s+(numbers|figures|metrics|results|stats|statistics|data|terms|words|things|changes|days|weeks)\b/i;
+/** Does the question point at what the last answer listed? ("these numbers" does not.) */
+export const refersBack = (q) => REFERS_BACK.test(String(q || "")) && !NOT_ENTITY.test(String(q || ""));
+const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+/** "these three ad sets" -> the first 3 of what the last answer listed. */
+export function takeCount(question, items) {
+  const m = String(question || "").match(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:of\s+)?(?:these\s+|those\s+|the\s+)?(?:top\s+)?(?:ad ?sets?|campaigns?|ads|ones)\b/i) || String(question || "").match(/\b(?:these|those)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i);
+  const n = m ? (NUM_WORDS[m[1].toLowerCase()] || Number(m[1])) : 0;
+  return n > 0 && n < items.length ? items.slice(0, n) : items;
+}
+/** The named things the answer showed, with their ids when the data had them: { level, items: [{ id?, name }] } or null. Remembered for the next question. */
+export function entitiesFromResults(results, { max = 12, top = null } = {}) {
+  for (const r of results) {
+    const d = r.data || {};
+    if (r.name === "get_performance" && !r.args?.daily && !r.args?.breakdown && ["campaign", "adset", "ad"].includes(r.args?.level) && d.rows?.length) {
+      return { level: r.args.level, items: d.rows.slice(0, top || max).map((x) => ({ ...(x.id ? { id: String(x.id) } : {}), name: x.name })) };
+    }
+  }
+  for (const r of results) {
+    const d = r.data || {};
+    if (r.name === "list_entities" && d.items?.length) return { level: d.level, items: d.items.slice(0, max).map((x) => ({ id: String(x.id), name: x.name })) };
+    if (r.name === "compare_periods" && d.biggest_movers?.length && ["campaign", "adset", "ad"].includes(d.level) && d.breakdown === "none") return { level: d.level, items: d.biggest_movers.slice(0, max).map((x) => ({ name: x.name })) };
+    if (r.name === "query_insights" && d.mode === "rows" && d.rows?.length && d.spec?.level && d.spec.level !== "account" && d.spec.breakdown === "none") return { level: d.spec.level, items: d.rows.slice(0, max).map((x) => ({ name: x.name })) };
+  }
+  return null;
+}
+/** Each remembered entity paired with its record from a list (by id; by name only when it has no id), in the order it was shown. */
+export function matchEntities(refs, list) {
+  const byId = new Map(list.map((e) => [String(e.id), e]));
+  const byName = new Map();
+  for (const e of list) { const k = String(e.name).toLowerCase(); if (!byName.has(k)) byName.set(k, e); }
+  return refs.map((r, i) => ({ n: i + 1, ref: r, found: (r.id && byId.get(String(r.id))) || (!r.id && byName.get(String(r.name).toLowerCase())) || null }));
+}
+
 // ── what metric is being asked about ─────────────────────────────────────────────────────────
 const ASK = [
   ["frequency", /\bfrequen|how often (do )?(people|they)|seeing (my |our )?ads (too )?(often|repeatedly)|too often|repeat(ed)? (view|impression)/i],
