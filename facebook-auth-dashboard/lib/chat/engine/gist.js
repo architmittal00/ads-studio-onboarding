@@ -13,6 +13,7 @@ const short = (s, n = 30) => (String(s).length > n ? `${String(s).slice(0, n - 1
 
 // which widgets carry the story, per kind of question (first of each type, in the order the data arrived)
 const PICKS = {
+  lifecycle: ["table", "table"],
   delivery_check: ["kpis", "trend", "movers", "table"],
   why_changed: ["waterfall", "trend", "movers"],
   account_health: ["scorecard", "kpis", "quadrant", "fatigue"],
@@ -46,7 +47,10 @@ function statFor(intent, run, cur) {
   const one = (name) => res(name)[0];
   const small = [];
   let main = null;
-  if (intent === "delivery_check") {
+  if (intent === "lifecycle") {
+    const l = run.computed.launched;
+    if (l) main = { label: `${{ adset: "Ad sets", ad: "Ads", campaign: "Campaigns" }[l.level] || "Items"} launched`, value: String(l.count), delta: null, good: null, sub: l.newest ? `latest ${short(l.newest.name, 28)}, ${day(l.newest.date)}` : l.window };
+  } else if (intent === "delivery_check") {
     const c = res("compare_periods").find((d) => d?.account_a);
     if (c) {
       const a = c.account_a; const pc = c.account_pct_change_a_vs_b || {};

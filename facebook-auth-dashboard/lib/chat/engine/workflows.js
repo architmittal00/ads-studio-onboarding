@@ -5,7 +5,7 @@ import { detectBreak } from "../visuals";
 import { Cancelled } from "../llm";
 import { describe } from "./describe";
 import { planQueries } from "./plan";
-import { coverageOf, fitEvidence } from "./guards";
+import { EVENT_Q, coverageOf, fitEvidence } from "./guards";
 
 // Step 2 of a turn: a CODED workflow per intent. The fixed list of data steps runs in code (in parallel where it can); the model never
 // chooses tools here. Each workflow returns an evidence bundle for the writer, or { ask } when a required input is missing.
@@ -149,6 +149,40 @@ async function whyChanged(run, { emit }) {
   await Promise.all(drill);
   emit(2); emit(3);
   if (stated.length) run.notes.push(`Changes the person told us about: ${stated.map((m) => `${m.date} ${m.label}`).join("; ")}.`);
+}
+
+// ── when / by whom was something launched or changed ────────────────────────────────────────
+async function lifecycle(run, { emit }) {
+  const s = run.slots;
+  const today = run.ctx.today;
+  const n = s.last_n_days || 30;
+  const win = s.since ? { since: s.since, until: s.until && s.until >= s.since ? s.until : today } : { since: addDays(today, -(n - 1)), until: today };
+  const level = s.level || "adset";
+  const named = s.name_contains ? { name_contains: s.name_contains } : {};
+  const [ents, changes] = await Promise.all([
+    call(run, `${level === "adset" ? "Ad sets" : level === "ad" ? "Ads" : "Campaigns"} created in the window`, "list_entities", { level, created_since: win.since, created_until: win.until, ...named }),
+    call(run, "Edits made in the account", "get_changes", { since: win.since, until: win.until, limit: 60, ...named }),
+  ]);
+  emit(0); emit(1);
+  noteChanges(run, changes);
+  local(run, "Lining the launches up with who made them");
+  if (ents) run.computed.launched = { level, window: `${win.since} to ${win.until}`, count: ents.total_matching, newest: ents.items?.[0] ? { name: ents.items[0].name, date: ents.items[0].created } : null };
+  run.notes.push("Launch date = the day the entity was created in the account (a copy of an existing ad set gets the date of the copy). A date inside a name (for example '3 Nov') is a label, not a launch date. Match launches to the edit groups by name and day to say who made them; when a launch has no matching edit, give the date without a name. Newest first.");
+  emit(2);
+}
+
+/** If the question needs a source the workflow did not read, fetch it: the writer cannot call tools, so a missing source would become "I cannot". */
+export async function fillGaps(run) {
+  const have = (t) => (run.ledger || []).some((l) => l.tool === t);
+  if (EVENT_Q.test(run.question) && !have("get_changes") && !have("list_entities")) {
+    const today = run.ctx.today;
+    const s = run.slots || {};
+    const n = Math.min(s.last_n_days || 30, 60);
+    const win = s.since ? { since: s.since, until: s.until && s.until >= s.since ? s.until : today } : { since: addDays(today, -(n - 1)), until: today };
+    const r = await call(run, "Edits made in the account", "get_changes", { ...win, limit: 60 });
+    noteChanges(run, r);
+    if (r) run.notes.push("The question is about when or by whom something happened, so the account's edit history was read as well: use it for dates and names.");
+  }
 }
 
 // ── did delivery or frequency change ─────────────────────────────────────────────────────
@@ -439,6 +473,7 @@ async function explain(run, { emit }) { emit(0); run.noData = true; }
 
 export const WORKFLOWS = {
   site_audit: { plan: ["Find the website to review", "Screenshot the page on phone and desktop", "Review it like a conversion specialist", "Check how its traffic behaves", "Write the audit"], run: siteAudit },
+  lifecycle: { plan: ["List what was launched in the window", "Read the edits people made", "Line launches up with who made them", "Write the answer"], run: lifecycle },
   delivery_check: { plan: ["Compare delivery now vs before", "Split it by campaign and ad set", "Plot impressions and frequency day by day", "Check the edits people made", "Write the answer"], run: deliveryCheck },
   why_changed: { plan: ["Compare the two periods and split the change", "Plot it day by day with your changes", "Find where it came from", "Check the account's change history", "Write the explanation"], run: whyChanged },
   account_health: { plan: ["Compare this period with the one before", "Rank campaigns by spend and return", "Walk the funnel", "Look for creative fatigue", "Write the review"], run: accountHealth },

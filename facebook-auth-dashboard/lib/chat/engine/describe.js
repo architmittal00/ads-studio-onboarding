@@ -21,7 +21,8 @@ export function describe(name, a = {}) {
     case "get_landing_pages": return "Finding the pages your ads send traffic to";
     case "read_landing_page": return `Reading the text of ${hostOf(a.url) || "the page"}`;
     case "review_page_visually": return `Opening ${hostOf(a.url) || "the page"}, taking phone and desktop screenshots and reviewing them`;
-    case "list_entities": return `Listing ${a.level || "campaign"}s with their budgets and status`;
+    case "list_entities": if (a.created_since) return `Listing the ${words(a.level || "campaign")}s created since ${day(a.created_since)}, with the day each was launched`;
+      return `Listing ${a.level || "campaign"}s with their budgets and status`;
     default: return "Working…";
   }
 }

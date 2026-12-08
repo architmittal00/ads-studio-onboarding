@@ -21,6 +21,11 @@ export const EVAL_CASES = [
   { q: "we started account on 1st november and the results were good till 23rd november. The performance started to dip post that, now lets rca possible reasons why there is a drop", intent: "why_changed" },
   { q: "why is my cost per purchase higher than last week", intent: "why_changed" },
   { q: "what changed in the last 7 days that hurt performance", intent: "why_changed" },
+  // when / by whom (this was answered with a spend ranking and "I can't give you launch dates")
+  { q: "when did i launch adsets in last 30 days?", intent: "lifecycle", slots: { level: "adset", last_n_days: 30 } },
+  { q: "which campaigns did we create this month", intent: "lifecycle", slots: { level: "campaign" } },
+  { q: "who paused the retargeting campaign and when", intent: "lifecycle" },
+  { q: "what ads were launched last week", intent: "lifecycle", slots: { level: "ad" } },
   // delivery and frequency (this once ran the ROAS root-cause workflow and led with ROAS)
   { q: "Were there any ad delivery or frequency changes after 23 Nov?", intent: "delivery_check" },
   { q: "has my frequency gone up this month?", intent: "delivery_check" },

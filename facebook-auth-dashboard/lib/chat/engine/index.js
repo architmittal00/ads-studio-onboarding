@@ -10,18 +10,19 @@ import { parseReport } from "../report";
 import { buildGist } from "./gist";
 import { claimIssues, contractIssues, routeOverride, softenClaims } from "./guards";
 import { understand } from "./understand";
-import { WORKFLOWS } from "./workflows";
+import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
 
 // A turn, end to end:  understand → (coded workflow → one narrow write → checks)  |  ask for a missing input  |  explore (the old free agent).
 // The model is only ever asked a narrow question: classify this message / write this answer from this evidence / does it answer the question.
 
-const INTENT_LABEL = { site_audit: "a website audit", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
+const INTENT_LABEL = { site_audit: "a website audit", lifecycle: "a question about launches and changes", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
 
 const REWRITE_ON = new Set(["site_audit", "explore", "performance_lookup", "breakdown_analysis", "segment_trend", "funnel_diagnosis", "creative_review"]);
 
 const DEFAULT_FOLLOWUPS = {
   site_audit: ["Which of these changes should I test first?", "How does the cart page compare?", "What is my mobile checkout rate?"],
+  lifecycle: ["Who made those changes?", "Did performance change after the newest launch?", "Which of the new ones are working?"],
   delivery_check: ["Which campaigns have the highest frequency now?", "Did this change ROAS or cost per purchase?", "Which ads are tiring?"],
   why_changed: ["Which campaigns drove this the most?", "What should I do about it first?", "When exactly did it start?"],
   account_health: ["What should I scale this week?", "Which campaigns should I pause?", "Where is my funnel leaking most?"],
@@ -114,6 +115,9 @@ export async function runChatTurn(params) {
     return reply(res.ask.question, { intent: u.intent, pending: pend, trace: run.trace, memo: [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", `asked the person for ${res.ask.slot} to continue ${u.intent}${res.ask.suggestion ? ` (suggested ${res.ask.suggestion})` : ""}`].filter(Boolean).join(" | ") });
   }
 
+  // If the question needs a source this workflow did not read (when / who: the launch and edit history), fetch it now rather than answering "I cannot".
+  if (!["site_audit", "explain_concept", "what_if", "lifecycle", "delivery_check", "why_changed", "save_context"].includes(u.intent)) { await fillGaps(run); stopCheck(); }
+
   act({ id: "write", label: "Writing the answer from what was found", state: "running" });
   const known = () => `${ctx.seen}\n${userText}\n${accountFacts.map((f) => f.value).join("\n")}`;
   const writeOnce = (feedback) => write({ meta, today, facts: accountFacts, question: message, intent: u.intent, slots: u.slots, run, history, signal, feedback, bill: (json, model) => bill(usage, json, model || WRITER_MODEL) });
@@ -180,7 +184,7 @@ export async function runChatTurn(params) {
     const build = () => buildGist({ intent: u.intent, headline: headline.replace(/\*\*/g, ""), run, visuals: ctx.visuals, account: meta.name, currency: meta.currency });
     let gist = build();
     // The contract: does the headline card answer the metric and period that were asked? If not, say so on the card (it lowers the confidence).
-    const broken = contractIssues({ question: message, intent: u.intent, slots: u.slots, stat: gist.verdict.stat, results: run.results });
+    const broken = contractIssues({ question: message, intent: u.intent, slots: u.slots, stat: gist.verdict.stat, results: run.results, ledger: run.ledger });
     if (broken.length) { for (const b of broken) { run.gaps.push(`Headline check: ${b.text}`); checks.push({ check: "contract", reason: b.text }); } gist = build(); }
     const shown = new Set(gist.items.map((v) => v.id));
     const body = report.blocks.filter((b) => !(b.type === "visual" && shown.has(b.visual.id))).map((b, i) => (i === 0 && b.type === "markdown" ? { ...b, text: b.text.replace(/^#\s+.+\n?/m, "").trim() } : b)).filter((b) => b.type !== "markdown" || b.text);

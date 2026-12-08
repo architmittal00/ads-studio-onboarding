@@ -6,6 +6,7 @@ import { DIMENSIONS, INCREMENTS, LEVELS, METRIC_HELP, runQuery, validateSpec } f
 import { FACT_KEYS, FACT_KEY_IDS, cleanFactValue } from "./accountContext";
 import { extractLandingPageLabel, fetchAdDetails, fetchPostLandingUrls } from "../adCreativeDetails";
 import { WEEKDAYS, creativeGrid, heatmap, weekdayOf } from "./widgets";
+import { createdIn } from "./engine/guards";
 import { BENCH, DELIVERY_KPI, STAGES, barList, dataTable, detectBreak, driverBridge, fmt, kpiCompare, movers, quadrant, segmentCards, statusOf, trend } from "./visuals";
 import { graphGet, graphGetAllPages, graphGetInsights } from "../facebookGraph";
 import { fetchActivities } from "../activityLog";
@@ -233,7 +234,7 @@ export const TOOL_DEFS = [
     function: {
       name: "get_changes",
       description: "Edits people made in the ad account (budget edits, status changes, new/edited ads, targeting edits), oldest first, over the last N days or a window of dates, with who and what changed from/to. Meta's own automatic events are counted, not listed. The result's `coverage` says how many edits fell in the window and per day: only say a change did not happen if the window covers its date.",
-      parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-60. Default 7." }, since: { type: "string", description: "YYYY-MM-DD (with until): a window of dates instead of the last N days" }, until: { type: "string" }, limit: { type: "integer", description: "Max events listed, up to 80." }, focus_date: { type: "string", description: "YYYY-MM-DD: when more edits exist than fit, list those nearest this date" } } },
+      parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-60. Default 7." }, since: { type: "string", description: "YYYY-MM-DD (with until): a window of dates instead of the last N days" }, until: { type: "string" }, limit: { type: "integer", description: "Max events listed, up to 80." }, focus_date: { type: "string", description: "YYYY-MM-DD: when more edits exist than fit, list those nearest this date" }, name_contains: { type: "string", description: "only edits on a campaign, ad set or ad whose name contains this text" } } },
     },
   },
   {
@@ -281,8 +282,8 @@ export const TOOL_DEFS = [
     type: "function",
     function: {
       name: "list_entities",
-      description: "The structure of the account: campaigns or ad sets with status, objective, budget. Use to find ids/names or check what is active.",
-      parameters: { type: "object", properties: { level: { type: "string", enum: ["campaign", "adset"] }, only_active: { type: "boolean", description: "Default true." }, name_contains: { type: "string" } }, required: ["level"] },
+      description: "The structure of the account: campaigns, ad sets or ads with status, objective, budget and the day each was CREATED. Use to find ids/names, check what is active, or list what was LAUNCHED in a window (created_since / created_until, every status, newest first).",
+      parameters: { type: "object", properties: { level: { type: "string", enum: ["campaign", "adset", "ad"] }, only_active: { type: "boolean", description: "Default true." }, name_contains: { type: "string" }, created_since: { type: "string", description: "YYYY-MM-DD: list what was created from this date" }, created_until: { type: "string", description: "YYYY-MM-DD, default today" } }, required: ["level"] },
     },
   },
 ];
@@ -614,7 +615,7 @@ async function runToolInner(name, args, ctx) {
     const seenEv = new Set();
     const all = (json.data || []).map((e) => ({ when: String(e.event_time || "").slice(0, 16).replace("T", " "), who: e.actor_name || "", what: e.translated_event_type || e.event_type, on: `${e.object_type || ""} ${e.object_name || e.object_id || ""}`.trim(), detail: describeChangeDetail(typeof e.extra_data === "string" ? safeJson(e.extra_data) : e.extra_data)?.text || "" })).filter((e) => { const k = `${e.when}|${e.who}|${e.what}|${e.on}`; if (seenEv.has(k)) return false; seenEv.add(k); return true; });
     const isSystem = (e) => /^(meta|facebook)$/i.test(e.who.trim()) || !e.who;
-    const people = all.filter((e) => !isSystem(e)).sort((x, y) => String(x.when).localeCompare(String(y.when)));
+    const people = all.filter((e) => !isSystem(e) && (!a.name_contains || `${e.on} ${e.detail}`.toLowerCase().includes(String(a.name_contains).toLowerCase()))).sort((x, y) => String(x.when).localeCompare(String(y.when)));
     const systemCount = all.length - people.length;
     const cap = Math.min(Math.max(Number(a.limit) || 60, 10), 80);
     // When there are more edits than fit, keep the ones that can move delivery or results (budgets, bids, targeting, schedule, campaign and ad set status)
@@ -700,12 +701,23 @@ async function runToolInner(name, args, ctx) {
     return { url: a.url, screenshots_taken: shots.map((s) => s.device), first_impression: review?.first_impression, strengths: review?.strengths, findings: review?.findings, review_unavailable: reviewError || undefined, page_text: text, visuals: takeListed(ctx), visual_ids: [vid] };
   }
   if (name === "list_entities") {
-    const level = a.level === "adset" ? "adset" : "campaign";
-    const fields = level === "campaign" ? "id,name,effective_status,objective,daily_budget,lifetime_budget" : "id,name,effective_status,campaign{name},daily_budget,lifetime_budget,optimization_goal";
+    // Campaigns, ad sets or ads with their budgets, status and the day each was CREATED in the account. With created_since / created_until it lists what
+    // was launched in that window (every status, newest first) and shows it as a table.
+    const level = ["adset", "ad"].includes(a.level) ? a.level : "campaign";
+    const fields = { campaign: "id,name,effective_status,objective,daily_budget,lifetime_budget,created_time", adset: "id,name,effective_status,campaign{name},daily_budget,lifetime_budget,optimization_goal,created_time", ad: "id,name,effective_status,adset{name},campaign{name},created_time" }[level];
     const res = await graphGetAllPages(`/${ctx.accountId}/${level}s`, ctx.token, { fields, limit: 200 });
-    const active = a.only_active !== false;
-    const items = (res.data || []).filter((e) => (!active || e.effective_status === "ACTIVE") && (!a.name_contains || String(e.name).toLowerCase().includes(String(a.name_contains).toLowerCase())));
-    return { level, total_matching: items.length, items: items.slice(0, 50).map((e) => ({ id: e.id, name: e.name, status: e.effective_status, ...(e.objective ? { objective: e.objective } : {}), ...(e.campaign?.name ? { campaign: e.campaign.name } : {}), ...(e.optimization_goal ? { goal: e.optimization_goal } : {}), budget: e.daily_budget ? `${Number(e.daily_budget) / 100}/day` : e.lifetime_budget ? `${Number(e.lifetime_budget) / 100} lifetime` : "campaign-level" })) };
+    const windowed = /^\d{4}-\d{2}-\d{2}$/.test(String(a.created_since || ""));
+    const active = windowed ? false : a.only_active !== false;
+    const named = (e) => !a.name_contains || String(e.name).toLowerCase().includes(String(a.name_contains).toLowerCase());
+    let items = (res.data || []).filter((e) => (!active || e.effective_status === "ACTIVE") && named(e)).map((e) => ({ id: e.id, name: e.name, status: e.effective_status, created: String(e.created_time || "").slice(0, 10), ...(e.objective ? { objective: e.objective } : {}), ...(e.campaign?.name ? { campaign: e.campaign.name } : {}), ...(e.adset?.name ? { ad_set: e.adset.name } : {}), ...(e.optimization_goal ? { goal: e.optimization_goal } : {}), budget: e.daily_budget ? `${Math.round(Number(e.daily_budget) / 100)}/day` : e.lifetime_budget ? `${Math.round(Number(e.lifetime_budget) / 100)} lifetime` : "set at campaign level" }));
+    if (windowed) {
+      const until = /^\d{4}-\d{2}-\d{2}$/.test(String(a.created_until || "")) ? a.created_until : ctx.today;
+      items = createdIn(items, a.created_since, until);
+      const label = { campaign: "Campaigns", adset: "Ad sets", ad: "Ads" }[level];
+      const id = addVisual(ctx, dataTable(`${label} launched, ${a.created_since} to ${until}`, [{ key: "created", label: "Launched" }, { key: "name", label: "Name" }, { key: "status", label: "Status" }, { key: "campaign", label: "Campaign" }], items.slice(0, 25).map((e) => ({ created: e.created, name: e.name, status: String(e.status || "").toLowerCase().replace(/_/g, " "), campaign: e.campaign || e.ad_set || "" })), `The launch date is the day the ${level === "adset" ? "ad set" : level} was created in the account; a copy of an existing one gets the date of the copy.${items.length > 25 ? ` The latest 25 of ${items.length} are shown.` : ""}`), `Table of ${level}s created in the window`);
+      return { level, created_window: { since: a.created_since, until }, total_matching: items.length, items: items.slice(0, 60), visuals: takeListed(ctx), visual_ids: [id] };
+    }
+    return { level, total_matching: items.length, items: items.slice(0, 50) };
   }
   throw new Error(`Unknown tool ${name}`);
 }
