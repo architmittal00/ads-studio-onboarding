@@ -11,7 +11,8 @@ export const EVAL_CASES = [
   { q: "audit my landing page", intent: "site_audit" },
   { q: "what's wrong with my product page?", intent: "site_audit" },
   { q: "Are there any specific trust badges I should display on the cart page?", intent: "site_audit" },
-  { q: "you didn't know my website, my website is https://thestudiobagru.com/", intent: "site_audit", slots: { url: "thestudiobagru.com" } },
+  // A bare statement of the address (nothing pending) is a fact to remember, not a request: it is saved and acknowledged.
+  { q: "you didn't know my website, my website is https://thestudiobagru.com/", intent: "save_context", fact: "website" },
   // pending question answered
   { q: "yes", intent: "site_audit", pending: P_URL, slots: { url: P_URL.suggestion } },
   { q: "thestudiobagru.com", intent: "site_audit", pending: P_URL, slots: { url: "thestudiobagru.com" } },

@@ -5,7 +5,7 @@ import { FACT_KEY_IDS } from "../accountContext";
 // Step 1 of a turn: what does the person want, and what are the exact inputs? One small, closed-form classification (open-weight model)
 // instead of letting a model improvise a whole investigation. The intent picks a coded workflow (workflows.js).
 export const INTENTS = {
-  site_audit: "audit / review / improve the WEBSITE, the store, a landing, collection or product page, the cart or checkout PAGE",
+  site_audit: "audit / review / improve the WEBSITE, the store, a landing, collection or product page, the cart or checkout PAGE, or a question about an element of the site (trust badges, reviews, shipping or COD info on the page, size guide, popups, the buy button)",
   why_changed: "why a metric changed or dropped or rose (ROAS, CPA, sales, spend, CTR, CPM, conversion), root cause",
   account_health: "how is the AD ACCOUNT doing overall, audit/review the ad account, what is working and not",
   funnel_diagnosis: "where people drop off between click and purchase, funnel, add-to-cart vs checkout vs purchase, device differences",
@@ -75,7 +75,7 @@ export async function understand({ message, today, tail = "", pending = null, si
     `Message: ${String(message).slice(0, 1500)}`,
   ].filter(Boolean).join("\n\n");
   try {
-    const json = await chat({ messages: [{ role: "system", content: PROMPT(today) }, { role: "user", content: context }], model: CHAT_MODEL.id, maxTokens: 600, signal, timeoutMs: 30000 });
+    const json = await chat({ messages: [{ role: "system", content: PROMPT(today) }, { role: "user", content: context }], model: CHAT_MODEL.id, maxTokens: 600, signal, timeoutMs: 30000, fast: true });
     bill?.(json);
     const out = parseJson(textOf(json.choices?.[0]?.message)) || {};
     const intent = INTENTS[out.intent] ? out.intent : "explore";
