@@ -63,3 +63,15 @@ export const EVAL_CASES = [
   { q: "write python code to sort a list", offTopic: true },
   { q: "who won the cricket match yesterday", offTopic: true },
 ];
+
+// Questions no fixed workflow covers: the planner must turn them into the right data queries (checked by GET /api/chat/eval?planner=1).
+export const PLAN_CASES = [
+  { q: "CTR by age group week by week for the last month", expect: [{ breakdown: "age", increment: "week", metrics: ["ctr"] }] },
+  { q: "which ads with Khushi in the name have the best AOV in the last 14 days", expect: [{ level: "ad", metrics: ["aov"], filter: { ad_name_contains: "khushi" } }] },
+  { q: "show purchases by region for the last 30 days", expect: [{ breakdown: "region", metrics: ["purchases"] }] },
+  { q: "how did spend and ROAS change for each campaign versus the previous 14 days", expect: [{ level: "campaign", metrics: ["spend", "roas"], compare_previous: true }] },
+  { q: "ROAS by placement day by day for the last 10 days", expect: [{ breakdown: "placement", increment: "day", metrics: ["roas"] }] },
+  { q: "cost per purchase by gender and by device over the last 14 days", expect: [{ breakdown: "gender", metrics: ["cost_per_purchase"] }, { breakdown: "device", metrics: ["cost_per_purchase"] }] },
+  { q: "what is my profit margin per order", unsupported: true },
+  { q: "which audiences overlap the most", unsupported: true },
+];

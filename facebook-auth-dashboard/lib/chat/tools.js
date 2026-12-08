@@ -2,6 +2,7 @@ import { readPage } from "./pageReader";
 import { capturePage } from "./screenshot";
 import { reviewScreens } from "./vision";
 import { saveFact, saveImage } from "./chatDb";
+import { DIMENSIONS, INCREMENTS, LEVELS, METRIC_HELP, runQuery, validateSpec } from "./query";
 import { FACT_KEYS, FACT_KEY_IDS, cleanFactValue } from "./accountContext";
 import { extractLandingPageLabel, fetchAdDetails, fetchPostLandingUrls } from "../adCreativeDetails";
 import { BENCH, STAGES, barList, dataTable, driverBridge, fmt, kpiCompare, statusOf, trend } from "./visuals";
@@ -13,8 +14,8 @@ import { BREAKDOWN_GROUPS, aggregateRowMetrics, deriveRowMetrics, getMetric, res
 // The compact, read-only tools an RCA agent gets. Each returns a SMALL summary (never raw
 // tables) and does the arithmetic in code: models are unreliable at date maths and at maths over many rows.
 
-const FUNNEL_KEYS = ["spend", "impressions", "clicks", "ctr", "cpc", "cpm", "frequency", "landing_page_views", "add_to_cart", "initiate_checkout", "add_payment_info", "purchases", "revenue", "roas", "cost_per_purchase", "aov", "lpv_rate", "cart_rate", "ic_rate", "ic_to_purchase_rate", "cvr_rate"];
-const ROW_KEYS = ["spend", "impressions", "clicks", "ctr", "cpc", "cpm", "frequency", "purchases", "revenue", "roas", "cost_per_purchase", "aov", "landing_page_views", "add_to_cart", "initiate_checkout"];
+const FUNNEL_KEYS = ["spend", "impressions", "clicks", "inline_link_clicks", "ctr", "cpc", "cpm", "frequency", "landing_page_views", "add_to_cart", "initiate_checkout", "add_payment_info", "purchases", "revenue", "roas", "cost_per_purchase", "aov", "lpv_rate", "cart_rate", "ic_rate", "ic_to_purchase_rate", "cvr_rate"];
+const ROW_KEYS = ["spend", "impressions", "clicks", "inline_link_clicks", "ctr", "cpc", "cpm", "frequency", "purchases", "revenue", "roas", "cost_per_purchase", "aov", "landing_page_views", "add_to_cart", "initiate_checkout"];
 const NAME_FIELD = { campaign: "campaign_name", adset: "adset_name", ad: "ad_name" };
 const ID_FIELD = { campaign: "campaign_id", adset: "adset_id", ad: "ad_id" };
 const MAX_TOOL_CHARS = 12000;
@@ -207,6 +208,26 @@ export const TOOL_DEFS = [
   {
     type: "function",
     function: {
+      name: "query_insights",
+      description: "The general-purpose data question: any metric at any level, split by any dimension, over any period, by day / week / month, with name filters and an optional comparison with the previous period. Ratios are recomputed from sums. Use it for any data question the specific tools do not already cover.",
+      parameters: {
+        type: "object",
+        properties: {
+          level: { type: "string", enum: LEVELS },
+          metrics: { type: "array", items: { type: "string", enum: Object.keys(METRIC_HELP) } },
+          breakdown: { type: "string", enum: Object.keys(DIMENSIONS), description: "none, device, age, gender, age_gender, placement, country, region, hour" },
+          time: { type: "object", properties: { last_n_days: { type: "integer" }, since: { type: "string" }, until: { type: "string" }, increment: { type: "string", enum: INCREMENTS } } },
+          compare_previous: { type: "boolean", description: "Also the previous period of equal length (not with a time step)." },
+          filter: { type: "object", properties: { campaign_name_contains: { type: "string" }, adset_name_contains: { type: "string" }, ad_name_contains: { type: "string" } } },
+          sort_by: { type: "string" }, order: { type: "string", enum: ["asc", "desc"] }, top_n: { type: "integer" }, min_impressions: { type: "integer" },
+        },
+        required: ["level", "metrics"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "get_changes",
       description: "What was changed in the ad account (budget edits, status changes, new/edited ads, targeting edits) in the last N days, newest first, with who and what changed from/to.",
       parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-30. Default 7." }, limit: { type: "integer", description: "Max events, up to 60. Default 40." } } },
@@ -316,7 +337,7 @@ export async function runTool(name, args, ctx) {
       return { name: n, spend_a: round(x.spend || 0), spend_b: round(y.spend || 0), spend_delta: round(d("spend")), purchases_a: round(x.purchases || 0), purchases_b: round(y.purchases || 0), revenue_delta: round(d("revenue")), roas_a: round(x.roas), roas_b: round(y.roas), cpa_a: round(x.cost_per_purchase), cpa_b: round(y.cost_per_purchase), ctr_a: round(x.ctr), ctr_b: round(y.ctr), cpm_a: round(x.cpm), cpm_b: round(y.cpm), freq_a: round(x.frequency), freq_b: round(y.frequency), _size: Math.abs(d("spend")) + Math.abs(d("revenue")) * 0.1 };
     }).sort((p, q) => q._size - p._size).slice(0, Math.min(Math.max(Number(a.top_n) || 8, 1), 15)).map(({ _size, ...rest }) => rest);
     const cur = ctx.currency;
-    const withCvr = (t) => ({ ...t, cvr: Number(t.clicks) > 0 ? (Number(t.purchases) / Number(t.clicks)) * 100 : null });
+    const withCvr = (t) => ({ ...t, cvr: Number(t.inline_link_clicks) > 0 ? (Number(t.purchases) / Number(t.inline_link_clicks)) * 100 : null });
     const ids = [];
     ids.push(addVisual(ctx, kpiCompare(`Account, ${pa.since} to ${pa.until} vs ${pb.since} to ${pb.until}`, withCvr(tA), withCvr(tB), cur, [`${pa.since} to ${pa.until}`, `${pb.since} to ${pb.until}`]), "Headline KPIs for both periods with % change"));
     const bridge = driverBridge(tA, tB);
@@ -329,12 +350,12 @@ export async function runTool(name, args, ctx) {
     const pa = periodOf({ ...a, last_n_days: a.last_n_days || 14 }, ctx.today, "a");
     const pb = periodOf({ ...a, last_n_days: a.last_n_days || 14 }, ctx.today, "b");
     const cur = ctx.currency;
-    const keys = ["impressions", "clicks", "landing_page_views", "add_to_cart", "initiate_checkout", "purchases", "spend", "cpc"];
+    const keys = ["impressions", "inline_link_clicks", "landing_page_views", "add_to_cart", "initiate_checkout", "purchases", "spend", "cpc"];
     const stageRates = (t) => {
       const v = (k) => Number(t[k]) || 0;
       const rate = (n, d) => (d > 0 ? Math.round((n / d) * 10000) / 100 : null);
       const hasLpv = v("landing_page_views") > 0;
-      const r = { ctr: rate(v("clicks"), v("impressions")), click_lpv: hasLpv ? rate(v("landing_page_views"), v("clicks")) : null, lpv_atc: rate(v("add_to_cart"), hasLpv ? v("landing_page_views") : v("clicks")), atc_ic: rate(v("initiate_checkout"), v("add_to_cart")), ic_purchase: rate(v("purchases"), v("initiate_checkout")), overall_click_to_purchase: rate(v("purchases"), v("clicks")) };
+      const r = { ctr: rate(v("inline_link_clicks"), v("impressions")), click_lpv: hasLpv ? rate(v("landing_page_views"), v("inline_link_clicks")) : null, lpv_atc: rate(v("add_to_cart"), hasLpv ? v("landing_page_views") : v("inline_link_clicks")), atc_ic: rate(v("initiate_checkout"), v("add_to_cart")), ic_purchase: rate(v("purchases"), v("initiate_checkout")), overall_click_to_purchase: rate(v("purchases"), v("inline_link_clicks")) };
       return { hasLpv, r };
     };
     const tidy = (t) => { const o = {}; for (const k of keys) o[k] = round(Number(t[k]) || 0); return o; };
@@ -342,15 +363,15 @@ export async function runTool(name, args, ctx) {
     const { hasLpv, r } = stageRates(accA);
     const accB = a.compare === false ? null : totalsOf(await insightRows(ctx, "account", pb, { keys: FUNNEL_KEYS }), FUNNEL_KEYS);
     const prev = accB ? stageRates(accB).r : null;
-    const stageDefs = [["ctr", "impressions", "clicks"], ["click_lpv", "clicks", "landing_page_views"], ["lpv_atc", hasLpv ? "landing_page_views" : "clicks", "add_to_cart"], ["atc_ic", "add_to_cart", "initiate_checkout"], ["ic_purchase", "initiate_checkout", "purchases"]];
+    const stageDefs = [["ctr", "impressions", "inline_link_clicks"], ["click_lpv", "inline_link_clicks", "landing_page_views"], ["lpv_atc", hasLpv ? "landing_page_views" : "inline_link_clicks", "add_to_cart"], ["atc_ic", "add_to_cart", "initiate_checkout"], ["ic_purchase", "initiate_checkout", "purchases"]];
     const leaks = stageDefs.filter(([k]) => r[k] !== null).map(([k]) => {
       const b = BENCH[k];
       const gap = Math.max(b.healthy - r[k], 0) / b.healthy; // how far below healthy, relative
       return { stage: b.label, rate_pct: r[k], previous_rate_pct: prev ? prev[k] : null, benchmark: b.text, status: statusOf(r[k], b), severity: Math.round(gap * 100) };
     }).sort((x, y) => y.severity - x.severity);
-    const wasted = hasLpv ? round(((Number(accA.clicks) || 0) - (Number(accA.landing_page_views) || 0)) * (Number(accA.cpc) || (Number(accA.spend) / Math.max(Number(accA.clicks) || 1, 1)))) : null;
+    const wasted = hasLpv ? round(((Number(accA.inline_link_clicks) || 0) - (Number(accA.landing_page_views) || 0)) * (Number(accA.cpc) || (Number(accA.spend) / Math.max(Number(accA.inline_link_clicks) || 1, 1)))) : null;
     const stagesViz = STAGES.filter((s) => s.key !== "landing_page_views" || hasLpv).map((s, i, arr) => {
-      const rateKey = { clicks: "ctr", landing_page_views: "click_lpv", add_to_cart: "lpv_atc", initiate_checkout: "atc_ic", purchases: "ic_purchase" }[s.key];
+      const rateKey = { inline_link_clicks: "ctr", landing_page_views: "click_lpv", add_to_cart: "lpv_atc", initiate_checkout: "atc_ic", purchases: "ic_purchase" }[s.key];
       return { label: s.label, value: Number(accA[s.key]) || 0, text: fmt("num", accA[s.key]), rate: rateKey ? fmt("pct", r[rateKey]) : "", benchmark: rateKey ? BENCH[rateKey].text : "", status: rateKey ? statusOf(r[rateKey], BENCH[rateKey]) : "" };
     });
     const ids = [];
@@ -359,7 +380,7 @@ export async function runTool(name, args, ctx) {
     const split = a.split_by === "campaign" || a.split_by === "device" ? a.split_by : "none";
     if (split !== "none") {
       const raws = split === "campaign" ? await insightRows(ctx, "campaign", pa, { keys }) : await insightRows(ctx, "account", pa, { keys, breakdown: "impression_device" });
-      const rows = raws.map((raw) => { const t = aggregateRowMetrics([{ row: raw, customEvents: [] }], keys, []); const sr = stageRates(t); return { name: split === "campaign" ? raw.campaign_name : raw.impression_device, spend: Number(t.spend) || 0, clicks: Number(t.clicks) || 0, r: sr.r, purchases: Number(t.purchases) || 0 }; }).filter((x) => x.spend > 0).sort((p, q) => q.spend - p.spend).slice(0, 12);
+      const rows = raws.map((raw) => { const t = aggregateRowMetrics([{ row: raw, customEvents: [] }], keys, []); const sr = stageRates(t); return { name: split === "campaign" ? raw.campaign_name : raw.impression_device, spend: Number(t.spend) || 0, clicks: Number(t.inline_link_clicks) || 0, r: sr.r, purchases: Number(t.purchases) || 0 }; }).filter((x) => x.spend > 0).sort((p, q) => q.spend - p.spend).slice(0, 12);
       splitInfo = rows.map((x) => ({ name: x.name, spend: round(x.spend), clicks: x.clicks, ctr: x.r.ctr, click_to_lpv: x.r.click_lpv, lpv_to_atc: x.r.lpv_atc, atc_to_checkout: x.r.atc_ic, checkout_to_purchase: x.r.ic_purchase, purchases: x.purchases }));
       ids.push(addVisual(ctx, dataTable(`Funnel by ${split}`, [{ key: "name", label: split === "campaign" ? "Campaign" : "Device" }, { key: "spend", label: "Spend", align: "right" }, { key: "ctr", label: "CTR", align: "right" }, { key: "clk", label: "Click → page view", align: "right" }, { key: "atc", label: "Page view → cart", align: "right" }, { key: "ic", label: "Cart → checkout", align: "right" }, { key: "pur", label: "Checkout → purchase", align: "right" }], rows.map((x) => ({ name: x.name, spend: fmt("money", x.spend, cur), ctr: fmt("pct", x.r.ctr), clk: fmt("pct", x.r.click_lpv), atc: fmt("pct", x.r.lpv_atc), ic: fmt("pct", x.r.atc_ic), pur: fmt("pct", x.r.ic_purchase) }))), `Funnel stage rates for each ${split}`));
     }
@@ -373,14 +394,14 @@ export async function runTool(name, args, ctx) {
     const pb = periodOf({ ...a, last_n_days: a.last_n_days || 14 }, ctx.today, "b");
     const compare = a.compare !== false;
     const cur = ctx.currency;
-    const keys = ["impressions", "clicks", "spend", "purchases", "revenue"];
+    const keys = ["impressions", "inline_link_clicks", "spend", "purchases", "revenue"];
     const aggregate = async (period) => {
       const raws = await insightRows(ctx, "account", period, { breakdown: group, keys });
       const bySeg = new Map();
       for (const raw of raws) {
         const label = fields.map((f) => raw[f]).filter(Boolean).join(" / ") || "unknown";
         const m = deriveRowMetrics(raw, keys, []);
-        const g = bySeg.get(label) || { segment: label, impressions: 0, clicks: 0, spend: 0, purchases: 0, revenue: 0 };
+        const g = bySeg.get(label) || { segment: label, impressions: 0, inline_link_clicks: 0, spend: 0, purchases: 0, revenue: 0 };
         for (const k of keys) g[k] += Number(m[k]) || 0;
         bySeg.set(label, g);
       }
@@ -388,7 +409,7 @@ export async function runTool(name, args, ctx) {
       const total = rows.reduce((t, r) => t + r.impressions, 0);
       for (const r of rows) {
         r.share = total ? r.impressions / total : 0;
-        r.ctr = r.impressions ? (r.clicks / r.impressions) * 100 : null;
+        r.ctr = r.impressions ? (r.inline_link_clicks / r.impressions) * 100 : null;
         r.cpm = r.impressions ? (r.spend / r.impressions) * 1000 : null;
         r.roas = r.spend ? r.revenue / r.spend : null;
         r.cpa = r.purchases ? r.spend / r.purchases : null;
@@ -401,8 +422,8 @@ export async function runTool(name, args, ctx) {
     // Segments below 1% of impressions (and under 1,000) are too small to read a rate from: reported, never ranked.
     const big = A.rows.filter((r) => r.share >= 0.01 || r.impressions >= 1000).sort((x, y) => y.impressions - x.impressions);
     const small = A.rows.filter((r) => !big.includes(r));
-    const accCtrA = A.total ? (A.rows.reduce((t, r) => t + r.clicks, 0) / A.total) * 100 : null;
-    const accCtrB = B && B.total ? (B.rows.reduce((t, r) => t + r.clicks, 0) / B.total) * 100 : null;
+    const accCtrA = A.total ? (A.rows.reduce((t, r) => t + r.inline_link_clicks, 0) / A.total) * 100 : null;
+    const accCtrB = B && B.total ? (B.rows.reduce((t, r) => t + r.inline_link_clicks, 0) / B.total) * 100 : null;
     const out = big.slice(0, 12).map((r) => {
       const p = bMap.get(r.segment);
       const row = { segment: r.segment, impressions: Math.round(r.impressions), share_of_impressions_pct: round(r.share * 100), spend: round(r.spend), ctr_pct: round(r.ctr), cpm: round(r.cpm), purchases: round(r.purchases), roas: round(r.roas), cost_per_purchase: round(r.cpa), aov: round(r.aov) };
@@ -433,7 +454,7 @@ export async function runTool(name, args, ctx) {
     const period = periodOf({ last_n_days: days }, ctx.today, "a");
     const bucket = a.bucket === "day" || (a.bucket !== "week" && days <= 14) ? "day" : "week";
     const cur = ctx.currency;
-    const raws = await insightRows(ctx, "account", period, { breakdown: group, keys: ["impressions", "clicks", "spend", "purchases", "revenue"], daily: true });
+    const raws = await insightRows(ctx, "account", period, { breakdown: group, keys: ["impressions", "inline_link_clicks", "spend", "purchases", "revenue"], daily: true });
     const slug2 = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
     const labelOfRaw = (raw) => fields.map((f) => raw[f]).filter(Boolean).join(" / ") || "unknown";
     const totals = new Map();
@@ -449,10 +470,10 @@ export async function runTool(name, args, ctx) {
       const lab = labelOfRaw(raw);
       const g = groups.find((x) => x.match.includes(lab));
       if (!g || !raw.date_start) continue;
-      const m = deriveRowMetrics(raw, ["impressions", "clicks", "spend", "purchases", "revenue"], []);
+      const m = deriveRowMetrics(raw, ["impressions", "inline_link_clicks", "spend", "purchases", "revenue"], []);
       const key = `${g.name}|${idxOf(raw.date_start)}`;
-      const c = acc.get(key) || { impressions: 0, clicks: 0, spend: 0, purchases: 0, revenue: 0, days: new Set() };
-      for (const k of ["impressions", "clicks", "spend", "purchases", "revenue"]) c[k] += Number(m[k]) || 0;
+      const c = acc.get(key) || { impressions: 0, inline_link_clicks: 0, spend: 0, purchases: 0, revenue: 0, days: new Set() };
+      for (const k of ["impressions", "inline_link_clicks", "spend", "purchases", "revenue"]) c[k] += Number(m[k]) || 0;
       c.days.add(raw.date_start);
       acc.set(key, c);
     }
@@ -462,7 +483,7 @@ export async function runTool(name, args, ctx) {
       const points = buckets.map((idx) => {
         const c = acc.get(`${g.name}|${idx}`);
         if (!c || (bucket === "week" && c.days.size < 4)) return null; // a part-week would look like a collapse
-        return { x: endOf(idx), spend: round(c.spend), impressions: Math.round(c.impressions), purchases: round(c.purchases), roas: c.spend ? round(c.revenue / c.spend) : null, aov: c.purchases ? round(c.revenue / c.purchases) : null, ctr: c.impressions ? round((c.clicks / c.impressions) * 100) : null, cpm: c.impressions ? round((c.spend / c.impressions) * 1000) : null, cost_per_purchase: c.purchases ? round(c.spend / c.purchases) : null };
+        return { x: endOf(idx), spend: round(c.spend), impressions: Math.round(c.impressions), purchases: round(c.purchases), roas: c.spend ? round(c.revenue / c.spend) : null, aov: c.purchases ? round(c.revenue / c.purchases) : null, ctr: c.impressions ? round((c.inline_link_clicks / c.impressions) * 100) : null, cpm: c.impressions ? round((c.spend / c.impressions) * 1000) : null, cost_per_purchase: c.purchases ? round(c.spend / c.purchases) : null };
       }).filter(Boolean);
       const first = points[0]; const last = points[points.length - 1];
       const chg = (k) => (first && last && points.length > 1 ? pctChange(last[k], first[k]) : null);
@@ -476,6 +497,11 @@ export async function runTool(name, args, ctx) {
       if (lines.length) ids.push(addVisual(ctx, { ...trend(`${FMT[k][0]} ${bucket === "week" ? "week by week" : "day by day"}, ${period.since} to ${period.until}`, lines, [], bucket === "week" ? "Each point is one full 7-day block ending on that date; part-weeks are left out." : undefined), must: true }, `${FMT[k][0]} over time for ${series.map((x) => x.segment).join(" vs ")}`));
     }
     return { dimension: dim, period, bucket, segments: series, note: bucket === "week" ? "Weekly blocks end on the date shown; blocks with fewer than 4 days are dropped." : undefined, visuals: takeListed(ctx), visual_ids: ids };
+  }
+  if (name === "query_insights") {
+    const v = validateSpec(a, ctx.today);
+    if (!v.ok) throw new Error(`Invalid query: ${v.errors.join("; ")}`);
+    return runQuery(v.spec, { ...ctx, addVisual: (vis, what) => addVisual(ctx, vis, what), takeListed: () => takeListed(ctx) });
   }
   if (name === "get_changes") {
     const days = Math.min(Math.max(Number(a.last_n_days) || 7, 1), 30);

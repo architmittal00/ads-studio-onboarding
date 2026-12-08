@@ -1,6 +1,7 @@
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
-import { EVAL_CASES } from "@/lib/chat/evalSet";
+import { EVAL_CASES, PLAN_CASES } from "@/lib/chat/evalSet";
+import { planQueries } from "@/lib/chat/engine/plan";
 import { understand } from "@/lib/chat/engine/understand";
 import { ON_TOPIC } from "@/lib/chat/router";
 
@@ -13,6 +14,28 @@ export default async function handler(req, res) {
   if (!email || !allowed.includes(email)) return res.status(403).json({ error: "Not allowed" });
   if (!process.env.OPENROUTER_API_KEY) return res.status(503).json({ error: "OPENROUTER_API_KEY is not set" });
   const today = new Date().toISOString().slice(0, 10);
+  if (req.query.planner) {
+    const out = [];
+    for (const c of PLAN_CASES) {
+      const plan = await planQueries({ question: c.q, today }).catch((e) => ({ queries: [], error: String(e.message || e) }));
+      const problems = [];
+      if (c.unsupported) { if (!plan.unsupported) problems.push("should say it is not available"); }
+      else {
+        if (plan.unsupported) problems.push(`wrongly unsupported: ${plan.unsupported}`);
+        for (const want of c.expect) {
+          const q = plan.queries.find((x) => (!want.level || x.level === want.level) && (!want.breakdown || x.breakdown === want.breakdown));
+          if (!q) { problems.push(`no query with level ${want.level || "any"} / breakdown ${want.breakdown || "any"}`); continue; }
+          for (const m of want.metrics || []) if (!q.metrics.includes(m)) problems.push(`metric ${m} missing`);
+          if (want.increment && q.time.increment !== want.increment) problems.push(`increment ${q.time.increment}, expected ${want.increment}`);
+          if (want.compare_previous && !q.compare_previous) problems.push("compare_previous missing");
+          for (const [k, v] of Object.entries(want.filter || {})) if (!String(q.filter[k] || "").toLowerCase().includes(v)) problems.push(`filter ${k} missing`);
+        }
+      }
+      out.push({ q: c.q.slice(0, 80), problems, queries: plan.queries.length });
+    }
+    const failures = out.filter((r) => r.problems.length);
+    return res.status(200).json({ passed: out.length - failures.length, total: out.length, failures });
+  }
   const failures = [];
   const results = [];
   for (let i = 0; i < EVAL_CASES.length; i += 6) {

@@ -1,5 +1,7 @@
 import { hostOf, runTool } from "../tools";
+import { Cancelled } from "../llm";
 import { describe } from "./describe";
+import { planQueries } from "./plan";
 
 // Step 2 of a turn: a CODED workflow per intent. The fixed list of data steps runs in code (in parallel where it can); the model never
 // chooses tools here. Each workflow returns an evidence bundle for the writer, or { ask } when a required input is missing.
@@ -295,6 +297,29 @@ async function whatIf(run, { emit }) {
   emit(1);
 }
 
+// ── anything else about the account's numbers: a planner writes validated queries, code runs them ───────────────────────────────
+async function analyze(run, { emit }) {
+  run.act?.({ id: "plan", label: "Working out which data answers this", state: "running" });
+  const t0 = Date.now();
+  let plan;
+  try { plan = await planQueries({ question: run.question, today: run.ctx.today, tail: run.tail, signal: run.signal, bill: run.billJson }); }
+  catch (e) { if (e instanceof Cancelled) throw e; console.error("chat planner failed:", e?.message); return { fallback: true }; }
+  run.act?.({ id: "plan", label: `Planned ${plan.queries.length} data ${plan.queries.length === 1 ? "query" : "queries"}`, state: "done", ms: Date.now() - t0 });
+  if (plan.ask && !plan.queries.length) return { ask: { slot: "detail", question: plan.ask } };
+  if (plan.unsupported) {
+    run.gaps.push(plan.unsupported);
+    run.notes.push("Part of the question needs data that is not available here (see gaps). Say plainly what cannot be answered and why, answer what the available data does show, and do not guess at the rest.");
+  }
+  if (!plan.queries.length) {
+    if (plan.unsupported) return {};
+    return { fallback: true };
+  }
+  emit(0);
+  await Promise.all(plan.queries.map((q, i) => call(run, `Query ${i + 1}`, "query_insights", q)));
+  emit(1);
+  run.notes.push("Say which level, filters, period and time step each result covers. Ratios in the results are recomputed from sums. Results with notes (rows left out, groups capped) must be mentioned if they affect the answer.");
+}
+
 async function explain(run, { emit }) { emit(0); run.noData = true; }
 
 export const WORKFLOWS = {
@@ -307,6 +332,7 @@ export const WORKFLOWS = {
   creative_review: { plan: ["Compare ads now vs before", "Find the best performers", "Flag fatigue", "Write the review"], run: creative },
   budget_advice: { plan: ["Pull campaign and ad set performance", "Compare with the previous period", "Check budgets and status", "Apply the scaling rules", "Write the advice"], run: budget },
   segment_trend: { run: segmentTrend },
+  explore: { run: analyze },
   what_if: { run: whatIf },
   explain_concept: { plan: ["Write the explanation"], run: explain },
 };

@@ -89,19 +89,19 @@ export async function runChatTurn(params) {
     return reply(text, { intent: u.intent, memo: savedNow.length ? `saved to the account context: ${savedNow.join("; ")}` : undefined });
   }
 
-  if (u.intent === "explore") {
-    onStatus("Looking into it…");
-    const out = await runTurn(params);
-    return { ...out, intent: "explore" };
-  }
-
   const wf = WORKFLOWS[u.intent];
-  const run = { act, seq: 0, ctx, trace: [], items: [], computed: {}, gaps: [], notes: [], facts: accountFacts, slots: u.slots, events: u.events };
+  const run = { act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, gaps: [], notes: [], facts: accountFacts, slots: u.slots, events: u.events };
   const emit = () => stopCheck();
   mark = Date.now();
   const res = await wf.run(run, { emit });
   const tWorkflow = Date.now() - mark;
   stopCheck();
+  if (res?.fallback) {
+    // The planner could not turn this into data queries: the original free agent takes it.
+    onStatus("Looking into it…");
+    const out = await runTurn(params);
+    return { ...out, intent: "explore" };
+  }
 
   if (res?.ask) {
     const pend = { intent: u.intent, ask: res.ask.slot, suggestion: res.ask.suggestion || null };
