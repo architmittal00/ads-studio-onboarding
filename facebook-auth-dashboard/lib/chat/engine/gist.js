@@ -78,7 +78,9 @@ function statFor(intent, run, cur) {
   } else if (intent === "funnel_diagnosis") {
     const f = one("get_funnel");
     const leak = f?.leaks_ranked_worst_first?.[0];
-    if (leak) { main = { label: leak.stage, value: fmt("pct", leak.rate_pct), delta: null, good: leak.status === "healthy", sub: `target ${leak.benchmark}${leak.previous_rate_pct ? `, was ${fmt("pct", leak.previous_rate_pct)}` : ""}` }; }
+    const cl = one("get_cart_leak");
+    if (cl?.worst_overall?.[0]) { const w = cl.worst_overall[0]; main = { label: short(w.name, 34), value: `${w.rate_pct}%`, delta: null, good: false, sub: `of carts become purchases, account ${cl.account.cart_to_purchase_pct}% (${w.excess_abandoned} purchases missing)` }; }
+    else if (leak) { main = { label: leak.stage, value: fmt("pct", leak.rate_pct), delta: null, good: leak.status === "healthy", sub: `target ${leak.benchmark}${leak.previous_rate_pct ? `, was ${fmt("pct", leak.previous_rate_pct)}` : ""}` }; }
   } else if (intent === "performance_lookup") {
     const r = one("get_performance");
     const row = (run.computed.lowest || r?.rows || [])[0];

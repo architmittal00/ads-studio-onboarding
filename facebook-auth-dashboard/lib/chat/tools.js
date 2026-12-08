@@ -6,7 +6,7 @@ import { DIMENSIONS, INCREMENTS, LEVELS, METRIC_HELP, runQuery, validateSpec } f
 import { FACT_KEYS, FACT_KEY_IDS, cleanFactValue } from "./accountContext";
 import { extractLandingPageLabel, fetchAdDetails, fetchPostLandingUrls } from "../adCreativeDetails";
 import { WEEKDAYS, creativeGrid, heatmap, weekdayOf } from "./widgets";
-import { createdIn } from "./engine/guards";
+import { createdIn, rankCartCohorts } from "./engine/guards";
 import { BENCH, DELIVERY_KPI, STAGES, barList, dataTable, detectBreak, driverBridge, fmt, kpiCompare, movers, quadrant, segmentCards, statusOf, trend } from "./visuals";
 import { graphGet, graphGetAllPages, graphGetInsights } from "../facebookGraph";
 import { fetchActivities } from "../activityLog";
@@ -170,6 +170,21 @@ export const TOOL_DEFS = [
           until: { type: "string", description: "YYYY-MM-DD (optional)" },
           compare: { type: "boolean", description: "Also return the previous period of equal length. Default true." },
           split_by: { type: "string", enum: ["none", "campaign", "device"], description: "Show each stage rate per campaign or per device. Default none." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_cart_leak",
+      description: "WHERE people add to cart but do not buy: the cart-to-purchase rate (purchases per add to cart) of every cohort (device, age, gender, placement, campaign, ad set) against the account's own rate, ranked by how many purchases each cohort is missing versus that rate. Cohorts with too few carts are left out of the ranking. Use it for 'who adds to cart but does not buy', cart abandonment, ATC to purchase questions, which audience or ad set leaks carts.",
+      parameters: {
+        type: "object",
+        properties: {
+          last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 14." },
+          since: { type: "string", description: "YYYY-MM-DD (optional, with until)" },
+          until: { type: "string", description: "YYYY-MM-DD (optional)" },
         },
       },
     },
@@ -421,6 +436,43 @@ async function runToolInner(name, args, ctx) {
       ids.push(addVisual(ctx, dataTable(`Funnel by ${split}`, [{ key: "name", label: split === "campaign" ? "Campaign" : "Device" }, { key: "spend", label: "Spend", align: "right" }, { key: "ctr", label: "CTR", align: "right" }, { key: "clk", label: "Click → page view", align: "right" }, { key: "atc", label: "Page view → cart", align: "right" }, { key: "ic", label: "Cart → checkout", align: "right" }, { key: "pur", label: "Checkout → purchase", align: "right" }], rows.map((x) => ({ name: x.name, spend: fmt("money", x.spend, cur), ctr: fmt("pct", x.r.ctr), clk: fmt("pct", x.r.click_lpv), atc: fmt("pct", x.r.lpv_atc), ic: fmt("pct", x.r.atc_ic), pur: fmt("pct", x.r.ic_purchase) }))), `Funnel stage rates for each ${split}`));
     }
     return { period: pa, previous_period: accB ? pb : null, volumes: tidy(accA), previous_volumes: accB ? tidy(accB) : null, stage_rates_pct: r, previous_stage_rates_pct: prev, landing_page_views_tracked: hasLpv, leaks_ranked_worst_first: leaks, money_wasted_between_click_and_page_view: wasted, ...(splitInfo ? { split_by: split, split: splitInfo } : {}), visuals: takeListed(ctx), visual_ids: ids };
+  }
+  if (name === "get_cart_leak") {
+    const period = periodOf({ last_n_days: a.last_n_days || 14, since: a.since, until: a.until }, ctx.today, "a");
+    const keys = ["add_to_cart", "purchases", "spend"];
+    const num0 = (v) => Number(v) || 0;
+    const aggregate = (raws, kind, labelFn) => {
+      const by = new Map();
+      for (const raw of raws) { const name = labelFn(raw); if (!name) continue; const m = deriveRowMetrics(raw, keys, []); const g = by.get(name) || { kind, name, carts: 0, purchases: 0, spend: 0 }; g.carts += num0(m.add_to_cart); g.purchases += num0(m.purchases); g.spend += num0(m.spend); by.set(name, g); }
+      return [...by.values()];
+    };
+    const camp = await scopeFor(ctx, "adset", period, 10);
+    const [acct, dev, ageGender, plc, camps, adsets] = await Promise.all([
+      insightRows(ctx, "account", period, { keys }),
+      insightRows(ctx, "account", period, { breakdown: "impression_device", keys }),
+      insightRows(ctx, "account", period, { breakdown: "age_gender", keys }),
+      insightRows(ctx, "account", period, { breakdown: "platform_placement", keys }),
+      insightRows(ctx, "campaign", period, { keys }),
+      insightRows(ctx, "adset", period, { keys, campaignIds: camp.campaignIds }),
+    ]);
+    const tot = totalsOf(acct, keys);
+    const account = { carts: num0(tot.add_to_cart), purchases: num0(tot.purchases) };
+    const cohorts = [
+      ...aggregate(dev, "device", (r) => r.impression_device),
+      ...aggregate(ageGender, "age", (r) => r.age),
+      ...aggregate(ageGender, "gender", (r) => r.gender),
+      ...aggregate(plc, "placement", (r) => [r.publisher_platform, r.platform_position].filter(Boolean).join(" / ")),
+      ...aggregate(camps, "campaign", (r) => r.campaign_name || r.campaign_id),
+      ...aggregate(adsets, "adset", (r) => (r.adset_name || r.adset_id) && `${r.adset_name || r.adset_id}${r.campaign_name ? ` (in ${r.campaign_name})` : ""}`),
+    ];
+    const ranked = rankCartCohorts(cohorts, account);
+    if (ranked.account_rate_pct === null) throw new Error("No add to cart events in this period");
+    const kindLabel = { device: "Device", age: "Age", gender: "Gender", placement: "Placement", campaign: "Campaign", adset: "Ad set" };
+    const top = ranked.ranked.filter((c) => c.excess_abandoned > 0).slice(0, 10);
+    const ids = [];
+    if (top.length) ids.push(addVisual(ctx, dataTable(`Where carts turn into purchases worst, ${period.since} to ${period.until}`, [{ key: "kind", label: "Cohort" }, { key: "name", label: "Name" }, { key: "carts", label: "Carts", align: "right" }, { key: "buy", label: "Purchases", align: "right" }, { key: "rate", label: "Cart → purchase", align: "right" }, { key: "miss", label: "Purchases missing", align: "right" }], top.map((c) => ({ kind: kindLabel[c.kind], name: c.name, carts: fmt("num", c.carts), buy: fmt("num", c.purchases), rate: `${c.rate_pct}%`, miss: fmt("num", c.excess_abandoned) })), `Account: ${ranked.account_rate_pct}% of carts end in a purchase. "Purchases missing" = purchases the cohort would have had at the account's own rate, minus what it had. Cohorts with very few carts are left out (${ranked.small_left_out}).${camp.scope ? ` Ad sets: ${camp.scope}.` : ""}`), "Cohorts that lose the most carts"));
+    const by = (kind) => ranked.ranked.filter((c) => c.kind === kind).slice(0, 4).map((c) => ({ name: c.name, carts: c.carts, purchases: c.purchases, rate_pct: c.rate_pct, gap_pp: c.gap_pp, excess_abandoned: c.excess_abandoned }));
+    return { period, account: { carts: account.carts, purchases: account.purchases, cart_to_purchase_pct: ranked.account_rate_pct, carts_without_purchase: account.carts - account.purchases }, worst_overall: top.map((c) => ({ kind: c.kind, name: c.name, carts: c.carts, purchases: c.purchases, rate_pct: c.rate_pct, gap_pp: c.gap_pp, excess_abandoned: c.excess_abandoned, carts_per_purchase: c.carts_per_purchase })), by_kind: { device: by("device"), age: by("age"), gender: by("gender"), placement: by("placement"), campaign: by("campaign"), adset: by("adset") }, cohorts_too_small_to_rank: ranked.small_left_out, adset_scope: camp.scope, visuals: takeListed(ctx), visual_ids: ids };
   }
   if (name === "get_breakdown") {
     const DIMS = { device: ["impression_device", ["impression_device"]], age: ["age_gender", ["age"]], gender: ["age_gender", ["gender"]], placement: ["platform_placement", ["publisher_platform", "platform_position"]], region: ["region", ["region"]], country: ["country", ["country"]] };

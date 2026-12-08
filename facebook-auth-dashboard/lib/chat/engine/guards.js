@@ -118,6 +118,25 @@ export function entityColumns(question) {
   return cols;
 }
 
+// ── carts that do not become purchases: the metric is the cart-to-purchase rate across cohorts, never the number of carts ──
+const CART_LEAK_RE = /add(s|ed|ing)?[- ]to[- ]cart[^.?!]{0,60}\b(not|without|but|never|don['’]?t|doesn['’]?t|fail(s|ed)?|no)\b[^.?!]{0,30}\b(buy\w*|bought|purchas\w*|convert\w*|check ?out)\b|cart[- ]?abandon\w*|abandon\w*[- ]carts?|\batc\b[^.?!]{0,12}\b(to|→|->|vs|versus)\b[^.?!]{0,12}\b(purchase|conversion|buy)|cart[- ]to[- ]purchase|carts?\b[^.?!]{0,25}\b(don['’]?t|do not|never|not)\b[^.?!]{0,15}\b(convert|buy|purchase)/i;
+export const CART_LEAK_Q = CART_LEAK_RE;
+/**
+ * Cohorts (a device, an age group, a campaign, an ad set...) ranked by how many carts they lose against the ACCOUNT's own cart-to-purchase rate.
+ * cohorts: [{ kind, name, carts, purchases }]; account: { carts, purchases }. Eligible = enough carts to read a rate from.
+ * excess_abandoned = purchases the cohort would have had at the account's rate, minus what it had (positive = it leaks).
+ * -> { account_rate_pct, ranked (worst first), small_left_out }
+ */
+export function rankCartCohorts(cohorts, account, { minCarts = 30, minShare = 0.02 } = {}) {
+  const carts = Number(account?.carts) || 0;
+  const rate = carts > 0 ? (Number(account.purchases) || 0) / carts : null;
+  if (rate === null) return { account_rate_pct: null, ranked: [], small_left_out: cohorts.length };
+  const floor = Math.max(minCarts, carts * minShare);
+  const withRate = cohorts.filter((c) => c.carts > 0).map((c) => ({ ...c, rate_pct: Math.round((c.purchases / c.carts) * 1000) / 10, gap_pp: Math.round((c.purchases / c.carts - rate) * 1000) / 10, excess_abandoned: Math.round(c.carts * rate - c.purchases), carts_per_purchase: c.purchases > 0 ? Math.round((c.carts / c.purchases) * 10) / 10 : null }));
+  const eligible = withRate.filter((c) => c.carts >= floor);
+  return { account_rate_pct: Math.round(rate * 1000) / 10, ranked: eligible.sort((a, b) => b.excess_abandoned - a.excess_abandoned), small_left_out: withRate.length - eligible.length };
+}
+
 // ── what metric is being asked about ─────────────────────────────────────────────────────────
 const ASK = [
   ["frequency", /\bfrequen|how often (do )?(people|they)|seeing (my |our )?ads (too )?(often|repeatedly)|too often|repeat(ed)? (view|impression)/i],
@@ -131,6 +150,7 @@ const ASK = [
   ["spend", /\b(ad )?spend\b|\bspent\b/i],
   ["purchases", /\bpurchases?\b|\borders\b|\bconversions?\b/i],
   ["revenue", /\brevenue\b|purchase value/i],
+  ["cart_to_purchase", CART_LEAK_RE],
   ["cvr", /conversion rate|\bcvr\b|click[- ]to[- ]purchase/i],
 ];
 export const DELIVERY_FAMILY = new Set(["frequency", "impressions", "reach"]);
@@ -156,6 +176,7 @@ export function lookupFromText(question, base = {}) {
 
 /** A safety net on top of the model's classification: a question only about delivery or frequency is a delivery question; a plain ranking is a lookup. */
 export function routeOverride(question, intent) {
+  if (CART_LEAK_RE.test(String(question || "")) && ["explore", "performance_lookup", "breakdown_analysis", "segment_trend", "account_health"].includes(intent)) return "funnel_diagnosis";
   if (intent === "explore" && RANKING_Q.test(question) && !NOT_PLAIN_RANKING.test(question)) return "performance_lookup";
   const asked = metricsAsked(question);
   if (!asked.length || !asked.every((k) => DELIVERY_FAMILY.has(k))) return intent;
