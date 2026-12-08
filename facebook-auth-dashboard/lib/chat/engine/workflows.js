@@ -1,4 +1,5 @@
-import { hostOf, runTool } from "../tools";
+import { addVisual, hostOf, runTool } from "../tools";
+import { dataTable } from "../visuals";
 import { Cancelled } from "../llm";
 import { describe } from "./describe";
 import { planQueries } from "./plan";
@@ -32,6 +33,7 @@ async function call(run, label, name, args, { quiet = false } = {}) {
   let data = null; let error;
   try { data = await runTool(name, args, ctx); } catch (e) { error = String(e?.message || e).slice(0, 220); }
   run.trace.push({ tool: name, args, ms: Date.now() - t0, error });
+  if (!error && data) (run.results ||= []).push({ name, args, data });
   run.act?.({ id, label: actionText, state: error ? "error" : "done", ms: Date.now() - t0 });
   if (error) { run.gaps.push(`${label}: ${error}`); return null; }
   const { visuals, visual_ids: visualIds, ...rest } = data || {};
@@ -93,12 +95,17 @@ async function siteAudit(run, { emit }) {
 // ── why did a metric change ──────────────────────────────────────────────────────────────────────────────────────────────────────
 async function whyChanged(run, { emit }) {
   const p = period(run.slots, 7);
-  const marks = [...run.events, ...run.facts.filter((f) => f.key === "site_change" && f.eventDate).map((f) => ({ date: f.eventDate, text: f.value }))].map((e) => ({ date: e.date, label: e.text.slice(0, 40) }));
+  const stated = [...run.events, ...run.facts.filter((f) => f.key === "site_change" && f.eventDate).map((f) => ({ date: f.eventDate, text: f.value }))].map((e) => ({ date: e.date, label: e.text.slice(0, 40) }));
   const wide = p.wide || { since: p.wideSince, until: p.wideUntil };
+  // The change history first: edits made in the account are drawn on the trend next to the dates the person gave.
+  const changes = await call(run, "Changes made in the account", "get_changes", { last_n_days: Math.min(Math.max(p.days * 2, 7), 30), limit: 40 });
+  const byDay = new Map();
+  for (const e of changes?.events || []) { const d = String(e.when || "").slice(0, 10); if (/^\d{4}-\d{2}-\d{2}$/.test(d) && !byDay.has(d)) byDay.set(d, `${e.what || "Change"}${e.on ? `: ${String(e.on).replace(/^(CAMPAIGN|ADSET|AD) /i, "").slice(0, 26)}` : ""}`); }
+  const editMarks = [...byDay.entries()].slice(0, 4).map(([date, label]) => ({ date, label }));
+  const marks = [...stated, ...editMarks].slice(0, 8);
   const [cmp] = await Promise.all([
     call(run, "Compare the two periods (account, by campaign)", "compare_periods", { level: "campaign", ...p.cmp, top_n: 10 }),
     call(run, "Day-by-day trend", "get_performance", { level: "account", daily: true, ...wide, mark_dates: marks }),
-    call(run, "Changes made in the account", "get_changes", { last_n_days: Math.min(Math.max(p.days * 2, 7), 30), limit: 40 }),
   ]);
   emit(0); emit(1);
   const drivers = cmp?.roas_change_drivers_pp;
@@ -122,7 +129,7 @@ async function whyChanged(run, { emit }) {
   }
   await Promise.all(drill);
   emit(2); emit(3);
-  if (marks.length) run.notes.push(`Changes the person told us about: ${marks.map((m) => `${m.date} ${m.label}`).join("; ")}.`);
+  if (stated.length) run.notes.push(`Changes the person told us about: ${stated.map((m) => `${m.date} ${m.label}`).join("; ")}.`);
 }
 
 // ── account health ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -292,6 +299,7 @@ async function whatIf(run, { emit }) {
     revenue_lost_at_source: Math.round(lost), if_target_keeps_current_roas: retained[0], if_target_roas_falls_25pct: retained[1], if_target_roas_falls_50pct: retained[2],
     purchases_lost_at_source: from.cpa ? Math.round(moved / from.cpa) : null, purchases_gained_at_target_current_cpa: to.cpa ? Math.round(moved / to.cpa) : null,
   };
+  addVisual(run.ctx, dataTable(`Moving ${Math.round(moved).toLocaleString("en-IN")} from ${from.name} to ${to.name}`, [{ key: "case", label: "If the target…" }, { key: "gain", label: "Revenue gained", align: "right" }, { key: "lost", label: "Revenue lost at source", align: "right" }, { key: "net", label: "Net change", align: "right" }], retained.map((r) => ({ case: r.target_roas_retained_pct === 100 ? "keeps its current ROAS (best case)" : `loses ${100 - r.target_roas_retained_pct}% of its ROAS`, gain: Math.round(r.revenue_gained).toLocaleString("en-IN"), lost: Math.round(lost).toLocaleString("en-IN"), net: `${r.net_revenue_change >= 0 ? "+" : "−"}${Math.abs(r.net_revenue_change).toLocaleString("en-IN")}` })), "A calculation on last period's averages, not a forecast."), "Scenario table: revenue gained, lost and net under three cases");
   run.notes.push("This is a straight calculation on last period's averages, not a forecast: it assumes the target segment keeps its current ROAS at the higher spend. In practice returns usually fall as spend rises (audience saturation, a different auction), so present the 'keeps its ROAS' case as the upper bound and the lower cases as the realistic range. Say that a small step (10-20%) tested for several days is how to find out.");
   run.notes.push("All figures in the scenario object are computed from the numbers above; quote them exactly and do the arithmetic yourself only if asked.");
   emit(1);

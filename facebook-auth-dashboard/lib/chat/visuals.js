@@ -50,8 +50,10 @@ export function driverBridge(a, b) {
   const names = { aov: "Order value (AOV)", conv: "Click → purchase rate", ctr: "Click-through (CTR)", reach: "Cost of reach (CPM)" };
   const share = (r) => (Math.abs(L) < 1e-9 ? 0 : (Math.log(r) / L) * total);
   const contributions = Object.fromEntries(Object.keys(ratio).map((k) => [k, Math.round(share(ratio[k]) * 10) / 10]));
-  const items = Object.keys(ratio).map((k) => ({ label: names[k], value: contributions[k], text: `${contributions[k] > 0 ? "+" : ""}${contributions[k]}` }));
-  return { contributions_pp: contributions, total_roas_change_pct: Math.round(total * 10) / 10, visual: { type: "bars", title: "What moved ROAS (percentage points of the ROAS change)", diverging: true, unit: "pp", items, note: `ROAS changed ${total > 0 ? "+" : ""}${total.toFixed(1)}% in total. The four drivers multiply, and this splits that change between them.` } };
+  const roasA = x.revenue / x.spend; const roasB = y.revenue / y.spend;
+  const stepOf = (r) => (Math.abs(L) < 1e-9 ? 0 : (Math.log(r) / L) * (roasA - roasB)); // ROAS points, shares of the log change add up exactly
+  const steps = Object.keys(ratio).map((k) => ({ label: names[k], delta: Math.round(stepOf(ratio[k]) * 100) / 100 }));
+  return { contributions_pp: contributions, total_roas_change_pct: Math.round(total * 10) / 10, visual: { type: "waterfall", title: "What moved ROAS", unit: "x", start: { label: "Before", value: Math.round(roasB * 100) / 100 }, steps, end: { label: "Now", value: Math.round(roasA * 100) / 100 }, note: `ROAS = order value × click-to-purchase rate × click-through × reach per rupee. Each step is that driver's share of the ${total > 0 ? "+" : ""}${total.toFixed(1)}% change.` } };
 }
 
 export function dataTable(title, columns, rows, note) {
@@ -85,3 +87,42 @@ export const BENCH = {
   ic_purchase: { label: "Checkout → purchase", healthy: 60, ok: 40, text: ">60%" },
 };
 export const statusOf = (rate, b) => (!Number.isFinite(rate) ? "n/a" : rate >= b.healthy ? "healthy" : rate >= b.ok ? "acceptable" : "problem");
+
+// ── more widgets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Scale / fix / cut map: each dot is a campaign, ad set or ad (x = spend, y = ROAS), split by the account average and median spend. */
+export function quadrant(title, rows, { avgRoas, currency, note } = {}) {
+  const pts = rows.filter((r) => Number.isFinite(r.spend) && Number.isFinite(r.roas) && r.spend > 0);
+  if (pts.length < 4 || !avgRoas) return null;
+  const sorted = [...pts].map((p) => p.spend).sort((a, b) => a - b);
+  const midX = sorted[Math.floor(sorted.length / 2)];
+  const quad = (p) => (p.roas >= avgRoas ? (p.spend >= midX ? "protect" : "scale") : (p.spend >= midX ? "fix" : "cut"));
+  return { type: "quadrant", title, avgRoas: Math.round(avgRoas * 100) / 100, midX, points: pts.slice(0, 40).map((p) => ({ name: p.name, x: p.spend, y: Math.round(p.roas * 100) / 100, quad: quad(p), xText: fmt("money", p.spend, currency), yText: fmt("x", p.roas) })), note: note || "Right of the line = above median spend; above the line = better than the account's average ROAS." };
+}
+
+/** Compare table with a coloured change and a bar per cell: now, before, % change; the colour knows lower cost is good. */
+export function movers(title, columns, rows, note) {
+  return { type: "movers", title, columns, rows, ...(note ? { note } : {}) };
+}
+
+/** Side-by-side cards (one per segment): headline metrics with their change. */
+export function segmentCards(title, items, note) {
+  return { type: "cards", title, items, ...(note ? { note } : {}) };
+}
+
+/** Where a series changes level most clearly (a simple two-mean split): { index, effectPct } or null. */
+export function detectBreak(values) {
+  const v = values.map((x) => (Number.isFinite(x) ? x : null));
+  const n = v.length;
+  if (n < 8) return null;
+  const mean = (arr) => { const a = arr.filter((x) => x !== null); return a.length ? a.reduce((t, x) => t + x, 0) / a.length : null; };
+  let best = null;
+  for (let i = 3; i <= n - 3; i++) {
+    const m1 = mean(v.slice(0, i)); const m2 = mean(v.slice(i));
+    if (!m1 || m2 === null) continue;
+    const effect = (m2 - m1) / m1;
+    const score = Math.abs(effect) * Math.sqrt(Math.min(i, n - i));
+    if (!best || score > best.score) best = { index: i, effect, score };
+  }
+  return best && Math.abs(best.effect) >= 0.12 ? { index: best.index, effectPct: Math.round(best.effect * 1000) / 10 } : null;
+}

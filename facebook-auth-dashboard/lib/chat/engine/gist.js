@@ -1,0 +1,114 @@
+import { fmt } from "../visuals";
+
+// The "at a glance" layer: a verdict card (the answer's one line, one big number with its change, how sure we are, what was covered) and
+// the few widgets that carry the story for this kind of question. Built in code from what the workflow actually found, so someone with
+// ten seconds gets the gist from the widgets and reads the text below only for the why. Nothing here is written by the model except the
+// headline sentence itself.
+const FMT = { spend: "money", revenue: "money", cpc: "money", cpm: "money", aov: "money", cost_per_purchase: "money", roas: "x", ctr: "pct", cvr_rate: "pct" };
+const LABEL = { spend: "Spend", revenue: "Revenue", cpc: "CPC", cpm: "CPM", aov: "AOV", cost_per_purchase: "Cost per purchase", roas: "ROAS", ctr: "CTR", purchases: "Purchases", impressions: "Impressions" };
+const day = (iso) => { const [, m, d] = String(iso).split("-"); return `${Number(d)} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(m) - 1] || ""}`; };
+const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
+const short = (s, n = 30) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : String(s));
+
+// which widgets carry the story, per kind of question (first of each type, in the order the data arrived)
+const PICKS = {
+  why_changed: ["waterfall", "trend", "movers"],
+  account_health: ["kpis", "quadrant", "funnel"],
+  funnel_diagnosis: ["funnel", "table"],
+  performance_lookup: ["bars", "table"],
+  breakdown_analysis: ["cards", "bars"],
+  segment_trend: ["trend", "cards"],
+  what_if: ["table"],
+  site_audit: ["screenshots"],
+  creative_review: ["movers", "table"],
+  budget_advice: ["quadrant", "movers"],
+  explore: ["trend", "bars", "table"],
+};
+
+export function pickVisuals(intent, visuals) {
+  const want = PICKS[intent] || ["kpis", "bars", "table"];
+  const out = [];
+  for (const type of want) {
+    const found = visuals.filter((v) => v.type === type && !out.includes(v));
+    if (!found.length) continue;
+    // several trend charts are all the answer for a trend question; otherwise the first of each kind
+    if (type === "trend" && (intent === "segment_trend" || intent === "explore")) out.push(...found.filter((v) => v.must).slice(0, 2), ...(found.some((v) => v.must) ? [] : [found[0]]));
+    else out.push(found[0]);
+  }
+  for (const v of visuals) if ((v.type === "screenshots" || v.must) && !out.includes(v)) out.push(v);
+  return out.slice(0, 4);
+}
+
+function statFor(intent, run, cur) {
+  const res = (name) => run.results.filter((r) => r.name === name).map((r) => r.data);
+  const one = (name) => res(name)[0];
+  const small = [];
+  let main = null;
+  if (intent === "why_changed" || intent === "account_health") {
+    const c = one("compare_periods");
+    if (c?.account_a && c?.account_b) {
+      const d = c.account_pct_change_a_vs_b?.roas;
+      main = { label: "ROAS", value: fmt("x", c.account_a.roas), delta: d, good: d === null || d === undefined ? null : d > 0, sub: `from ${fmt("x", c.account_b.roas)}` };
+      const sd = c.account_pct_change_a_vs_b?.spend;
+      small.push({ label: "Spend", value: fmt("money", c.account_a.spend, cur), delta: sd, good: null });
+      const pc = c.account_pct_change_a_vs_b?.cost_per_purchase;
+      small.push({ label: "Cost / purchase", value: fmt("money", c.account_a.cost_per_purchase, cur), delta: pc, good: pc === null || pc === undefined ? null : pc < 0 });
+    }
+    if (intent === "why_changed" && run.computed.top_driver) small.unshift({ label: "Biggest driver", value: { aov: "Order value", conv: "Conversion", ctr: "Click-through", reach: "Cost of reach" }[run.computed.top_driver.driver] || run.computed.top_driver.driver, delta: null, good: null });
+  } else if (intent === "funnel_diagnosis") {
+    const f = one("get_funnel");
+    const leak = f?.leaks_ranked_worst_first?.[0];
+    if (leak) { main = { label: leak.stage, value: fmt("pct", leak.rate_pct), delta: null, good: leak.status === "healthy", sub: `target ${leak.benchmark}${leak.previous_rate_pct ? `, was ${fmt("pct", leak.previous_rate_pct)}` : ""}` }; }
+  } else if (intent === "performance_lookup") {
+    const r = one("get_performance");
+    const row = (run.computed.lowest || r?.rows || [])[0];
+    const k = run.slots.metric || "spend";
+    if (row) main = { label: short(row.name, 34), value: fmt(FMT[k] || "num", row[k], cur), delta: null, good: null, sub: `${run.slots.order === "bottom" ? "lowest" : "highest"} ${LABEL[k] || k}` };
+  } else if (intent === "breakdown_analysis") {
+    const b = one("get_breakdown");
+    const sm = b?.summary;
+    if (sm) main = { label: "CTR", value: fmt("pct", sm.account_ctr_now_pct), delta: null, deltaText: `${sm.account_ctr_change_pp > 0 ? "+" : ""}${sm.account_ctr_change_pp}pp`, good: sm.account_ctr_change_pp > 0, sub: `from ${fmt("pct", sm.account_ctr_before_pct)}` };
+    else if (b?.segments?.[0]) main = { label: short(b.segments[0].segment), value: fmt("pct", b.segments[0].ctr_pct), delta: null, good: null, sub: `${fmt("num", b.segments[0].share_of_impressions_pct)}% of impressions` };
+  } else if (intent === "segment_trend") {
+    const t = one("get_segment_trend");
+    const seg = t?.segments?.[0];
+    const k = (run.slots.metrics && run.slots.metrics[0]) || "roas";
+    if (seg?.points?.length > 1) { const last = seg.points[seg.points.length - 1]; main = { label: `${short(seg.segment, 18)} ${LABEL[k] || k}`, value: fmt(FMT[k] || "num", last[k], cur), delta: seg.first_to_last_change_pct?.[k], good: seg.first_to_last_change_pct?.[k] === null || seg.first_to_last_change_pct?.[k] === undefined ? null : (k === "cpm" ? seg.first_to_last_change_pct[k] < 0 : seg.first_to_last_change_pct[k] > 0), sub: `from ${fmt(FMT[k] || "num", seg.points[0][k], cur)}` }; }
+    for (const s of (t?.segments || []).slice(1, 3)) { if (s.points?.length > 1) { const last = s.points[s.points.length - 1]; small.push({ label: `${short(s.segment, 18)} ${LABEL[k] || k}`, value: fmt(FMT[k] || "num", last[k], cur), delta: s.first_to_last_change_pct?.[k], good: null }); } }
+  } else if (intent === "what_if") {
+    const sc = run.computed.scenario;
+    if (sc) { const n = sc.if_target_roas_falls_25pct.net_revenue_change; main = { label: "Net revenue, target ROAS −25%", value: `${n >= 0 ? "+" : "−"}${fmt("money", Math.abs(n), cur)}`, delta: null, good: n >= 0, sub: `best case ${sc.if_target_keeps_current_roas.net_revenue_change >= 0 ? "+" : "−"}${fmt("money", Math.abs(sc.if_target_keeps_current_roas.net_revenue_change), cur)}` }; }
+  } else if (intent === "site_audit") {
+    const r = one("review_page_visually");
+    const f = r?.findings || [];
+    if (r) { const high = f.filter((x) => x.severity === "high").length; main = { label: "High-impact issues on the page", value: String(high), delta: null, good: high === 0, sub: f.length ? `${f.length} findings in all` : "visual review unavailable" }; }
+  } else if (intent === "creative_review") {
+    const n = (run.computed.fatigue_flags || []).length;
+    main = { label: "Ads showing fatigue", value: String(n), delta: null, good: n === 0, sub: "two or more signals" };
+  } else if (intent === "budget_advice") {
+    const sc = (run.computed.scale_candidates || []).length; const cut = (run.computed.cut_candidates || []).length;
+    main = { label: "Candidates to scale", value: String(sc), delta: null, good: null, sub: `${cut} to cut` };
+  } else if (intent === "explore") {
+    const q = one("query_insights");
+    if (q?.mode === "series" && q.series?.[0]?.points?.length > 1) { const k = q.spec.metrics[0]; const s0 = q.series[0]; main = { label: `${short(s0.group, 18)} ${LABEL[k] || k}`, value: fmt(FMT[k] || "num", s0.points[s0.points.length - 1][k], cur), delta: s0.first_to_last_change_pct?.[k], good: null, sub: `from ${fmt(FMT[k] || "num", s0.points[0][k], cur)}` }; }
+    else if (q?.rows?.[0]) { const k = q.spec.sort_by; main = { label: short(q.rows[0].name, 34), value: fmt(FMT[k] || "num", q.rows[0][k], cur), delta: null, good: null, sub: `top by ${LABEL[k] || k}` }; }
+  }
+  return { main, small: small.filter((x) => x.value !== undefined && x.value !== "–").slice(0, 2) };
+}
+
+export function buildGist({ intent, headline, run, visuals, account, currency }) {
+  let stats = { main: null, small: [] };
+  try { stats = statFor(intent, run, currency); } catch { /* the card still shows the headline */ }
+  const gaps = run.gaps.length;
+  const level = !run.items.length ? "low" : gaps >= 2 ? "low" : gaps === 1 ? "medium" : "high";
+  const first = run.results.map((r) => r.data).find((d) => d?.period || d?.period_a);
+  const per = first?.period || first?.period_a;
+  const chips = [
+    per?.since ? { icon: "calendar", text: `${day(per.since)}–${day(per.until)}` } : null,
+    account ? { icon: "account", text: short(account, 28) } : null,
+    run.items.length ? { icon: "check", text: `${run.items.length} source${run.items.length === 1 ? "" : "s"} checked` } : null,
+    ...run.gaps.slice(0, 2).map((g) => ({ icon: "gap", text: `Could not check: ${short(String(g).replace(/^[^:]*:\s*/, ""), 60)}` })),
+  ].filter(Boolean);
+  const items = pickVisuals(intent, visuals);
+  return { verdict: { headline, stat: stats.main, small: stats.small, confidence: { level, notes: run.gaps.slice(0, 3) }, chips }, items };
+}

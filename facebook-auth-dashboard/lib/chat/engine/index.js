@@ -7,6 +7,7 @@ import { cleanFactValue, FACT_KEYS } from "../accountContext";
 import { saveFact } from "../chatDb";
 import { headlineOf, stripUngrounded, ungroundedQuotes } from "../grounding";
 import { parseReport } from "../report";
+import { buildGist } from "./gist";
 import { understand } from "./understand";
 import { WORKFLOWS } from "./workflows";
 import { write } from "./writer";
@@ -90,7 +91,7 @@ export async function runChatTurn(params) {
   }
 
   const wf = WORKFLOWS[u.intent];
-  const run = { act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, gaps: [], notes: [], facts: accountFacts, slots: u.slots, events: u.events };
+  const run = { results: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, gaps: [], notes: [], facts: accountFacts, slots: u.slots, events: u.events };
   const emit = () => stopCheck();
   mark = Date.now();
   const res = await wf.run(run, { emit });
@@ -152,6 +153,14 @@ export async function runChatTurn(params) {
 
   onAction({ id: "check", label: "Checked the answer", state: "done", ms: Date.now() - mark });
   const report = failed ? { blocks: [{ type: "markdown", text: answer }], followups: [] } : parseReport(answer, ctx.visuals);
+  // The at-a-glance layer goes on top; the written answer stays below it, without the headline (the card has it) and without repeating the charts already shown.
+  if (!failed) {
+    const headline = (String(answer).match(/^#\s+(.+)$/m) || [])[1] || "";
+    const gist = buildGist({ intent: u.intent, headline: headline.replace(/\*\*/g, ""), run, visuals: ctx.visuals, account: meta.name, currency: meta.currency });
+    const shown = new Set(gist.items.map((v) => v.id));
+    const body = report.blocks.filter((b) => !(b.type === "visual" && shown.has(b.visual.id))).map((b, i) => (i === 0 && b.type === "markdown" ? { ...b, text: b.text.replace(/^#\s+.+\n?/m, "").trim() } : b)).filter((b) => b.type !== "markdown" || b.text);
+    report.blocks = [{ type: "gist", verdict: gist.verdict, items: gist.items }, ...body];
+  }
   // Follow-up suggestions are part of every answer: if the writer left them out, one tiny call (or a per-intent default) supplies them.
   if (!failed && report.followups.length < 2) {
     try {
