@@ -65,7 +65,16 @@ function statFor(intent, run, cur) {
   const one = (name) => res(name)[0];
   const small = [];
   let main = null;
-  if (intent === "account_metrics") {
+  if (intent === "landing_pages") {
+    const r = one("get_landing_pages");
+    const top = r?.pages?.[0];
+    if (top) {
+      const by = r.order_by;
+      main = { label: short(top.label || top.url.replace(/^https?:\/\//, ""), 34), value: by === "ads" ? `${top.ads} ads` : by === "purchases" ? fmt("num", top.purchases) : by === "roas" ? fmt("x", top.roas) : fmt("money", top.spend, cur), delta: null, good: null, sub: `${by === "ads" ? "most ads" : by === "purchases" ? "most purchases" : by === "roas" ? "best ROAS" : "most spend"}${top.share_of_traced_spend_pct != null ? `, ${top.share_of_traced_spend_pct}% of the traced spend` : ""}` };
+      small.push({ label: "Pages found", value: String(r.pages.length), delta: null, good: null });
+      if (r.coverage?.spend_traced_to_a_page_pct != null) small.push({ label: "Spend traced to a page", value: `${r.coverage.spend_traced_to_a_page_pct}%`, delta: null, good: null });
+    }
+  } else if (intent === "account_metrics") {
     const r = one("get_account_metrics");
     const have = (r?.metrics || []).filter((m) => m.now !== null);
     const good = (m) => (m.change_pct === null || m.change_pct === undefined ? null : STAT_SPEC[m.id]?.dir === -1 ? m.change_pct < 0 : STAT_SPEC[m.id]?.dir === 1 ? m.change_pct > 0 : null);

@@ -1,7 +1,7 @@
 import { addVisual, hostOf, runTool } from "../tools";
 import { GRID_METRICS, RANK_METRICS } from "../metrics";
 import { specFor } from "../skillspec";
-import { factsForAccount, factsForDecision, factsForRanking } from "./facts";
+import { factsForAccount, factsForDecision, factsForLanding, factsForRanking } from "./facts";
 import { DECISION_RULES, decideEntity, premiseCheck } from "./analyzers";
 import { dataTable, fmt } from "../visuals";
 import { fatigueMeters, scorecard, whatIfSlider } from "../widgets";
@@ -246,6 +246,22 @@ async function accountMetrics(run, { emit }) {
   run.notes.push("The question asks for the ACCOUNT's own number(s). Answer with each asked metric's value for the period and how it moved against the period before; do not list or rank campaigns, ad sets or ads.");
   emit(2);
 }
+
+// ── the pages the ads send traffic to (skill: landing pages) ───────────────────────────────────────────────────────────────────
+async function landingPages(run, { emit }) {
+  const s = run.slots;
+  const r = await call(run, "The pages your ads send traffic to", "get_landing_pages", { top_n: 10, order_by: s.orderBy || "spend", ...periodArgsDays(s, 30) });
+  emit(0); emit(1);
+  if (r) {
+    run.computed.landing = { period: r.period, ranked_by: r.order_by, pages: (r.pages || []).slice(0, 10).map((g) => ({ url: g.url, label: g.label, ads: g.ads, spend: g.spend, share_of_traced_spend_pct: g.share_of_traced_spend_pct, purchases: g.purchases, roas: g.roas })), coverage: r.coverage };
+    run.facts = factsForLanding(r, run.ctx.currency);
+    if (r.coverage && r.coverage.spend_traced_to_a_page_pct !== null && r.coverage.spend_traced_to_a_page_pct < 90) run.gaps.push(`Only ${r.coverage.spend_traced_to_a_page_pct}% of the ads' spend could be traced to a page (catalog ads and some posts have no single landing page), so this describes that part.`);
+  }
+  run.notes.push("The question is about the PAGES (web addresses) the ads send people to, not the placements (Instagram Reels, Feed...) they appear in. Do not discuss placements. If the pages found are few, say how many ads each takes.");
+  emit(2);
+}
+// the landing-page tool reads a window in days (it has no date arguments): dates carried or written become the number of days they span, ending yesterday
+function periodArgsDays(s, dflt) { return { last_n_days: s.last_n_days || dflt }; }
 
 // ── when / by whom was something launched or changed ────────────────────────────────────────
 async function lifecycle(run, { emit }) {
@@ -595,6 +611,7 @@ async function explain(run, { emit }) { emit(0); run.noData = true; }
 export const WORKFLOWS = {
   site_audit: { plan: ["Find the website to review", "Screenshot the page on phone and desktop", "Review it like a conversion specialist", "Check how its traffic behaves", "Write the audit"], run: siteAudit },
   ranked_scope: { plan: specFor("ranked_scope").plan, run: rankedScope },
+  landing_pages: { plan: specFor("landing_pages").plan, run: landingPages },
   account_metrics: { plan: specFor("account_metrics").plan, run: accountMetrics },
   entity_decision: { plan: specFor("entity_decision").plan, run: entityDecision },
   entity_followup: { plan: ["Find the items you mean", "Look up where they sit and how they are doing", "Write the answer"], run: entityFollowup },
