@@ -48,6 +48,53 @@ export function matchEntities(refs, list) {
   return refs.map((r, i) => ({ n: i + 1, ref: r, found: (r.id && byId.get(String(r.id))) || (!r.id && byName.get(String(r.name).toLowerCase())) || null }));
 }
 
+// ── follow-ups that continue the last question ("and last week?", "what about CTR?", "break that down by device") keep what it was about ──
+const CONTINUES = /^\s*(and|also|what about|how about|same|now|then|ok(ay)?|compare|break (it|that|this) down|split (it|that|this))\b|\b(that|it|same|this|there|instead|too|as well)\b/i;
+const PERIOD_NAMED = /\b(last|past|previous|this|next)\s+(\d+\s+)?(day|week|month|year)s?\b|\b\d+\s*(day|week|month)s?\b|\b(today|yesterday|since|after|before|between|until|till)\b|\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b|\bq[1-4]\b/i;
+const LEVEL_NAMED = /\b(campaigns?|ad ?sets?|ads)\b/i;
+const DIMENSION_NAMED = /\b(device|iphone|android|ipad|desktop|mobile|age|gender|placement|region|country|state)s?\b/i;
+const FRAME_INTENTS = new Set(["delivery_check", "lifecycle", "why_changed", "account_health", "funnel_diagnosis", "performance_lookup", "breakdown_analysis", "segment_trend", "creative_review", "budget_advice", "explore"]);
+const METRIC_OK = { why_changed: ["roas", "cpa", "spend", "revenue", "purchases", "cvr", "aov", "ctr", "cpm"], performance_lookup: ["spend", "roas", "purchases", "cost_per_purchase", "ctr", "cpm", "revenue", "frequency", "impressions", "reach"], breakdown_analysis: ["ctr", "cpm", "roas", "spend", "purchases", "cost_per_purchase"], segment_trend: ["roas", "aov", "ctr", "cpm", "cost_per_purchase", "spend", "purchases"] };
+const toKey = (m) => (m === "cpa" ? "cost_per_purchase" : m);
+/** What this answer was about, remembered for the next question: its intent and the period, metric, level and cut it used. null when it was not a data answer. */
+export function frameOf(u) {
+  if (!u || !FRAME_INTENTS.has(u.intent)) return null;
+  const s = u.slots || {};
+  const slots = {};
+  for (const k of ["last_n_days", "since", "until", "metric", "level", "dimension", "name_contains"]) if (s[k]) slots[k] = s[k];
+  if (s.metrics?.length) slots.metric = s.metrics[0];
+  if (s.dimensions?.length) slots.dimension = s.dimensions[0];
+  return Object.keys(slots).length ? { intent: u.intent, slots } : null;
+}
+/**
+ * A follow-up that does not state its own period, metric, level or cut inherits them from the last answer's frame.
+ * Only when the wording continues the last question ("and", "what about", "that", "same"...), never for a fresh one.
+ * -> { slots, inherited: ["the last 14 days", "ROAS"] } (inherited lists what was carried, so the answer can say so).
+ */
+export function inheritFrame(message, u, last) {
+  const q = String(message || "");
+  const none = { slots: u.slots, inherited: [] };
+  if (!last?.slots || !FRAME_INTENTS.has(u.intent) || !CONTINUES.test(q)) return none;
+  const s = { ...(u.slots || {}) }; const from = last.slots; const inherited = [];
+  if (!s.last_n_days && !s.since && !s.until && !PERIOD_NAMED.test(q) && (from.last_n_days || from.since)) {
+    if (from.since) { s.since = from.since; if (from.until) s.until = from.until; inherited.push(`${from.since}${from.until ? ` to ${from.until}` : " onwards"}`); }
+    else { s.last_n_days = from.last_n_days; inherited.push(`the last ${from.last_n_days} days`); }
+  }
+  const okM = METRIC_OK[u.intent];
+  const fromMetric = from.metric && toKey(from.metric);
+  if (okM && fromMetric && okM.includes(fromMetric) && !metricsAsked(q).length) {
+    if (u.intent === "segment_trend") { if (!s.metrics?.length) { s.metrics = [fromMetric]; inherited.push(fromMetric.replace(/_/g, " ")); } }
+    else { s.metric = fromMetric; inherited.push(fromMetric.replace(/_/g, " ")); }
+  }
+  if ((u.intent === "performance_lookup" || u.intent === "lifecycle") && from.level && !LEVEL_NAMED.test(q)) { s.level = from.level; inherited.push(`${from.level === "adset" ? "ad set" : from.level} level`); }
+  if (["breakdown_analysis", "segment_trend"].includes(u.intent) && from.dimension && !DIMENSION_NAMED.test(q)) {
+    if (u.intent === "breakdown_analysis") s.dimensions = [from.dimension]; else s.dimension = from.dimension;
+    inherited.push(`by ${from.dimension}`);
+  }
+  if (u.intent === "lifecycle" && from.name_contains && !s.name_contains) { s.name_contains = from.name_contains; inherited.push(`names containing "${from.name_contains}"`); }
+  return { slots: s, inherited };
+}
+
 // ── what metric is being asked about ─────────────────────────────────────────────────────────
 const ASK = [
   ["frequency", /\bfrequen|how often (do )?(people|they)|seeing (my |our )?ads (too )?(often|repeatedly)|too often|repeat(ed)? (view|impression)/i],

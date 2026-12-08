@@ -8,7 +8,7 @@ import { saveFact } from "../chatDb";
 import { headlineOf, stripUngrounded, ungroundedQuotes } from "../grounding";
 import { parseReport } from "../report";
 import { buildGist } from "./gist";
-import { claimIssues, contractIssues, entitiesFromResults, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { claimIssues, contractIssues, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -65,7 +65,7 @@ async function saveStated({ u, message, ctx, accountFacts, email, accountId }) {
 }
 
 export async function runChatTurn(params) {
-  const { token, accountId, email, threadId, accountFacts = [], history = [], pending = null, lastEntities = null, message, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
+  const { token, accountId, email, threadId, accountFacts = [], history = [], pending = null, lastEntities = null, lastFrame = null, message, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
   const started = Date.now();
   const stopCheck = () => { if (shouldStop()) throw new Cancelled(); };
   // The live activity log: every step that really runs is announced with what it does, and finished with how long it took.
@@ -95,6 +95,9 @@ export async function runChatTurn(params) {
     u.intent = "entity_followup";
     u.slots = { ...u.slots, refs: lastEntities, last_n_days: u.slots?.last_n_days || 14 };
   }
+  // "and last week?", "what about CTR?": a follow-up that does not state its own period, metric, level or cut keeps the last answer's.
+  const carried = inheritFrame(message, u, lastFrame);
+  u.slots = carried.slots;
   act({ id: "understood", label: `Understood this as ${INTENT_LABEL[u.intent] || "a question"}`, state: "done", ms: tUnderstand });
 
   const savedNow = await saveStated({ u, message, ctx, accountFacts, email, accountId });
@@ -107,7 +110,7 @@ export async function runChatTurn(params) {
   }
 
   const wf = WORKFLOWS[u.intent];
-  const run = { results: [], ledger: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, gaps: [], notes: [], facts: accountFacts, slots: u.slots, events: u.events };
+  const run = { results: [], ledger: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, gaps: [], notes: carried.inherited.length ? [`Carried over from the previous question because this one did not state its own: ${carried.inherited.join(", ")}. Say so in one short line so the person can correct it.`] : [], facts: accountFacts, slots: u.slots, events: u.events };
   const emit = () => stopCheck();
   mark = Date.now();
   const res = await wf.run(run, { emit });
@@ -216,5 +219,5 @@ export async function runChatTurn(params) {
   const memo = [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", ctx.reviewed?.length ? `pages reviewed with screenshots: ${[...new Set(ctx.reviewed)].join(", ")}` : "", run.notes.find((n) => n.startsWith("Website under review")) || "", savedNow.length ? `saved to the account context: ${savedNow.join("; ")}` : ""].filter(Boolean).join(" | ");
   // What this answer showed, remembered for the next question ("these five", "the first one"). A follow-up about them keeps the same set.
   const entities = u.intent === "entity_followup" ? run.slots.refs : entitiesFromResults(run.results);
-  return { memo, entities, answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
+  return { memo, entities, frame: u.intent === "entity_followup" ? undefined : frameOf(u), answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
 }
