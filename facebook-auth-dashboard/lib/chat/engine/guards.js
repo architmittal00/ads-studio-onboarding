@@ -1,0 +1,155 @@
+// Guards that apply to EVERY answer, whatever the question type: what each data step really covered (the coverage ledger), shortening evidence
+// without hiding its ends, checking the answer's claims of absence against that coverage, and checking that the headline answers the metric and
+// period the person asked about. Pure functions (no model, no network), so lib/chat/checks.js can test them with the real failures.
+
+// ── what metric is being asked about ─────────────────────────────────────────────────────────
+const ASK = [
+  ["frequency", /\bfrequen|how often (do )?(people|they)|seeing (my |our )?ads (too )?(often|repeatedly)|too often|repeat(ed)? (view|impression)/i],
+  ["impressions", /\bimpressions?\b|\bdeliver(y|ed|ing)\b/i],
+  ["reach", /\breach\b|people reached|unique (people|users)/i],
+  ["ctr", /\bctr\b|click[- ]?through/i],
+  ["cpm", /\bcpm\b|cost of reach|cost per (1,?000|thousand) impressions/i],
+  ["roas", /\broas\b|return on (ad )?spend/i],
+  ["cost_per_purchase", /\bcpa\b|cost per (purchase|acquisition|order|result|sale)|\bcac\b/i],
+  ["aov", /\baov\b|average order value|order value|basket size/i],
+  ["spend", /\b(ad )?spend\b|\bspent\b/i],
+  ["purchases", /\bpurchases?\b|\borders\b|\bconversions?\b/i],
+  ["revenue", /\brevenue\b|purchase value/i],
+  ["cvr", /conversion rate|\bcvr\b|click[- ]to[- ]purchase/i],
+];
+export const DELIVERY_FAMILY = new Set(["frequency", "impressions", "reach"]);
+
+/** The metrics a question names, in the order it names them. */
+export function metricsAsked(question) {
+  const q = String(question || "");
+  return ASK.map(([k, re]) => [k, q.search(re)]).filter(([, i]) => i >= 0).sort((a, b) => a[1] - b[1]).map(([k]) => k);
+}
+
+/** A safety net on top of the model's classification: a question only about delivery or frequency is a delivery question. */
+export function routeOverride(question, intent) {
+  const asked = metricsAsked(question);
+  if (!asked.length || !asked.every((k) => DELIVERY_FAMILY.has(k))) return intent;
+  if (!["why_changed", "account_health", "explore"].includes(intent)) return intent;
+  return /\b(chang|increase|decrease|drop|rose|rise|risen|went|up|down|after|since|before|vs|versus|compared|trend|too often|high|higher|lower)\b/i.test(question) ? "delivery_check" : intent;
+}
+
+export const STAT_SPEC = {
+  roas: { label: "ROAS", kind: "x", dir: 1 }, cost_per_purchase: { label: "Cost per purchase", kind: "money", dir: -1 }, ctr: { label: "CTR", kind: "pct", dir: 1 },
+  cpm: { label: "CPM", kind: "money", dir: -1 }, aov: { label: "AOV", kind: "money", dir: 1 }, spend: { label: "Spend", kind: "money", dir: 0 },
+  purchases: { label: "Purchases", kind: "num", dir: 1 }, revenue: { label: "Revenue", kind: "money", dir: 1 }, frequency: { label: "Frequency", kind: "num", dir: -1 },
+  impressions: { label: "Impressions", kind: "num", dir: 0 }, reach: { label: "People reached", kind: "num", dir: 0 },
+};
+/** The metric family a card label stands for ("Cost per purchase" -> cost_per_purchase), or null when it is not a plain metric. */
+export function familyOfLabel(label) {
+  const l = String(label || "").toLowerCase();
+  for (const [k, s] of Object.entries(STAT_SPEC)) if (l === s.label.toLowerCase() || l.startsWith(`${s.label.toLowerCase()} `)) return k;
+  return null;
+}
+
+// ── the contract: does the headline answer what was asked? ───────────────────────────────────
+const span = (since, until) => Math.round((new Date(`${until}T00:00:00Z`) - new Date(`${since}T00:00:00Z`)) / 86400000) + 1;
+/** -> [{ type, text }]: problems between the question (metric, period) and what the headline card and the data actually cover. */
+export function contractIssues({ question, slots = {}, stat, results = [] }) {
+  const issues = [];
+  const asked = metricsAsked(question);
+  const slotFamily = { cpa: "cost_per_purchase", cost_per_purchase: "cost_per_purchase", cvr: "cvr" }[slots.metric] || slots.metric;
+  if (slotFamily && !asked.includes(slotFamily) && STAT_SPEC[slotFamily]) asked.push(slotFamily);
+  if (asked.length && stat) {
+    const shown = familyOfLabel(stat.label);
+    if (shown && !asked.includes(shown)) issues.push({ type: "metric", text: `The question is about ${asked.map((k) => STAT_SPEC[k]?.label || k).join(" / ")} but the headline number is ${stat.label}.` });
+  }
+  const periodOf = (r) => r.data?.period_a || r.data?.period;
+  const main = results.filter((r) => ["compare_periods", "get_performance", "get_breakdown", "get_funnel"].includes(r.name) && !r.args?.daily).map(periodOf).find((p) => p?.since && p?.until);
+  if (main && slots.since && main.since !== slots.since) issues.push({ type: "period", text: `The question names ${slots.since} but the data covers ${main.since} to ${main.until}.` });
+  else if (main && !slots.since && slots.last_n_days && span(main.since, main.until) !== slots.last_n_days) issues.push({ type: "period", text: `The question asks for ${slots.last_n_days} days but the data covers ${span(main.since, main.until)}.` });
+  return issues;
+}
+
+// ── coverage ledger ──────────────────────────────────────────────────────────────────────────
+const win = (p) => (p?.since && p?.until ? `${p.since} to ${p.until}` : null);
+/** One line per data step: what window it covered and how much of it is in the evidence. */
+export function coverageOf(label, name, args, data) {
+  const e = { label, tool: name };
+  if (name === "get_changes" && data?.coverage) { const c = data.coverage; return { ...e, window: `${c.since} to ${c.until}`, since: c.since, until: c.until, total: c.edits_by_people, listed: c.listed, cut: !!c.cut }; }
+  if (name === "compare_periods") return { ...e, window: `${win(data?.period_a)} vs ${win(data?.period_b)}`, since: data?.period_a?.since, until: data?.period_a?.until, total: data?.entities_seen, listed: data?.biggest_movers?.length };
+  if (name === "get_performance") return { ...e, window: win(data?.period), since: data?.period?.since, until: data?.period?.until, total: data?.rows_in_data, listed: data?.rows?.length };
+  const p = data?.period || data?.period_a;
+  return { ...e, window: win(p), since: p?.since, until: p?.until };
+}
+
+const NOT_SURE = /\b(cannot|can['’]?t|could not|couldn['’]?t|unable|not able|do not know|don['’]?t know|not possible to)\b/i;
+const ABSENCE = /\b(no|not any|none|nothing|never|neither)\b[^.\n]{0,80}\b(chang(e|es|ed)|edit(s|ed)?|budget|bid|pause[ds]?|launch(ed)?|update[ds]?|events?|activity|structural)\b|\b(only|just) (records|shows|lists|contains|has|covers)\b|\b(did not|didn['’]t|does not|doesn['’]t|has not|hasn['’]t|was not|wasn['’]t|were not|weren['’]t) (happen|occur|appear|show|report|record|exist|see|find)\b|\b(not|nothing|no) (reported|recorded|logged|found|visible)\b/i;
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+function datesIn(sentence, year) {
+  const out = [];
+  for (const m of sentence.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) out.push(`${m[1]}-${m[2]}-${m[3]}`);
+  for (const m of sentence.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/gi)) out.push(`${year}-${String(MONTHS.indexOf(m[2].toLowerCase()) + 1).padStart(2, "0")}-${String(m[1]).padStart(2, "0")}`);
+  return out;
+}
+
+/**
+ * Sentences that claim something did NOT happen (no change, nothing recorded, "only records X") when the coverage cannot support it:
+ * the edit list was cut, no change history was read, or the date mentioned lies outside the window that was read.
+ */
+export function claimIssues(answer, ledger = []) {
+  const changes = ledger.filter((l) => l.tool === "get_changes");
+  const year = (changes[0]?.until || new Date().toISOString()).slice(0, 4);
+  const issues = [];
+  for (const raw of String(answer || "").split(/(?<=[.!?])\s+|\n+/)) {
+    const s = raw.trim();
+    if (s.length < 12 || !ABSENCE.test(s) || NOT_SURE.test(s)) continue;
+    if (!/\b(chang|edit|budget|bid|pause|launch|update|activity|event|record|log|history)/i.test(s)) continue;
+    let reason = null;
+    if (!changes.length) reason = "no change history was read for this question";
+    else if (changes.some((c) => c.cut)) reason = `the edit list was cut (${changes.find((c) => c.cut).listed} of ${changes.find((c) => c.cut).total} edits listed)`;
+    else if (changes.some((c) => c.compacted)) reason = "the edit list was shortened to fit";
+    else {
+      const outside = datesIn(s, year).find((d) => !changes.some((c) => c.since && c.until && d >= c.since && d <= c.until));
+      if (outside) reason = `${outside} is outside the window that was read (${changes[0].since} to ${changes[0].until})`;
+    }
+    if (reason) issues.push({ sentence: s, reason });
+  }
+  return issues;
+}
+
+/** The last resort when a rewrite still carries such a claim: the sentence is replaced by what can honestly be said. */
+export function softenClaims(answer, issues) {
+  let out = String(answer || "");
+  for (const i of issues) out = out.replace(i.sentence, `I cannot rule that out: ${i.reason}.`);
+  return out;
+}
+
+// ── evidence that fits, with both ends kept ──────────────────────────────────────────────────
+/**
+ * Shorten an evidence object to `max` characters by dropping the MIDDLE of its longest lists (the head is the ranked or earliest part, the tail the
+ * latest), never by cutting the text off at the end. Returns { text, compacted: [{ path, dropped }] }.
+ */
+export function fitEvidence(obj, max) {
+  let text = JSON.stringify(obj);
+  if (text.length <= max) return { text, compacted: [] };
+  const o = JSON.parse(text);
+  const dropped = {};
+  const lists = () => {
+    const found = [];
+    const walk = (node, path, depth) => {
+      if (Array.isArray(node)) { found.push({ node, path, size: JSON.stringify(node).length }); if (depth < 2) node.forEach((x, i) => { if (x && typeof x === "object") walk(x, `${path}[${i}]`, depth + 1); }); }
+      else if (node && typeof node === "object" && depth < 3) for (const [k, v] of Object.entries(node)) walk(v, path ? `${path}.${k}` : k, depth + 1);
+    };
+    walk(o, "", 0);
+    return found.filter((f) => f.node.length > 6).sort((a, b) => b.size - a.size);
+  };
+  for (let guard = 0; guard < 40 && text.length > max; guard++) {
+    const target = lists()[0];
+    if (!target) break;
+    const keepHead = Math.ceil(target.node.length * 0.55); const keepTail = Math.max(2, Math.floor(target.node.length * 0.15));
+    const gone = target.node.length - keepHead - keepTail;
+    if (gone <= 0) break;
+    target.node.splice(keepHead, gone);
+    dropped[target.path] = (dropped[target.path] || 0) + gone;
+    text = JSON.stringify(o);
+  }
+  const compacted = Object.entries(dropped).map(([path, n]) => ({ path: path || "(root)", dropped: n }));
+  if (compacted.length) { o._shortened_lists = compacted; text = JSON.stringify(o); }
+  return { text: text.length > max * 1.15 ? `${text.slice(0, max)}…[cut]` : text, compacted };
+}

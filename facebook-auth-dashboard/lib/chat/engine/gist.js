@@ -1,11 +1,12 @@
 import { fmt } from "../visuals";
+import { STAT_SPEC, familyOfLabel, metricsAsked } from "./guards";
 
 // The "at a glance" layer: a verdict card (the answer's one line, one big number with its change, how sure we are, what was covered) and
 // the few widgets that carry the story for this kind of question. Built in code from what the workflow actually found, so someone with
 // ten seconds gets the gist from the widgets and reads the text below only for the why. Nothing here is written by the model except the
 // headline sentence itself.
-const FMT = { spend: "money", revenue: "money", cpc: "money", cpm: "money", aov: "money", cost_per_purchase: "money", roas: "x", ctr: "pct", cvr_rate: "pct" };
-const LABEL = { spend: "Spend", revenue: "Revenue", cpc: "CPC", cpm: "CPM", aov: "AOV", cost_per_purchase: "Cost per purchase", roas: "ROAS", ctr: "CTR", purchases: "Purchases", impressions: "Impressions" };
+const FMT = { frequency: "num", impressions: "num", spend: "money", revenue: "money", cpc: "money", cpm: "money", aov: "money", cost_per_purchase: "money", roas: "x", ctr: "pct", cvr_rate: "pct" };
+const LABEL = { frequency: "Frequency", spend: "Spend", revenue: "Revenue", cpc: "CPC", cpm: "CPM", aov: "AOV", cost_per_purchase: "Cost per purchase", roas: "ROAS", ctr: "CTR", purchases: "Purchases", impressions: "Impressions" };
 const day = (iso) => { const [, m, d] = String(iso).split("-"); return `${Number(d)} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(m) - 1] || ""}`; };
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
 const short = (s, n = 30) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : String(s));
@@ -23,7 +24,7 @@ const PICKS = {
   site_audit: ["screenshots"],
   creative_review: ["creatives", "fatigue", "movers"],
   budget_advice: ["quadrant", "movers"],
-  explore: ["heatmap", "trend", "bars", "table"],
+  explore: ["heatmap", "creatives", "kpis", "trend", "movers", "bars", "table"],
 };
 
 export function pickVisuals(intent, visuals) {
@@ -102,6 +103,17 @@ function statFor(intent, run, cur) {
     if (q?.mode === "series" && q.series?.[0]?.points?.length > 1) { const k = q.spec.metrics[0]; const s0 = q.series[0]; main = { label: `${short(s0.group, 18)} ${LABEL[k] || k}`, value: fmt(FMT[k] || "num", s0.points[s0.points.length - 1][k], cur), delta: s0.first_to_last_change_pct?.[k], good: null, sub: `from ${fmt(FMT[k] || "num", s0.points[0][k], cur)}` }; }
     else if (q?.rows?.[0]) { const k = q.spec.sort_by; main = { label: short(q.rows[0].name, 34), value: fmt(FMT[k] || "num", q.rows[0][k], cur), delta: null, good: null, sub: `top by ${LABEL[k] || k}` }; }
   }
+  // The big number follows the metric the person asked about (asked about CPA: the card leads with cost per purchase, not ROAS).
+  const c0 = res("compare_periods").find((d) => d?.account_a && d?.account_b);
+  const asked = [...metricsAsked(run.question)];
+  if (c0 && asked.length && (!main || !asked.includes(familyOfLabel(main.label) || ""))) {
+    const k = asked.find((m) => STAT_SPEC[m] && Number.isFinite(Number(c0.account_a[m])));
+    if (k) {
+      const sp = STAT_SPEC[k]; const d = c0.account_pct_change_a_vs_b?.[k];
+      if (main && familyOfLabel(main.label)) small.unshift({ label: main.label, value: main.value, delta: main.delta, good: main.good });
+      main = { label: sp.label, value: fmt(sp.kind, c0.account_a[k], cur), delta: d, good: d === null || d === undefined || !sp.dir ? null : sp.dir > 0 ? d > 0 : d < 0, sub: `from ${fmt(sp.kind, c0.account_b[k], cur)}` };
+    }
+  }
   return { main, small: small.filter((x) => x.value !== undefined && x.value !== "–").slice(0, 2) };
 }
 
@@ -116,7 +128,7 @@ export function buildGist({ intent, headline, run, visuals, account, currency })
     per?.since ? { icon: "calendar", text: `${day(per.since)}–${day(per.until)}` } : null,
     account ? { icon: "account", text: short(account, 28) } : null,
     run.items.length ? { icon: "check", text: `${run.items.length} source${run.items.length === 1 ? "" : "s"} checked` } : null,
-    ...run.gaps.slice(0, 2).map((g) => ({ icon: "gap", text: `Could not check: ${short(String(g).replace(/^[^:]*:\s*/, ""), 60)}` })),
+    ...run.gaps.slice(0, 2).map((g) => ({ icon: "gap", text: /^Headline check:/.test(g) ? short(String(g).replace(/^Headline check:\s*/, ""), 90) : `Could not check: ${short(String(g).replace(/^[^:]*:\s*/, ""), 60)}` })),
   ].filter(Boolean);
   const items = pickVisuals(intent, visuals);
   return { verdict: { headline, stat: stats.main, small: stats.small, confidence: { level, notes: run.gaps.slice(0, 3) }, chips }, items };

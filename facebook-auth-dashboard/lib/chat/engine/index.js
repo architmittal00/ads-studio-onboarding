@@ -8,6 +8,7 @@ import { saveFact } from "../chatDb";
 import { headlineOf, stripUngrounded, ungroundedQuotes } from "../grounding";
 import { parseReport } from "../report";
 import { buildGist } from "./gist";
+import { claimIssues, contractIssues, routeOverride, softenClaims } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS } from "./workflows";
 import { write } from "./writer";
@@ -80,6 +81,7 @@ export async function runChatTurn(params) {
   stopCheck();
   const tUnderstand = Date.now() - mark;
   if (u.offTopic && !ON_TOPIC.test(message)) return reply(REFUSAL, { refused: true });
+  u.intent = routeOverride(message, u.intent); // a safety net over the model's classification: delivery-only questions are delivery questions
   act({ id: "understood", label: `Understood this as ${INTENT_LABEL[u.intent] || "a question"}`, state: "done", ms: tUnderstand });
 
   const savedNow = await saveStated({ u, message, ctx, accountFacts, email, accountId });
@@ -92,7 +94,7 @@ export async function runChatTurn(params) {
   }
 
   const wf = WORKFLOWS[u.intent];
-  const run = { results: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, gaps: [], notes: [], facts: accountFacts, slots: u.slots, events: u.events };
+  const run = { results: [], ledger: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, gaps: [], notes: [], facts: accountFacts, slots: u.slots, events: u.events };
   const emit = () => stopCheck();
   mark = Date.now();
   const res = await wf.run(run, { emit });
@@ -140,6 +142,18 @@ export async function runChatTurn(params) {
       }
     } catch (e) { if (e instanceof Cancelled) throw e; }
   }
+  // Check 1b: a claim that something did NOT happen needs coverage that supports it (one rewrite; then the sentence is softened in code).
+  if (answer) {
+    let issues = claimIssues(answer, run.ledger);
+    if (issues.length) {
+      checks.push({ check: "coverage", reason: issues[0].reason });
+      try {
+        const w3 = await writeOnce(`it says "${issues[0].sentence.slice(0, 160)}" but ${issues[0].reason}. Never say that something did not happen unless the coverage shows it was checked; say what was and was not checked.`);
+        if (w3.text) { answer = w3.text; issues = claimIssues(answer, run.ledger); }
+      } catch (e) { if (e instanceof Cancelled) throw e; }
+      if (issues.length) answer = softenClaims(answer, issues);
+    }
+  }
   if (!answer) {
     failed = true;
     answer = "I couldn't put a complete answer together. Please try again or ask it a little differently.";
@@ -157,7 +171,11 @@ export async function runChatTurn(params) {
   // The at-a-glance layer goes on top; the written answer stays below it, without the headline (the card has it) and without repeating the charts already shown.
   if (!failed) {
     const headline = (String(answer).match(/^#\s+(.+)$/m) || [])[1] || "";
-    const gist = buildGist({ intent: u.intent, headline: headline.replace(/\*\*/g, ""), run, visuals: ctx.visuals, account: meta.name, currency: meta.currency });
+    const build = () => buildGist({ intent: u.intent, headline: headline.replace(/\*\*/g, ""), run, visuals: ctx.visuals, account: meta.name, currency: meta.currency });
+    let gist = build();
+    // The contract: does the headline card answer the metric and period that were asked? If not, say so on the card (it lowers the confidence).
+    const broken = contractIssues({ question: message, slots: u.slots, stat: gist.verdict.stat, results: run.results });
+    if (broken.length) { for (const b of broken) { run.gaps.push(`Headline check: ${b.text}`); checks.push({ check: "contract", reason: b.text }); } gist = build(); }
     const shown = new Set(gist.items.map((v) => v.id));
     const body = report.blocks.filter((b) => !(b.type === "visual" && shown.has(b.visual.id))).map((b, i) => (i === 0 && b.type === "markdown" ? { ...b, text: b.text.replace(/^#\s+.+\n?/m, "").trim() } : b)).filter((b) => b.type !== "markdown" || b.text);
     report.blocks = [{ type: "gist", verdict: gist.verdict, items: gist.items }, ...body];

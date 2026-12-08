@@ -77,6 +77,8 @@ export const PLAN_CASES = [
   { q: "how did spend and ROAS change for each campaign versus the previous 14 days", expect: [{ level: "campaign", metrics: ["spend", "roas"], compare_previous: true }] },
   { q: "ROAS by placement day by day for the last 10 days", expect: [{ breakdown: "placement", increment: "day", metrics: ["roas"] }] },
   { q: "cost per purchase by gender and by device over the last 14 days", expect: [{ breakdown: "gender", metrics: ["cost_per_purchase"] }, { breakdown: "device", metrics: ["cost_per_purchase"] }] },
+  // combinations the fixed workflows do not cover are built from modules (compare, changes, daily, creatives, heatmap)
+  { q: "did my ROAS or frequency change after the budget edits on 10 Nov, and who made them", expect: [], expectModules: ["compare", "changes"] },
   { q: "what is my profit margin per order", unsupported: true },
   { q: "which audiences overlap the most", unsupported: true },
 ];
