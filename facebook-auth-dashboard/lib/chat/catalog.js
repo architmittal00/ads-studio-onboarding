@@ -64,3 +64,22 @@ export async function resolveEntity(ctx, text, level = null) {
   }
   return res;
 }
+
+const ORDINALS = { first: 0, "1st": 0, second: 1, "2nd": 1, third: 2, "3rd": 2, fourth: 3, "4th": 3, fifth: 4, "5th": 4, sixth: 5 };
+/**
+ * Which of the options offered ("which one do you mean?") a reply picks: "1", "the second one", or words of its ad set / campaign ("the one in the Jackets ad set").
+ * -> the candidate, or null when the reply picks none or more than one.
+ */
+export function pickCandidate(reply, candidates) {
+  const text = String(reply || "").trim().toLowerCase();
+  if (!text || !candidates?.length) return null;
+  const digit = text.match(/^(?:#|no\.?\s*)?(\d{1,2})\b/);
+  if (digit && Number(digit[1]) >= 1 && Number(digit[1]) <= candidates.length) return candidates[Number(digit[1]) - 1];
+  const word = text.split(/[^a-z0-9]+/).find((w) => w in ORDINALS);
+  if (word !== undefined && ORDINALS[word] < candidates.length && text.split(/\s+/).length <= 5) return candidates[ORDINALS[word]];
+  const stop = new Set(["the", "one", "in", "ad", "set", "adset", "campaign", "ones", "this", "that", "its", "of", "a", "is", "it"]);
+  const useful = text.split(/[^a-z0-9+]+/).filter((w) => w && !stop.has(w)).join(" ");
+  if (!useful) return null;
+  const hits = candidates.filter((c) => nameHas(`${c.adset || ""} ${c.campaign || ""}`, useful));
+  return hits.length === 1 ? hits[0] : null;
+}

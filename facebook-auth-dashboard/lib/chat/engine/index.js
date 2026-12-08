@@ -7,12 +7,12 @@ import { cleanFactValue, FACT_KEYS } from "../accountContext";
 import { saveFact } from "../chatDb";
 import { headlineOf, stripUngrounded, ungroundedQuotes } from "../grounding";
 import { parseReport } from "../report";
-import { resolveEntity } from "../catalog";
+import { pickCandidate, resolveEntity } from "../catalog";
 import { cleanDo, executeAction, proposeFromChat, resolveActions } from "../actions";
 import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
-import { claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -116,14 +116,26 @@ export async function runChatTurn(params) {
 
   // A decision about one named item ("Should I pause X given its frequency is rising?"): find it at ANY level; ask when it is not found or not unique; never answer about another item.
   let qframe = null;
-  if (u.intent !== "take_action" && !["site_audit", "explain_concept", "save_context"].includes(u.intent) && DECIDE_Q.test(message)) {
-    const mentions = mentionsFromText(message);
+  const picking = pending?.ask === "which_entity" ? pending : null;
+  const decideText = picking ? picking.question : message;
+  if (picking || (u.intent !== "take_action" && !["site_audit", "explain_concept", "save_context"].includes(u.intent) && DECIDE_Q.test(message))) {
+    const mentions = picking ? [{ text: picking.mention, level: null }] : mentionsFromText(message);
     if (mentions.length) {
-      const hit = await resolveEntity(ctx, mentions[0].text, mentions[0].level).catch(() => null);
-      qframe = { task: "decide", mention: mentions[0], status: hit?.status || "error", candidates: (hit?.candidates || []).map((c) => ({ level: c.level, id: c.id, name: c.name })), claims: claimsFromText(message) };
       const lvl = { campaign: "campaign", adset: "ad set", ad: "ad" };
+      let hit = null;
+      if (picking) { const chosen = pickCandidate(message, picking.candidates); hit = chosen ? { status: "found", candidates: [chosen] } : { status: "ambiguous", candidates: picking.candidates, again: true }; }
+      else {
+        hit = await resolveEntity(ctx, mentions[0].text, mentions[0].level).catch(() => null);
+        // "Should I pause X" when several items carry X's name: the ones already paused cannot be paused, so they are not what is meant.
+        if (hit?.status === "ambiguous" && PAUSE_Q.test(message)) { const live = hit.candidates.filter((c) => !/PAUSED|ARCHIVED|DELETED/.test(String(c.status))); if (live.length === 1) hit = { status: "found", candidates: live }; else if (live.length > 1) hit = { status: "ambiguous", candidates: live }; }
+      }
+      qframe = { task: "decide", mention: mentions[0], status: hit?.status || "error", candidates: (hit?.candidates || []).map((c) => ({ level: c.level, id: c.id, name: c.name })), claims: claimsFromText(decideText) };
       if (hit?.status === "none") return { ...reply(`I could not find a campaign, ad set or ad called "${mentions[0].text}" in this ad account, so I will not guess which one you mean. Check the name, or paste more of it.`, { intent: "entity_decision" }), capture: null };
-      if (hit?.status === "ambiguous") return reply(`More than one item matches "${mentions[0].text}":\n\n${hit.candidates.map((c) => `- ${c.name} (${lvl[c.level]}${c.campaign ? `, in ${c.campaign}` : ""}, ${String(c.status || "").toLowerCase().replace(/_/g, " ")})`).join("\n")}\n\nWhich one do you mean? Tell me more of its name or whether it is a campaign, ad set or ad.`, { intent: "entity_decision" });
+      if (hit?.status === "ambiguous") {
+        const list = hit.candidates.map((c, i) => `${i + 1}. ${c.name} (${lvl[c.level]}${c.adset ? `, in the ad set "${c.adset}"` : ""}${c.campaign ? `, campaign "${c.campaign}"` : ""}, ${String(c.status || "").toLowerCase().replace(/_/g, " ")})`).join("\n");
+        const pend = { intent: "entity_decision", ask: "which_entity", question: decideText, mention: mentions[0].text, candidates: hit.candidates.slice(0, 6).map((c) => ({ level: c.level, id: c.id, name: c.name, status: c.status, adset: c.adset || null, campaign: c.campaign || null })) };
+        return reply(`${hit.again ? "I could not tell which of these you mean" : `${hit.candidates.length} items carry the name "${mentions[0].text}"`}:\n\n${list}\n\nWhich one? Reply with its number, or with part of its ad set name.`, { intent: "entity_decision", pending: pend, memo: `asked which of ${hit.candidates.length} items named ${mentions[0].text} the person means, to answer: ${decideText}` });
+      }
       if (hit?.status === "found") { u.intent = "entity_decision"; u.slots = { ...u.slots, entity: hit.candidates[0], claims: qframe.claims, last_n_days: u.slots?.last_n_days || 14 }; }
     }
   }

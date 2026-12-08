@@ -3,7 +3,7 @@ import { ASK_PATTERNS, BREAKDOWN_METRICS, GRID_METRICS, LOOKUP_METRICS, STAT_SPE
 import GOLDEN from "./golden";
 import { checkReplay, replayCapture } from "./replay";
 import { decideEntity, fatigueScore, premiseCheck } from "./engine/analyzers";
-import { rankCandidates, decide } from "./catalog";
+import { rankCandidates, decide, pickCandidate } from "./catalog";
 import { CART_LEAK_Q, DECIDE_Q, claimsFromText, mentionsFromText, draftTalk, nameHas, rankCartCohorts, EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
 import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric } from "./engine/understand";
@@ -158,6 +158,9 @@ export const CHECKS = [
   { name: "an ad with above-average ROAS and two fatigue signals is watched, not paused", run: () => { const d = decideEntity({ purchases: 40, impressions: 50000, roas: 4.34, cost_per_purchase: 391, frequency: 1.16, ctr: 3.8, cpm: 120 }, { frequency: 1, ctr: 5, cpm: 100 }, { roas: 3.45, cost_per_purchase: 434 }); return d.verdict === "watch" ? null : d.verdict; } },
   { name: "ROAS under half the account's with enough purchases is a pause", run: () => (decideEntity({ purchases: 12, impressions: 40000, roas: 1.5, cost_per_purchase: 700 }, {}, { roas: 3.45, cost_per_purchase: 434 }).verdict === "pause" ? null : "not a pause") },
   { name: "too little data is never a verdict", run: () => (decideEntity({ purchases: 2, impressions: 900, roas: 9 }, {}, { roas: 3 }).verdict === "not_enough_data" ? null : "decided") },
+  // ── five ads share the name "prs_Jackets_pre_ces_CAT_cee_3Nov": the options must be tellable apart and a reply must pick one ──
+  { name: "a reply picks an option by number, ordinal or ad set words", run: () => { const c = [{ id: "1", adset: "AAA | Jackets | 3 Nov", campaign: "Interest ABO" }, { id: "2", adset: "Creative Testing | 17 Nov", campaign: "Interest ABO" }]; return pickCandidate("2", c)?.id === "2" && pickCandidate("the first one", c)?.id === "1" && pickCandidate("the one in the Jackets ad set", c)?.id === "1" && pickCandidate("the creative testing one", c)?.id === "2" ? null : "wrong"; } },
+  { name: "a reply that fits no option or several picks nothing", run: () => { const c = [{ id: "1", adset: "AAA | Jackets", campaign: "X" }, { id: "2", adset: "AAA | Jackets copy", campaign: "X" }]; return pickCandidate("something else entirely", c) === null && pickCandidate("jackets", c) === null && pickCandidate("9", c) === null ? null : "picked"; } },
 ];
 
 /** Golden answers (recorded real runs): each is replayed through today's display code. A knownFailing case must still fail; when it passes, the flag is stale. */

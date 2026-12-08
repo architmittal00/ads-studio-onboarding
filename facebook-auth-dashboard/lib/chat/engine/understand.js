@@ -109,6 +109,7 @@ export async function understand({ message, today, tail = "", pending = null, si
     if (url) return { offTopic: false, intent: "site_audit", slots: { url }, events: [], facts: [] };
     if (AFFIRM.test(message) && pending.suggestion) return { offTopic: false, intent: "site_audit", slots: { url: pending.suggestion }, events: [], facts: [] };
   }
+  if (pending?.ask === "which_entity") return { offTopic: false, intent: "entity_decision", slots: {}, events: [], facts: [] };
   if (pending?.ask === "confirm" && pending.spec) {
     if (AFFIRM.test(message)) return { offTopic: false, intent: "take_action", slots: { confirm: true }, events: [], facts: [] };
     if (/^\s*(no|nope|cancel|stop|don'?t|do not|never ?mind|not now|abort)\b/i.test(message)) return { offTopic: false, intent: "take_action", slots: { cancel: true }, events: [], facts: [] };
