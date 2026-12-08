@@ -1,4 +1,4 @@
-import { RANK_METRICS, metricById, ASK_PATTERNS, BREAKDOWN_METRICS, CART_LEAK_RE, DELIVERY_METRICS, LOOKUP_METRICS, STAT_SPEC, TREND_METRICS, WHY_METRICS } from "../metrics";
+import { RANK_METRICS, canonicalMetric, metricById, ASK_PATTERNS, BREAKDOWN_METRICS, CART_LEAK_RE, DELIVERY_METRICS, LOOKUP_METRICS, STAT_SPEC, TREND_METRICS, WHY_METRICS } from "../metrics";
 
 // Guards that apply to EVERY answer, whatever the question type: what each data step really covered (the coverage ledger), shortening evidence
 // without hiding its ends, checking the answer's claims of absence against that coverage, and checking that the headline answers the metric and
@@ -56,7 +56,7 @@ export function matchEntities(refs, list) {
 }
 
 // ── follow-ups that continue the last question ("and last week?", "what about CTR?", "break that down by device") keep what it was about ──
-const CONTINUES = /^\s*(and|also|what about|how about|same|now|then|ok(ay)?|compare|break (it|that|this) down|split (it|that|this))\b|\b(that|it|same|this|there|instead|too|as well)\b/i;
+const CONTINUES = /^\s*(and|also|what about|how about|same|now|then|ok(ay)?|compare|break (it|that|this) down|split (it|that|this))\b|\b(that|it|same|this(?! (week|month|year|quarter|day|time|period)\b)|there|instead|too|as well)\b/i;
 const PERIOD_NAMED = /\b(last|past|previous|this|next)\s+(\d+\s+)?(day|week|month|year)s?\b|\b\d+\s*(day|week|month)s?\b|\b(today|yesterday|since|after|before|between|until|till)\b|\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b|\bq[1-4]\b/i;
 const LEVEL_NAMED = /\b(campaigns?|ad ?sets?|ads)\b/i;
 const DIMENSION_NAMED = /\b(device|iphone|android|ipad|desktop|mobile|age|gender|placement|region|country|state)s?\b/i;
@@ -202,16 +202,21 @@ const NOT_SCALAR = /\b(campaigns?|ad ?sets?|ads|creatives?|top|best|worst|rank\w
  * A question that wants the account's own number(s) for a period, with no ranking, cut, trend, reason or explanation in it.
  * -> { metrics: [ids], since, until, last_n_days } | null. since/until come from dates written in the question, last_n_days from its words.
  */
-export function accountScalarFrame(question, today) {
+export function accountScalarFrame(question, today, lastFrame = null) {
   const q = String(question || "");
   if (NOT_SCALAR.test(q) && !ACCOUNT_WORDS.test(q)) return null;
   if (/\b(top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country)|iphone|android|ipad|desktop|mobile|trend|week by week|over time|why|should|mean|means|explain|definition|which|who|when)\b/i.test(q)) return null;
   if (!ACCOUNT_WORDS.test(q) && !SCALAR_LEAD.test(q)) return null;
-  const metrics = metricsAsked(q).filter((k) => STAT_SPEC[k] || k === "cart_to_purchase");
+  let metrics = metricsAsked(q).filter((k) => STAT_SPEC[k] || k === "cart_to_purchase");
+  // "and for the whole account?": the metric of the last question carries over
+  const lastMetric = lastFrame?.slots?.metric ? canonicalMetric(lastFrame.slots.metric) : null;
+  if (!metrics.length && lastMetric && STAT_SPEC[lastMetric] && continuesLast(q)) metrics = [lastMetric];
   if (!metrics.length) return null;
   if (/\b(campaigns?|ad ?sets?|ads|creatives?)\b/i.test(q) && !ACCOUNT_WORDS.test(q)) return null;
   const d = datesFromText(q, today);
-  return { metrics: metrics.slice(0, 4), since: d?.since || null, until: d?.until || null, last_n_days: d ? null : periodFromText(q) };
+  const words = d ? null : periodFromText(q);
+  const carry = !d && !words && continuesLast(q) ? lastFrame?.slots : null;
+  return { metrics: metrics.slice(0, 4), since: d?.since || carry?.since || null, until: d?.until || carry?.until || null, last_n_days: d ? null : words || (carry && !carry.since ? carry.last_n_days || null : null) };
 }
 
 // ── a ranking inside a named scope ("Which creatives inside the LAL CBO 21 October campaign have the worst cart-to-purchase rate?") ──
@@ -297,6 +302,43 @@ export function rankCartCohorts(cohorts, account, { minCarts = 30, minShare = 0.
   const withRate = cohorts.filter((c) => c.carts > 0).map((c) => ({ ...c, rate_pct: Math.round((c.purchases / c.carts) * 1000) / 10, gap_pp: Math.round((c.purchases / c.carts - rate) * 1000) / 10, excess_abandoned: Math.round(c.carts * rate - c.purchases), carts_per_purchase: c.purchases > 0 ? Math.round((c.carts / c.purchases) * 10) / 10 : null }));
   const eligible = withRate.filter((c) => c.carts >= floor);
   return { account_rate_pct: Math.round(rate * 1000) / 10, ranked: eligible.sort((a, b) => b.excess_abandoned - a.excess_abandoned), small_left_out: withRate.length - eligible.length };
+}
+
+// ── context: does this question CONTINUE the last topic or SWITCH to another? Earlier context is carried only into a continuation. ──
+const LEVEL_WORDS = [["campaign", /\bcampaigns?\b/i], ["adset", /\bad ?sets?\b/i], ["ad", /\b(ads|creatives?)\b|\b(the|an?|which|each|every) ad\b/i]];
+const levelsNamed = (q) => LEVEL_WORDS.filter(([, re]) => re.test(q)).map(([l]) => l);
+/** True when the wording continues the last question ("and", "what about", "same", "that", "it", "compare"...). */
+export const continuesLast = (q) => CONTINUES.test(String(q || ""));
+/**
+ * How this question relates to the previous answer. -> { mode: "continue" | "switch" | "fresh", carry, shape, switched: [why], reason }
+ *  continue: it points at the last answer's items or continues its question, and names no different scope: everything is carried (items, level, metric, period, cut).
+ *  switch:   it names a different scope than the last answer (the whole account, another level, a named item that was not in it): items, level and cuts are NOT carried;
+ *            `shape` is true when it is still a continuation of the question's shape ("and for the whole account?"), so the metric and period are.
+ *  fresh:    it stands on its own: nothing is carried.
+ */
+export function contextShift(message, { lastFrame = null, lastEntities = null } = {}) {
+  const q = String(message || "");
+  const had = !!(lastFrame?.slots || lastEntities?.items?.length);
+  if (!had) return { mode: "fresh", carry: false, shape: false, switched: [], reason: "nothing earlier to carry" };
+  const strong = strongRefersBack(q);
+  const switched = [];
+  if (ACCOUNT_WORDS.test(q) && !strong) switched.push("the whole account");
+  const lastLevel = lastEntities?.level || lastFrame?.slots?.level || null;
+  const named = levelsNamed(q);
+  if (lastLevel && named.length && !named.includes(lastLevel) && !strong) switched.push(`${{ campaign: "campaigns", adset: "ad sets", ad: "ads" }[named[0]]} instead of ${{ campaign: "campaigns", adset: "ad sets", ad: "ads" }[lastLevel]}`);
+  const mentions = mentionsFromText(q);
+  if (mentions.length && lastEntities?.items?.length && mentions.some((m) => !lastEntities.items.some((i) => nameHas(i.name, m.text)))) switched.push("a different named item");
+  const cont = continuesLast(q); const pointer = refersBack(q);
+  if (switched.length) return { mode: "switch", carry: false, shape: cont, switched, reason: `names ${switched.join(" and ")}` };
+  if (pointer || cont) return { mode: "continue", carry: true, shape: true, switched: [], reason: pointer ? "points at the last answer" : "continues the last question" };
+  return { mode: "fresh", carry: false, shape: false, switched: [], reason: "stands on its own" };
+}
+/** The last frame without its scope (level, cut, name filter): what a scope switch may still carry (metric and period). */
+export function shapeOnly(frame) {
+  if (!frame?.slots) return null;
+  const { metric, last_n_days, since, until } = frame.slots;
+  const slots = Object.fromEntries(Object.entries({ metric, last_n_days, since, until }).filter(([, v]) => v));
+  return Object.keys(slots).length ? { intent: frame.intent, slots } : null;
 }
 
 // ── what metric is being asked about ─────────────────────────────────────────────────────────
