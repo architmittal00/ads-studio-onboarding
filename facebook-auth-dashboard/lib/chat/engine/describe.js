@@ -11,6 +11,7 @@ export function describe(name, a = {}) {
   switch (name) {
     case "compare_periods": return `Comparing ${span(a)} with the period before it${a.breakdown && a.breakdown !== "none" ? `, by ${words(a.breakdown)}` : ""} (${a.level || "campaign"}s)`;
     case "get_performance": return a.daily ? `Plotting the account day by day, ${span(a)}` : `Ranking ${a.level || "campaign"}s by ${words(a.sort_by || "spend")}, ${span(a)}${a.breakdown && a.breakdown !== "none" ? `, by ${words(a.breakdown)}` : ""}`;
+    case "get_account_metrics": return `Reading the account\'s own numbers, ${span(a)}`;
     case "rank_entities": return `Ranking the ${({ campaign: "campaigns", adset: "ad sets", ad: "ads" })[a.level] || "items"} inside the scope by ${words(a.metric)}, ${span(a)}`;
     case "get_cart_leak": return `Checking which cohorts add to cart but do not buy, ${span(a)}`;
     case "get_funnel": return `Walking the conversion funnel, ${span(a)}${a.split_by && a.split_by !== "none" ? `, split by ${a.split_by}` : ""}`;

@@ -63,3 +63,17 @@ export function bindFacts(text, facts) {
   const out = String(text || "").replace(/[{[]\s*(F\d+)\s*[}\]]/g, (m, id) => { if (byId.has(id)) { used.add(id); return byId.get(id); } unknown.push(id); return ""; });
   return { text: out.replace(/ {2,}/g, " ").replace(/ +([.,;:])/g, "$1"), used: [...used], unknown };
 }
+
+/** Facts of the account's own numbers for a period (the get_account_metrics result). */
+export function factsForAccount(r, currency) {
+  const c = collector();
+  if (!r) return c.list;
+  for (const m of r.metrics || []) {
+    const def = metricById(m.id) || { kind: "num", label: m.label };
+    c.add(`account ${def.label}, ${r.period.since} to ${r.period.until}`, m.now !== null ? fmt(def.kind, m.now, currency) : null);
+    c.add(`account ${def.label} in the period before (${r.previous_period.since} to ${r.previous_period.until})`, m.before !== null && m.before !== undefined ? fmt(def.kind, m.before, currency) : null);
+    c.add(`change in ${def.label}`, m.change_pct === null || m.change_pct === undefined ? null : signed(m.change_pct, "%"));
+  }
+  c.add("account spend in the period", r.spend ? fmt("money", r.spend, currency) : null);
+  return c.list;
+}

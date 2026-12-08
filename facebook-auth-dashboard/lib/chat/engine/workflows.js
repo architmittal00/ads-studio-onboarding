@@ -1,7 +1,7 @@
 import { addVisual, hostOf, runTool } from "../tools";
 import { GRID_METRICS, RANK_METRICS } from "../metrics";
 import { specFor } from "../skillspec";
-import { factsForDecision, factsForRanking } from "./facts";
+import { factsForAccount, factsForDecision, factsForRanking } from "./facts";
 import { DECISION_RULES, decideEntity, premiseCheck } from "./analyzers";
 import { dataTable, fmt } from "../visuals";
 import { fatigueMeters, scorecard, whatIfSlider } from "../widgets";
@@ -230,6 +230,20 @@ async function rankedScope(run, { emit }) {
   if (r && r.listed_items_cover_pct_of_scope_spend !== null && r.listed_items_cover_pct_of_scope_spend !== undefined && r.listed_items_cover_pct_of_scope_spend < 90) run.gaps.push(`The ${rank.level}s Meta lists for this scope cover only ${r.listed_items_cover_pct_of_scope_spend}% of its spend (the rest belongs to items Meta no longer reports at this level), so this ranking describes that part only.`);
   if (r) run.computed.ranking = { level: rank.level, metric: rank.metric, order: rank.order, baseline_for_whole_scope: r.baseline, volume_rule: r.floor, items_in_scope: r.rows_in_scope, items_left_out_for_low_volume: r.left_out_small, period: r.period };
   run.notes.push(`The question is about the ${{ ad: "ads", adset: "ad sets", campaign: "campaigns" }[rank.level]} INSIDE ${scope.name} (a ${scope.level === "adset" ? "ad set" : scope.level}), ranked by ${rank.metric.replace(/_/g, " ")} (${rank.order === "asc" ? "lowest first" : "highest first"}). The ranked list and its numbers are in the data (ranked, with the whole-scope baseline). Do NOT write a table: the table and chart are drawn from the data. Name the first few items with their value against the baseline, say which rule left small items out, and never describe anything outside this scope.`);
+  emit(2);
+}
+
+// ── the account's own number(s) for a period (skill: account metrics) ─────────────────────────────────────────────────────────
+async function accountMetrics(run, { emit }) {
+  const s = run.slots;
+  const args = { metrics: s.metrics, ...(s.since ? { since: s.since, until: s.until } : { last_n_days: s.last_n_days || 7 }) };
+  const r = await call(run, "The account's numbers for the period", "get_account_metrics", args);
+  emit(0); emit(1);
+  if (r) {
+    run.computed.account = { period: r.period, previous_period: r.previous_period, metrics: r.metrics };
+    run.facts = factsForAccount(r, run.ctx.currency);
+  }
+  run.notes.push("The question asks for the ACCOUNT's own number(s). Answer with each asked metric's value for the period and how it moved against the period before; do not list or rank campaigns, ad sets or ads.");
   emit(2);
 }
 
@@ -581,6 +595,7 @@ async function explain(run, { emit }) { emit(0); run.noData = true; }
 export const WORKFLOWS = {
   site_audit: { plan: ["Find the website to review", "Screenshot the page on phone and desktop", "Review it like a conversion specialist", "Check how its traffic behaves", "Write the audit"], run: siteAudit },
   ranked_scope: { plan: specFor("ranked_scope").plan, run: rankedScope },
+  account_metrics: { plan: specFor("account_metrics").plan, run: accountMetrics },
   entity_decision: { plan: specFor("entity_decision").plan, run: entityDecision },
   entity_followup: { plan: ["Find the items you mean", "Look up where they sit and how they are doing", "Write the answer"], run: entityFollowup },
   lifecycle: { plan: ["List what was launched in the window", "Read the edits people made", "Line launches up with who made them", "Write the answer"], run: lifecycle },

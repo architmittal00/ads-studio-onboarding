@@ -65,7 +65,16 @@ function statFor(intent, run, cur) {
   const one = (name) => res(name)[0];
   const small = [];
   let main = null;
-  if (intent === "ranked_scope") {
+  if (intent === "account_metrics") {
+    const r = one("get_account_metrics");
+    const have = (r?.metrics || []).filter((m) => m.now !== null);
+    const good = (m) => (m.change_pct === null || m.change_pct === undefined ? null : STAT_SPEC[m.id]?.dir === -1 ? m.change_pct < 0 : STAT_SPEC[m.id]?.dir === 1 ? m.change_pct > 0 : null);
+    if (have[0]) {
+      const m = have[0];
+      main = { label: LABEL[m.id] || m.label, value: fmt(FMT[m.id] || "num", m.now, cur), delta: m.change_pct, good: good(m), sub: m.before !== null && m.before !== undefined ? `from ${fmt(FMT[m.id] || "num", m.before, cur)}, whole account` : "whole account" };
+      for (const x of have.slice(1, 3)) small.push({ label: LABEL[x.id] || x.label, value: fmt(FMT[x.id] || "num", x.now, cur), delta: x.change_pct, good: good(x) });
+    }
+  } else if (intent === "ranked_scope") {
     const r = one("rank_entities");
     const top = r?.ranked?.[0];
     if (top) {

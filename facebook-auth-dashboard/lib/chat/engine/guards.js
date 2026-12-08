@@ -6,7 +6,7 @@ import { RANK_METRICS, metricById, ASK_PATTERNS, BREAKDOWN_METRICS, CART_LEAK_RE
 
 // ── questions about WHEN or BY WHOM something happened (launched, created, paused, edited) need dates and events, not performance numbers ──
 export const EVENT_Q = /\b(when|what date|launch(ed|es|ing)?|created?|set up|started|paused?|turned (it )?(off|on)|switched (it )?(off|on)|edited|changed|who (made|did|changed|paused|edited|created|launched|turned))\b/i;
-const EVENT_EXEMPT = new Set(["site_audit", "explain_concept", "what_if", "lifecycle", "delivery_check", "why_changed", "save_context", "entity_decision", "entity_followup", "ranked_scope"]);
+const EVENT_EXEMPT = new Set(["site_audit", "explain_concept", "what_if", "lifecycle", "delivery_check", "why_changed", "save_context", "entity_decision", "entity_followup", "ranked_scope", "account_metrics"]);
 /** Entities (ad sets, campaigns, ads) created inside a window of dates, newest first. Each needs `created` as YYYY-MM-DD. */
 export function createdIn(items, since, until) {
   return items.filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(String(e.created || "")) && (!since || e.created >= since) && (!until || e.created <= until)).sort((a, b) => String(b.created).localeCompare(String(a.created)));
@@ -175,6 +175,42 @@ export function periodFromText(question) {
   if (/\b(?:last|past|previous) month\b/i.test(q)) return 30;
   if (/\byesterday\b/i.test(q)) return 1;
   return null;
+}
+
+// ── a plain number for the account ("What is the account-level blended cost per purchase and ROAS for 1-7 Dec 2026?", "What was my ROAS last week?") ──
+const MONTH_NUM = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+const iso = (y, m, d) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+const monthOf = (w) => MONTH_NUM[String(w).toLowerCase().slice(0, 4) === "sept" ? "sept" : String(w).toLowerCase().slice(0, 3)];
+/** A date range written in the question ("1-7 Dec 2026", "1 Dec to 7 Dec", "from 24 Nov until 7 Dec"). Year defaults to the year of `today`. -> { since, until } | null */
+export function datesFromText(question, today) {
+  const q = String(question || "");
+  const year = Number(String(today || "").slice(0, 4)) || new Date().getUTCFullYear();
+  const mon = "(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*";
+  let m = q.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:-|–|—|to|until|till|through)\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s+${mon}\\.?(?:,?\\s+(\\d{4}))?`, "i"));
+  if (m) { const mm = monthOf(m[3]); const y = Number(m[4]) || year; return valid(iso(y, mm, m[1]), iso(y, mm, m[2])); }
+  m = q.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${mon}\\.?(?:,?\\s+(\\d{4}))?\\s*(?:-|–|—|to|until|till|through)\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s+${mon}\\.?(?:,?\\s+(\\d{4}))?`, "i"));
+  if (m) { const y2 = Number(m[6]) || year; const y1 = Number(m[3]) || y2; return valid(iso(y1, monthOf(m[2]), m[1]), iso(y2, monthOf(m[5]), m[4])); }
+  return null;
+}
+const valid = (a, b) => (/^\d{4}-\d{2}-\d{2}$/.test(a) && /^\d{4}-\d{2}-\d{2}$/.test(b) && !Number.isNaN(Date.parse(a)) && !Number.isNaN(Date.parse(b)) && a <= b ? { since: a, until: b } : null);
+
+const ACCOUNT_WORDS = /\b(account[- ]level|whole account|entire account|overall|blended|in total|total|across (the|my|our) account|for (the|my|our) account|my account|the account)\b/i;
+const SCALAR_LEAD = /^\s*(what|how much|how many|show me|tell me|give me|what's|whats)\b/i;
+const NOT_SCALAR = /\b(campaigns?|ad ?sets?|ads|creatives?|top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country|hour|day|week|month)|trend|week by week|over time|why|should|compare|vs|versus|mean|means|meaning|explain|definition|stand for|how (do|does|to|should)|which|who|when)\b/i;
+/**
+ * A question that wants the account's own number(s) for a period, with no ranking, cut, trend, reason or explanation in it.
+ * -> { metrics: [ids], since, until, last_n_days } | null. since/until come from dates written in the question, last_n_days from its words.
+ */
+export function accountScalarFrame(question, today) {
+  const q = String(question || "");
+  if (NOT_SCALAR.test(q) && !ACCOUNT_WORDS.test(q)) return null;
+  if (/\b(top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country)|trend|week by week|over time|why|should|compare|vs|versus|mean|means|explain|definition|which|who|when)\b/i.test(q)) return null;
+  if (!ACCOUNT_WORDS.test(q) && !SCALAR_LEAD.test(q)) return null;
+  const metrics = metricsAsked(q).filter((k) => STAT_SPEC[k] || k === "cart_to_purchase");
+  if (!metrics.length) return null;
+  if (/\b(campaigns?|ad ?sets?|ads|creatives?)\b/i.test(q) && !ACCOUNT_WORDS.test(q)) return null;
+  const d = datesFromText(q, today);
+  return { metrics: metrics.slice(0, 4), since: d?.since || null, until: d?.until || null, last_n_days: d ? null : periodFromText(q) };
 }
 
 // ── a ranking inside a named scope ("Which creatives inside the LAL CBO 21 October campaign have the worst cart-to-purchase rate?") ──
