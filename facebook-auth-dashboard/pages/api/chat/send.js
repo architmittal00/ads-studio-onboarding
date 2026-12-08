@@ -1,4 +1,5 @@
 import { getServerSession } from "next-auth/next";
+import { saveTrace } from "@/lib/chat/traces";
 import { authOptions } from "../auth/[...nextauth]";
 import { Cancelled } from "@/lib/chat/llm";
 import { runChatTurn } from "@/lib/chat/engine";
@@ -88,6 +89,7 @@ export default async function handler(req, res) {
     const usedModel = out.stopped === "backup-model" ? FALLBACK_MODEL.id : CHAT_MODEL.id;
     const meta = { trace: out.trace, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, ms: out.ms, model: usedModel, stopped: out.stopped || undefined, failed: out.failed || undefined, debug: out.debug, blocks: out.blocks, followups: out.followups, skills: out.skills, refused: out.refused || undefined, memo: out.memo || undefined, intent: out.intent, pending: out.pending || undefined, entities: out.entities || undefined, frame: out.frame || undefined, checks: out.checks, timings: out.timings };
     const saved = await addMessage(thread.id, "assistant", out.answer, meta);
+    if (out.capture) await saveTrace({ email, accountId: thread.accountId, threadId: thread.id, messageId: saved?.id, capture: out.capture });
     await recordSpend(email, thread.id, CHAT_MODEL.id, usage);
     finalStatus = "done";
     send({ type: "done", message: { id: saved?.id, role: "assistant", content: out.answer, meta: clientMeta(meta), createdAt: saved?.createdAt }, allowance: publicAllowance(await getAllowance(email)) });

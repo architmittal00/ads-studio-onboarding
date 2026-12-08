@@ -1,5 +1,8 @@
 import { cleanDo, entityRegistry, resolveId, specFromModel } from "./actions";
-import { CART_LEAK_Q, nameHas, rankCartCohorts, EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
+import { ASK_PATTERNS, BREAKDOWN_METRICS, GRID_METRICS, LOOKUP_METRICS, STAT_SPEC, TREND_METRICS, WHY_METRICS } from "./metrics";
+import GOLDEN from "./golden";
+import { checkReplay, replayCapture } from "./replay";
+import { CART_LEAK_Q, draftTalk, nameHas, rankCartCohorts, EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
 import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric } from "./engine/understand";
 import { buildGist } from "./engine/gist";
@@ -120,14 +123,43 @@ export const CHECKS = [
   { name: "words typed with spaces match a name written with underscores", run: () => (nameHas("SR1201_StudioBagru_Apparel_2026_Sales_AO_India_CPP_Interest_ABO_3_NOV_2026", "Interest ABO 3 NOV") ? null : "no match") },
   { name: "a word that is not in the name does not match", run: () => (nameHas("SR1201_StudioBagru_Interest_ABO_3_NOV_2026", "Interest CBO 3 NOV") || nameHas("AAA | june 26", "july") ? "matched" : null) },
   { name: "an empty filter matches everything", run: () => (nameHas("anything", "") && nameHas("anything", undefined) ? null : "no match") },
+  // ── the metric registry replaced six hand-kept lists: these are the lists as they were, so a metric edit never silently changes a ranking, a breakdown or a card ──
+  { name: "registry: lookup metrics are the ten ranking metrics", run: () => (bag([...LOOKUP_METRICS].sort()) === bag(["spend", "roas", "purchases", "cost_per_purchase", "ctr", "cpm", "revenue", "frequency", "impressions", "reach"].sort()) ? null : bag(LOOKUP_METRICS)) },
+  { name: "registry: breakdown, trend, grid and why lists are unchanged", run: () => {
+    const same = (a, b) => bag([...a].sort()) === bag([...b].sort());
+    if (!same(BREAKDOWN_METRICS, ["ctr", "cpm", "roas", "spend", "purchases", "cost_per_purchase"])) return `breakdown ${bag(BREAKDOWN_METRICS)}`;
+    if (!same(TREND_METRICS, ["roas", "aov", "ctr", "cpm", "cost_per_purchase", "spend", "purchases"])) return `trend ${bag(TREND_METRICS)}`;
+    if (!same(GRID_METRICS, ["purchases", "roas", "ctr", "cpm", "cost_per_purchase", "spend"])) return `grid ${bag(GRID_METRICS)}`;
+    if (!same(WHY_METRICS, ["roas", "cpa", "spend", "revenue", "purchases", "cvr", "aov", "ctr", "cpm", "cost_per_purchase"])) return `why ${bag(WHY_METRICS)}`;
+    return null;
+  } },
+  { name: "registry: headline card metrics and their labels are unchanged", run: () => {
+    const want = { roas: "ROAS", cost_per_purchase: "Cost per purchase", ctr: "CTR", cpm: "CPM", aov: "AOV", spend: "Spend", purchases: "Purchases", revenue: "Revenue", frequency: "Frequency", impressions: "Impressions", reach: "People reached" };
+    const got = Object.fromEntries(Object.entries(STAT_SPEC).map(([k, v]) => [k, v.label]));
+    return bag(Object.entries(got).sort()) === bag(Object.entries(want).sort()) ? null : bag(got);
+  } },
+  { name: "registry: every ask pattern is a metric id with a regex and none is repeated", run: () => { const ids = ASK_PATTERNS.map(([k]) => k); return ids.length === new Set(ids).size && ASK_PATTERNS.every(([, re]) => re instanceof RegExp) ? null : bag(ids); } },
+  // ── draft talk in an answer ("Wait — I need to correct the framing…") was shown to the reader ──
+  { name: "writer self-corrections are detected", run: () => (draftTalk("The table is ranked.\n\nWait — I need to correct the framing. Let me re-rank properly.") && draftTalk("Actually, the table shows the best converters.") ? null : "not detected") },
+  { name: "ordinary sentences are not draft talk", run: () => (draftTalk("Spend actually rose 12% while ROAS fell. We waited a week before the change.") === null && draftTalk("Let me know if you want the ad level.") === null ? null : "flagged wrongly") },
 ];
 
+/** Golden answers (recorded real runs): each is replayed through today's display code. A knownFailing case must still fail; when it passes, the flag is stale. */
+function goldenChecks() {
+  return GOLDEN.map((g) => ({ name: `golden: ${g.name}`, run: () => {
+    const problems = checkReplay(replayCapture(g.capture), g.expect);
+    if (g.knownFailing) return problems.length ? null : `now passes: remove knownFailing (${g.knownFailing})`;
+    return problems.length ? problems.join("; ") : null;
+  } }));
+}
+
 export function runChecks() {
+  const all = [...CHECKS, ...goldenChecks()];
   const failures = [];
-  for (const c of CHECKS) {
+  for (const c of all) {
     let problem = null;
     try { problem = c.run(); } catch (e) { problem = `threw: ${String(e?.message || e).slice(0, 160)}`; }
     if (problem) failures.push({ check: c.name, problem });
   }
-  return { passed: CHECKS.length - failures.length, total: CHECKS.length, failures };
+  return { passed: all.length - failures.length, total: all.length, failures };
 }

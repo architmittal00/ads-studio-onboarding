@@ -2,6 +2,7 @@ import { Cancelled, chatJson } from "../llm";
 import { CHAT_MODEL } from "../models";
 import { FACT_KEY_IDS } from "../accountContext";
 import { lookupFromText, metricsAsked, routeOverride } from "./guards";
+import { BREAKDOWN_METRICS, LOOKUP_METRICS, TREND_METRICS, WHY_METRICS } from "../metrics";
 
 // Step 1 of a turn: what does the person want, and what are the exact inputs? One small, closed-form classification (open-weight model)
 // instead of letting a model improvise a whole investigation. The intent picks a coded workflow (workflows.js).
@@ -24,7 +25,7 @@ export const INTENTS = {
   explore: "any other question about the numbers of their ads, including unusual combinations (a metric x a segment x a time step x a level x a name filter, e.g. \"CTR by age week by week\", \"best AOV among ads with Khushi in the name\", \"purchases by region\") and anything that does not fit the above",
 };
 
-const METRICS = ["roas", "cpa", "spend", "revenue", "purchases", "cvr", "aov", "ctr", "cpm"];
+const METRICS = WHY_METRICS;
 const AFFIRM = /^\s*(yes|yep|yeah|yup|ok|okay|sure|go ahead|do it|please do|haan|ha|correct|right|that'?s right|confirmed?)\b/i;
 
 const PROMPT = (today) => `You turn one message from a marketer, written inside their ads tool, into a structured request. Today is ${today}.
@@ -55,7 +56,6 @@ If a previous question of ours is pending and this message answers it (a value, 
 Reply with ONE JSON object and nothing else:
 {"off_topic": false, "intent": "...", "slots": {}, "events": [], "facts": []}`;
 
-const LOOKUP_METRICS = ["spend", "roas", "purchases", "cost_per_purchase", "ctr", "cpm", "revenue", "frequency", "impressions", "reach"];
 /** The words of the question win over the model's slot: a ranking by reach must not silently become a ranking by spend. */
 export function fixLookupMetric(message, slots) {
   const asked = metricsAsked(message);
@@ -76,13 +76,13 @@ export function cleanSlots(intent, raw = {}) {
   if (intent === "lifecycle") return { level: oneOf(s.level, ["campaign", "adset", "ad"]) || "adset", ...base, since: isoDate(s.since), until: isoDate(s.until), name_contains: typeof s.name_contains === "string" && s.name_contains.trim() ? s.name_contains.trim().slice(0, 80) : null };
   if (intent === "delivery_check") return { ...base, since: isoDate(s.since), until: isoDate(s.until) };
   if (intent === "why_changed") return { metric: oneOf(String(s.metric || "").toLowerCase(), METRICS) || "roas", ...base, since: isoDate(s.since), until: isoDate(s.until) };
-  if (intent === "performance_lookup") return { level: oneOf(s.level, ["campaign", "adset", "ad"]) || "campaign", metric: oneOf(s.metric, ["spend", "roas", "purchases", "cost_per_purchase", "ctr", "cpm", "revenue", "frequency", "impressions", "reach"]) || "spend", order: s.order === "bottom" ? "bottom" : "top", top_n: clampInt(s.top_n, 1, 15) || 5, ...base, breakdown: oneOf(s.breakdown, ["none", "platform_placement", "age_gender", "region", "impression_device"]) || "none" };
+  if (intent === "performance_lookup") return { level: oneOf(s.level, ["campaign", "adset", "ad"]) || "campaign", metric: oneOf(s.metric, LOOKUP_METRICS) || "spend", order: s.order === "bottom" ? "bottom" : "top", top_n: clampInt(s.top_n, 1, 15) || 5, ...base, breakdown: oneOf(s.breakdown, ["none", "platform_placement", "age_gender", "region", "impression_device"]) || "none" };
   if (intent === "breakdown_analysis") {
     const dims = (Array.isArray(s.dimensions) ? s.dimensions : [s.dimension]).map((d) => String(d || "").toLowerCase()).filter((d) => ["device", "age", "gender", "placement", "region", "country"].includes(d));
-    return { metric: oneOf(s.metric, ["ctr", "cpm", "roas", "spend", "purchases", "cost_per_purchase"]) || "ctr", dimensions: [...new Set(dims)].slice(0, 2).length ? [...new Set(dims)].slice(0, 2) : ["device"], ...base, since: isoDate(s.since), until: isoDate(s.until), compare: s.compare !== false };
+    return { metric: oneOf(s.metric, BREAKDOWN_METRICS) || "ctr", dimensions: [...new Set(dims)].slice(0, 2).length ? [...new Set(dims)].slice(0, 2) : ["device"], ...base, since: isoDate(s.since), until: isoDate(s.until), compare: s.compare !== false };
   }
   if (intent === "segment_trend") {
-    const metrics = (Array.isArray(s.metrics) ? s.metrics : [s.metric]).map((m) => String(m || "").toLowerCase()).filter((m) => ["roas", "aov", "ctr", "cpm", "cost_per_purchase", "spend", "purchases"].includes(m));
+    const metrics = (Array.isArray(s.metrics) ? s.metrics : [s.metric]).map((m) => String(m || "").toLowerCase()).filter((m) => TREND_METRICS.includes(m));
     const dim = String(s.dimension || "").toLowerCase();
     return { metrics: [...new Set(metrics)].slice(0, 3), dimension: ["device", "age", "gender", "placement", "country", "none"].includes(dim) ? dim : "device", segments: (Array.isArray(s.segments) ? s.segments : []).map((x) => String(x).slice(0, 40)).filter(Boolean).slice(0, 4), ...base, bucket: s.bucket === "day" ? "day" : s.bucket === "week" ? "week" : null };
   }

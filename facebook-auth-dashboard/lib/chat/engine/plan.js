@@ -1,4 +1,5 @@
 import { Cancelled, chatJson } from "../llm";
+import { GRID_METRICS } from "../metrics";
 import { CHAT_MODEL } from "../models";
 import { DIMENSIONS, INCREMENTS, LEVELS, METRIC_HELP, validateSpec } from "../query";
 
@@ -46,7 +47,7 @@ const timeOf = (t, dflt) => {
   return { last_n_days: Math.min(Math.max(Math.round(Number(x.last_n_days)) || dflt, 3), 90) };
 };
 const DAILY_OK = ["impressions", "frequency", "cpm", "spend", "roas", "purchases", "ctr"];
-const HEAT_OK = ["purchases", "roas", "ctr", "cpm", "cost_per_purchase", "spend"];
+const HEAT_OK = GRID_METRICS;
 /** The planner's optional modules, cleaned to a closed set with safe values (anything else is dropped). */
 export function sanitizeModules(list) {
   const out = [];

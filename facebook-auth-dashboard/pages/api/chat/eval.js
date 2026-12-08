@@ -5,6 +5,8 @@ import { planQueries } from "@/lib/chat/engine/plan";
 import { understand } from "@/lib/chat/engine/understand";
 import { ON_TOPIC } from "@/lib/chat/router";
 import { runChecks } from "@/lib/chat/checks";
+import { getTrace, listTraces } from "@/lib/chat/traces";
+import { replayCapture } from "@/lib/chat/replay";
 
 // GET -> runs the understanding step over the fixed question set and reports what it got wrong. Owner only (CHAT_EVAL_EMAILS, default
 // the project owner). No workflows run and no account data is read: it costs a fraction of a cent.
@@ -15,6 +17,13 @@ export default async function handler(req, res) {
   if (!email || !allowed.includes(email)) return res.status(403).json({ error: "Not allowed" });
   // ?checks=1: the regression checks built from real failed answers (code only: no model, no Meta, free)
   if (req.query.checks) return res.status(200).json(runChecks());
+  // ?traces=1 lists recorded answers; ?trace=<id> exports one (the capture to save as a golden fixture); ?trace=<id>&replay=1 re-runs today's display code over it
+  if (req.query.traces) return res.status(200).json({ traces: await listTraces(Math.min(Number(req.query.limit) || 40, 100)) });
+  if (req.query.trace) {
+    const t = await getTrace(String(req.query.trace));
+    if (!t) return res.status(404).json({ error: "No such trace" });
+    return res.status(200).json(req.query.replay ? { id: t.id, question: t.question, replay: replayCapture(t.capture) } : t);
+  }
   if (!process.env.OPENROUTER_API_KEY) return res.status(503).json({ error: "OPENROUTER_API_KEY is not set" });
   const today = new Date().toISOString().slice(0, 10);
   if (req.query.planner) {
