@@ -1,6 +1,7 @@
 import { addVisual, hostOf, runTool } from "../tools";
 import { dataTable } from "../visuals";
 import { fatigueMeters, scorecard, whatIfSlider } from "../widgets";
+import { detectBreak } from "../visuals";
 import { Cancelled } from "../llm";
 import { describe } from "./describe";
 import { planQueries } from "./plan";
@@ -93,16 +94,29 @@ async function siteAudit(run, { emit }) {
   run.brief = "site_audit";
 }
 
+/** What the change log covered, for the writer: so "nothing changed on that date" is only said when the window really included it. */
+function noteChanges(run, ch) {
+  const c = ch?.coverage;
+  if (!c) return;
+  run.computed.change_log_coverage = { window: `${c.since} to ${c.until}`, edits_by_people: c.edits_by_people, edits_per_day: c.edits_per_day, automatic_meta_events_not_listed: c.automatic_meta_events_not_listed, list_was_cut: c.cut };
+  if (c.cut) run.gaps.push(`The change log had ${c.edits_by_people} edits in this window and only the latest ${c.listed} are listed.`);
+  run.notes.push(`Change log: covers ${c.since} to ${c.until}. ${c.edits_by_people} edits by people (per day: ${JSON.stringify(c.edits_per_day)}) and ${c.automatic_meta_events_not_listed} automatic Meta events (ads delivered, review results) that are not edits and are not listed. Say a change did NOT happen only if its date lies inside this window and no edit appears for it.`);
+}
+
 // ── why did a metric change ──────────────────────────────────────────────────────────────────────────────────────────────────────
 async function whyChanged(run, { emit }) {
   const p = period(run.slots, 7);
   const stated = [...run.events, ...run.facts.filter((f) => f.key === "site_change" && f.eventDate).map((f) => ({ date: f.eventDate, text: f.value }))].map((e) => ({ date: e.date, label: e.text.slice(0, 40) }));
   const wide = p.wide || { since: p.wideSince, until: p.wideUntil };
   // The change history first: edits made in the account are drawn on the trend next to the dates the person gave.
-  const changes = await call(run, "Changes made in the account", "get_changes", { last_n_days: Math.min(Math.max(p.days * 2, 7), 30), limit: 40 });
+  const yest = addDays(run.ctx.today, -1);
+  const win = p.cmp.since ? { since: p.wideSince, until: p.wideUntil } : { since: addDays(yest, -(Math.min(p.days * 2, 60) - 1)), until: yest };
+  const changes = await call(run, "Changes made in the account", "get_changes", { ...win, limit: 60 });
+  noteChanges(run, changes);
   const byDay = new Map();
   for (const e of changes?.events || []) { const d = String(e.when || "").slice(0, 10); if (/^\d{4}-\d{2}-\d{2}$/.test(d) && !byDay.has(d)) byDay.set(d, `${e.what || "Change"}${e.on ? `: ${String(e.on).replace(/^(CAMPAIGN|ADSET|AD) /i, "").slice(0, 26)}` : ""}`); }
-  const editMarks = [...byDay.entries()].slice(0, 4).map(([date, label]) => ({ date, label }));
+  const perDay = changes?.coverage?.edits_per_day || {};
+  const editMarks = [...byDay.entries()].sort((x, y) => (perDay[y[0]] || 0) - (perDay[x[0]] || 0) || x[0].localeCompare(y[0])).slice(0, 4).map(([date, label]) => ({ date, label })).sort((x, y) => x.date.localeCompare(y.date));
   const marks = [...stated, ...editMarks].slice(0, 8);
   const [cmp] = await Promise.all([
     call(run, "Compare the two periods (account, by campaign)", "compare_periods", { level: "campaign", ...p.cmp, top_n: 10 }),
@@ -131,6 +145,37 @@ async function whyChanged(run, { emit }) {
   await Promise.all(drill);
   emit(2); emit(3);
   if (stated.length) run.notes.push(`Changes the person told us about: ${stated.map((m) => `${m.date} ${m.label}`).join("; ")}.`);
+}
+
+// ── did delivery or frequency change ─────────────────────────────────────────────────────
+async function deliveryCheck(run, { emit }) {
+  const s = run.slots;
+  const yest = addDays(run.ctx.today, -1);
+  let since = s.since; let until = s.until && s.since && s.until >= s.since ? s.until : yest;
+  if (since && since > yest) since = null;
+  if (since && daysBetween(since, until) < 3) { run.notes.push(`Only ${daysBetween(since, until)} day(s) have passed since ${since}, so the comparison uses the 7 days ending ${until}.`); since = addDays(until, -6); }
+  const n = s.last_n_days || 14;
+  const cmp = since ? { since, until } : { last_n_days: n };
+  const len = since ? daysBetween(since, until) : n;
+  const wide = { since: addDays(since || addDays(yest, -(n - 1)), -Math.min(Math.max(len, 7), 28)), until };
+  const wideEnd = since ? until : yest;
+  const marks = since && s.since ? [{ date: s.since, label: "The date you named" }] : [];
+  const [campaigns, , daily, changes] = await Promise.all([
+    call(run, "Delivery by campaign, now vs before", "compare_periods", { level: "campaign", ...cmp, top_n: 10, focus: "delivery" }),
+    call(run, "Delivery by ad set, now vs before", "compare_periods", { level: "adset", ...cmp, top_n: 8, focus: "delivery" }, { quiet: true }),
+    call(run, "Impressions and frequency day by day", "get_performance", { level: "account", daily: true, ...wide, until: wideEnd, daily_metrics: ["impressions", "frequency", "cpm", "spend"], mark_dates: marks }),
+    call(run, "Edits made in the account", "get_changes", { since: wide.since, until: wideEnd, limit: 60 }),
+  ]);
+  emit(0); emit(1); emit(2);
+  noteChanges(run, changes);
+  local(run, "Finding the day delivery and frequency shifted");
+  const series = daily?.daily || [];
+  const brkOf = (k) => { const b = detectBreak(series.map((x) => Number(x[k]))); return b ? { date: series[b.index]?.date, change_pct: b.effectPct } : null; };
+  run.computed.shift_days = { impressions: brkOf("impressions"), frequency_daily: brkOf("frequency"), cpm: brkOf("cpm"), spend: brkOf("spend") };
+  const c = campaigns;
+  if (c?.account_a) run.computed.account_delivery = { now: { impressions: c.account_a.impressions, reach: c.account_a.reach, frequency: c.account_a.frequency, cpm: c.account_a.cpm, spend: c.account_a.spend }, before: { impressions: c.account_b.impressions, reach: c.account_b.reach, frequency: c.account_b.frequency, cpm: c.account_b.cpm, spend: c.account_b.spend }, pct_change: { impressions: c.account_pct_change_a_vs_b.impressions, reach: c.account_pct_change_a_vs_b.reach, frequency: c.account_pct_change_a_vs_b.frequency, cpm: c.account_pct_change_a_vs_b.cpm, spend: c.account_pct_change_a_vs_b.spend } };
+  run.notes.push("Learning-phase and delivery-status history are not available here: delivery is judged from impressions, people reached, frequency, CPM and spend. Frequency at account level is impressions per person over the whole period; the daily series shows each day's own frequency.");
+  emit(3);
 }
 
 // ── account health ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -358,6 +403,7 @@ async function explain(run, { emit }) { emit(0); run.noData = true; }
 
 export const WORKFLOWS = {
   site_audit: { plan: ["Find the website to review", "Screenshot the page on phone and desktop", "Review it like a conversion specialist", "Check how its traffic behaves", "Write the audit"], run: siteAudit },
+  delivery_check: { plan: ["Compare delivery now vs before", "Split it by campaign and ad set", "Plot impressions and frequency day by day", "Check the edits people made", "Write the answer"], run: deliveryCheck },
   why_changed: { plan: ["Compare the two periods and split the change", "Plot it day by day with your changes", "Find where it came from", "Check the account's change history", "Write the explanation"], run: whyChanged },
   account_health: { plan: ["Compare this period with the one before", "Rank campaigns by spend and return", "Walk the funnel", "Look for creative fatigue", "Write the review"], run: accountHealth },
   funnel_diagnosis: { plan: ["Walk the funnel now vs before, by device", "Split the funnel by campaign", "Rank the leaks", "Write the diagnosis"], run: funnel },

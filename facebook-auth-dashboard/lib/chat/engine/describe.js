@@ -17,7 +17,7 @@ export function describe(name, a = {}) {
     case "query_insights": { const t = a.time || {}; const where = t.since && t.until ? `${day(t.since)}–${day(t.until)}` : `the last ${t.last_n_days || 7} days`; return `Querying ${(a.metrics || []).map(words).join(", ")} at ${a.level || "account"} level${a.breakdown && a.breakdown !== "none" ? `, by ${words(a.breakdown)}` : ""}, ${where}${t.increment && t.increment !== "none" ? `, ${t.increment} by ${t.increment}` : ""}${a.compare_previous ? ", against the period before" : ""}`; }
     case "get_heatmap": return `Filling a ${a.kind === "age_gender" ? "age by gender" : a.kind === "weekday_week" ? "weekday by week" : "day by hour"} grid of ${words(a.metric || "purchases")}, ${span(a)}`;
     case "get_creatives": return `Pulling your ads with their pictures, ranked by ${words(a.sort_by || "spend")}, ${span(a)}`;
-    case "get_changes": return `Reading the account's change history (last ${a.last_n_days || 7} days)`;
+    case "get_changes": return `Reading the edits people made in the account, ${a.since && a.until ? `${day(a.since)}–${day(a.until)}` : `last ${a.last_n_days || 7} days`}`;
     case "get_landing_pages": return "Finding the pages your ads send traffic to";
     case "read_landing_page": return `Reading the text of ${hostOf(a.url) || "the page"}`;
     case "review_page_visually": return `Opening ${hostOf(a.url) || "the page"}, taking phone and desktop screenshots and reviewing them`;

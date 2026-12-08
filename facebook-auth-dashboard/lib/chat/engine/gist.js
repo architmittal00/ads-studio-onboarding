@@ -12,6 +12,7 @@ const short = (s, n = 30) => (String(s).length > n ? `${String(s).slice(0, n - 1
 
 // which widgets carry the story, per kind of question (first of each type, in the order the data arrived)
 const PICKS = {
+  delivery_check: ["kpis", "trend", "movers", "table"],
   why_changed: ["waterfall", "trend", "movers"],
   account_health: ["scorecard", "kpis", "quadrant", "fatigue"],
   funnel_diagnosis: ["funnel", "table"],
@@ -44,7 +45,15 @@ function statFor(intent, run, cur) {
   const one = (name) => res(name)[0];
   const small = [];
   let main = null;
-  if (intent === "why_changed" || intent === "account_health") {
+  if (intent === "delivery_check") {
+    const c = res("compare_periods").find((d) => d?.account_a);
+    if (c) {
+      const a = c.account_a; const pc = c.account_pct_change_a_vs_b || {};
+      main = { label: "Frequency", value: fmt("num", a.frequency), delta: pc.frequency, good: pc.frequency === null || pc.frequency === undefined ? null : pc.frequency < 0, sub: `from ${fmt("num", c.account_b.frequency)}` };
+      small.push({ label: "Impressions", value: fmt("num", a.impressions), delta: pc.impressions, good: null });
+      small.push({ label: "CPM", value: fmt("money", a.cpm, cur), delta: pc.cpm, good: pc.cpm === null || pc.cpm === undefined ? null : pc.cpm < 0 });
+    }
+  } else if (intent === "why_changed" || intent === "account_health") {
     const c = one("compare_periods");
     if (c?.account_a && c?.account_b) {
       const d = c.account_pct_change_a_vs_b?.roas;

@@ -22,9 +22,15 @@ const KPI_SPEC = {
   cost_per_purchase: ["Cost per purchase", "money", true], aov: ["AOV", "money", false], cpm: ["CPM", "money", true], ctr: ["CTR", "pct", false], cvr: ["Click → purchase", "pct", false],
 };
 
+// Tiles for "did delivery change": how much was shown, to how many people, how often, at what price. More repeats per person reads as worse.
+export const DELIVERY_KPI = {
+  impressions: ["Impressions", "num", false], reach: ["People reached", "num", false], frequency: ["Frequency", "num", true],
+  cpm: ["CPM", "money", true], spend: ["Spend", "money", false], ctr: ["CTR", "pct", false],
+};
+
 /** Two-period headline tiles. Colour follows what is good (a lower cost per purchase is green). */
-export function kpiCompare(title, a, b, currency, labels = ["This period", "Previous"]) {
-  const items = Object.entries(KPI_SPEC).map(([key, [label, kind, lowerBetter]]) => {
+export function kpiCompare(title, a, b, currency, labels = ["This period", "Previous"], spec = KPI_SPEC) {
+  const items = Object.entries(spec).map(([key, [label, kind, lowerBetter]]) => {
     const va = Number(a[key]); const vb = Number(b[key]);
     const d = pctDelta(va, vb);
     return { label, value: fmt(kind, va, currency), prev: fmt(kind, vb, currency), delta_pct: d === null ? null : Math.round(d * 10) / 10, good: d === null || Math.abs(d) < 1 || key === "spend" ? null : lowerBetter ? d < 0 : d > 0 };

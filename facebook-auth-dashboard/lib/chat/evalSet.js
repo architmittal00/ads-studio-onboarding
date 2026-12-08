@@ -21,6 +21,11 @@ export const EVAL_CASES = [
   { q: "we started account on 1st november and the results were good till 23rd november. The performance started to dip post that, now lets rca possible reasons why there is a drop", intent: "why_changed" },
   { q: "why is my cost per purchase higher than last week", intent: "why_changed" },
   { q: "what changed in the last 7 days that hurt performance", intent: "why_changed" },
+  // delivery and frequency (this once ran the ROAS root-cause workflow and led with ROAS)
+  { q: "Were there any ad delivery or frequency changes after 23 Nov?", intent: "delivery_check" },
+  { q: "has my frequency gone up this month?", intent: "delivery_check" },
+  { q: "are people seeing my ads too often now?", intent: "delivery_check" },
+  { q: "did my impressions drop after I changed the budget on 1st dec", intent: "delivery_check" },
   // account health (the ad account, not the website)
   { q: "How is my account doing over the last 7 days?", intent: "account_health", slots: { last_n_days: 7 } },
   { q: "Do a full audit of my account for the last 30 days.", intent: "account_health", slots: { last_n_days: 30 } },

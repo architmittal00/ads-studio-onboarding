@@ -6,7 +6,7 @@ import { DIMENSIONS, INCREMENTS, LEVELS, METRIC_HELP, runQuery, validateSpec } f
 import { FACT_KEYS, FACT_KEY_IDS, cleanFactValue } from "./accountContext";
 import { extractLandingPageLabel, fetchAdDetails, fetchPostLandingUrls } from "../adCreativeDetails";
 import { WEEKDAYS, creativeGrid, heatmap, weekdayOf } from "./widgets";
-import { BENCH, STAGES, barList, dataTable, detectBreak, driverBridge, fmt, kpiCompare, movers, quadrant, segmentCards, statusOf, trend } from "./visuals";
+import { BENCH, DELIVERY_KPI, STAGES, barList, dataTable, detectBreak, driverBridge, fmt, kpiCompare, movers, quadrant, segmentCards, statusOf, trend } from "./visuals";
 import { graphGet, graphGetAllPages, graphGetInsights } from "../facebookGraph";
 import { fetchActivities } from "../activityLog";
 import { describeChangeDetail } from "../activityChangeDetail";
@@ -15,7 +15,7 @@ import { BREAKDOWN_GROUPS, aggregateRowMetrics, deriveRowMetrics, getMetric, res
 // The compact, read-only tools an RCA agent gets. Each returns a SMALL summary (never raw
 // tables) and does the arithmetic in code: models are unreliable at date maths and at maths over many rows.
 
-const FUNNEL_KEYS = ["spend", "impressions", "clicks", "inline_link_clicks", "ctr", "cpc", "cpm", "frequency", "landing_page_views", "add_to_cart", "initiate_checkout", "add_payment_info", "purchases", "revenue", "roas", "cost_per_purchase", "aov", "lpv_rate", "cart_rate", "ic_rate", "ic_to_purchase_rate", "cvr_rate"];
+const FUNNEL_KEYS = ["spend", "impressions", "clicks", "inline_link_clicks", "ctr", "cpc", "cpm", "frequency", "reach", "landing_page_views", "add_to_cart", "initiate_checkout", "add_payment_info", "purchases", "revenue", "roas", "cost_per_purchase", "aov", "lpv_rate", "cart_rate", "ic_rate", "ic_to_purchase_rate", "cvr_rate"];
 const ROW_KEYS = ["spend", "impressions", "clicks", "inline_link_clicks", "ctr", "cpc", "cpm", "frequency", "purchases", "revenue", "roas", "cost_per_purchase", "aov", "landing_page_views", "add_to_cart", "initiate_checkout"];
 const NAME_FIELD = { campaign: "campaign_name", adset: "adset_name", ad: "ad_name" };
 const ID_FIELD = { campaign: "campaign_id", adset: "adset_id", ad: "ad_id" };
@@ -232,8 +232,8 @@ export const TOOL_DEFS = [
     type: "function",
     function: {
       name: "get_changes",
-      description: "What was changed in the ad account (budget edits, status changes, new/edited ads, targeting edits) in the last N days, newest first, with who and what changed from/to.",
-      parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-30. Default 7." }, limit: { type: "integer", description: "Max events, up to 60. Default 40." } } },
+      description: "Edits people made in the ad account (budget edits, status changes, new/edited ads, targeting edits), oldest first, over the last N days or a window of dates, with who and what changed from/to. Meta's own automatic events are counted, not listed. The result's `coverage` says how many edits fell in the window and per day: only say a change did not happen if the window covers its date.",
+      parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-60. Default 7." }, since: { type: "string", description: "YYYY-MM-DD (with until): a window of dates instead of the last N days" }, until: { type: "string" }, limit: { type: "integer", description: "Max events listed, up to 80." } } },
     },
   },
   {
@@ -314,14 +314,18 @@ async function runToolInner(name, args, ctx) {
       const byDay = new Map();
       for (const raw of raws) { const d = raw.date_start; (byDay.get(d) || byDay.set(d, []).get(d)).push(raw); }
       const days = [...byDay.keys()].sort();
-      const daily = days.map((d) => ({ d, m: aggregateRowMetrics(byDay.get(d).map((row) => ({ row, customEvents: [] })), ["spend", "revenue", "purchases", "roas", "cpm", "ctr"], []) }));
+      const DAILY = { spend: ["Spend", "money"], roas: ["ROAS", "x"], purchases: ["Purchases", "num"], cpm: ["CPM", "money"], impressions: ["Impressions", "num"], frequency: ["Frequency (that day)", "num"], ctr: ["CTR", "pct"], reach: ["People reached (that day)", "num"] };
+      const wanted = (Array.isArray(a.daily_metrics) ? a.daily_metrics : []).filter((k) => DAILY[k]).slice(0, 4);
+      const lines = wanted.length ? wanted : ["spend", "roas", "purchases", "cpm"];
+      const daily = days.map((d) => ({ d, m: (() => { const list = byDay.get(d); const m = aggregateRowMetrics(list.map((row) => ({ row, customEvents: [] })), [...new Set(["spend", "revenue", "purchases", "roas", "cpm", "ctr", "impressions"])], []); if (list.length === 1) { m.frequency = Number(list[0].frequency) || null; m.reach = Number(list[0].reach) || null; } return m; })() }));
       const mk = (name, key, kind) => ({ name, key, fmt: kind, points: daily.map((x) => ({ x: x.d, y: Number.isFinite(Number(x.m[key])) ? Math.round(Number(x.m[key]) * 100) / 100 : null })) });
       const markers = (Array.isArray(a.mark_dates) ? a.mark_dates : []).filter((m) => /^\d{4}-\d{2}-\d{2}$/.test(String(m?.date))).slice(0, 8).map((m) => ({ date: m.date, label: String(m.label || "").slice(0, 40) }));
-      const roasSeries = daily.map((x) => Number(x.m.roas));
-      const brk = detectBreak(roasSeries);
-      const withBreak = brk ? [...markers, { date: daily[brk.index].d, label: `ROAS ${brk.effectPct > 0 ? "up" : "down"} ${Math.abs(brk.effectPct)}% from here`, kind: "break" }] : markers;
-      const id = addVisual(ctx, trend(`Day by day, ${period.since} to ${period.until}`, [mk("Spend", "spend", "money"), mk("ROAS", "roas", "x"), mk("Purchases", "purchases", "num"), mk("CPM", "cpm", "money")], withBreak), "Daily trend of spend, ROAS, purchases and CPM, with the detected break point and the dates you gave");
-      return { period, level, breakdown: a.breakdown || "none", days: days.length, ...(brk ? { detected_break: { date: daily[brk.index].d, roas_change_pct: brk.effectPct } } : {}), totals: totalsOf(raws, keys), daily: daily.map((x) => ({ date: x.d, spend: round(x.m.spend), roas: round(x.m.roas), purchases: round(x.m.purchases), cpm: round(x.m.cpm) })), visuals: takeListed(ctx), visual_ids: [id] };
+      const breakKey = lines[0] === "spend" && !wanted.length ? "roas" : lines.includes("roas") ? "roas" : lines[0];
+      const brk = detectBreak(daily.map((x) => Number(x.m[breakKey])));
+      const breakName = (DAILY[breakKey] || [breakKey])[0].replace(/ \(that day\)/, "");
+      const withBreak = brk ? [...markers, { date: daily[brk.index].d, label: `${breakName} ${brk.effectPct > 0 ? "up" : "down"} ${Math.abs(brk.effectPct)}% from here`, kind: "break" }] : markers;
+      const id = addVisual(ctx, trend(`Day by day, ${period.since} to ${period.until}`, lines.map((k) => mk(DAILY[k][0], k, DAILY[k][1])), withBreak), `Daily trend of ${lines.map((k) => DAILY[k][0].toLowerCase()).join(", ")}, with the detected break point and the dates you gave`);
+      return { period, level, breakdown: a.breakdown || "none", days: days.length, ...(brk ? { detected_break: { metric: breakKey, date: daily[brk.index].d, change_pct: brk.effectPct } } : {}), totals: totalsOf(raws, keys), daily: daily.map((x) => ({ date: x.d, ...Object.fromEntries(lines.map((k) => [k, round(x.m[k])])) })), visuals: takeListed(ctx), visual_ids: [id] };
     }
     const sortKey = a.sort_by && keys.includes(a.sort_by) ? a.sort_by : "spend";
     const metricKind = { roas: "x", ctr: "pct", cpm: "money", cpc: "money", cost_per_purchase: "money", aov: "money", spend: "money", revenue: "money" }[sortKey] || "num";
@@ -344,8 +348,10 @@ async function runToolInner(name, args, ctx) {
       insightRows(ctx, level, pa, { breakdown, campaignIds }),
       insightRows(ctx, level, pb, { breakdown, campaignIds }),
     ]);
-    const tA = totalsOf(accA, FUNNEL_KEYS);
-    const tB = totalsOf(accB, FUNNEL_KEYS);
+    // Reach and frequency cannot be added up across rows (people overlap), so they are only reported when Meta gave ONE account-level row for the period.
+    const withDelivery = (t, raws) => (raws.length === 1 ? { ...t, reach: round(Number(raws[0].reach) || 0) || null, frequency: round(Number(raws[0].frequency) || 0) || null } : t);
+    const tA = withDelivery(totalsOf(accA, FUNNEL_KEYS), accA);
+    const tB = withDelivery(totalsOf(accB, FUNNEL_KEYS), accB);
     const change = Object.fromEntries(FUNNEL_KEYS.map((k) => [k, pctChange(tA[k], tB[k])]));
     const idx = (raws) => new Map(raws.map((raw) => [labelOf(raw, level, breakdown), deriveRowMetrics(raw, ROW_KEYS, [])]));
     const mA = idx(rowsA);
@@ -354,17 +360,17 @@ async function runToolInner(name, args, ctx) {
     const entities = [...names].map((n) => {
       const x = mA.get(n) || {}; const y = mB.get(n) || {};
       const d = (k) => (Number(x[k]) || 0) - (Number(y[k]) || 0);
-      return { name: n, spend_a: round(x.spend || 0), spend_b: round(y.spend || 0), spend_delta: round(d("spend")), purchases_a: round(x.purchases || 0), purchases_b: round(y.purchases || 0), revenue_delta: round(d("revenue")), roas_a: round(x.roas), roas_b: round(y.roas), cpa_a: round(x.cost_per_purchase), cpa_b: round(y.cost_per_purchase), ctr_a: round(x.ctr), ctr_b: round(y.ctr), cpm_a: round(x.cpm), cpm_b: round(y.cpm), freq_a: round(x.frequency), freq_b: round(y.frequency), _size: Math.abs(d("spend")) + Math.abs(d("revenue")) * 0.1 };
+      return { name: n, spend_a: round(x.spend || 0), spend_b: round(y.spend || 0), spend_delta: round(d("spend")), purchases_a: round(x.purchases || 0), purchases_b: round(y.purchases || 0), revenue_delta: round(d("revenue")), roas_a: round(x.roas), roas_b: round(y.roas), cpa_a: round(x.cost_per_purchase), cpa_b: round(y.cost_per_purchase), ctr_a: round(x.ctr), ctr_b: round(y.ctr), cpm_a: round(x.cpm), cpm_b: round(y.cpm), freq_a: round(x.frequency), freq_b: round(y.frequency), impr_a: round(x.impressions), impr_b: round(y.impressions), _size: Math.abs(d("spend")) + Math.abs(d("revenue")) * 0.1 };
     }).sort((p, q) => q._size - p._size).slice(0, Math.min(Math.max(Number(a.top_n) || 8, 1), 15)).map(({ _size, ...rest }) => rest);
     const cur = ctx.currency;
     const withCvr = (t) => ({ ...t, cvr: Number(t.inline_link_clicks) > 0 ? (Number(t.purchases) / Number(t.inline_link_clicks)) * 100 : null });
     const ids = [];
-    ids.push(addVisual(ctx, kpiCompare(`Account, ${pa.since} to ${pa.until} vs ${pb.since} to ${pb.until}`, withCvr(tA), withCvr(tB), cur, [`${pa.since} to ${pa.until}`, `${pb.since} to ${pb.until}`]), "Headline KPIs for both periods with % change"));
+    ids.push(addVisual(ctx, kpiCompare(`Account, ${pa.since} to ${pa.until} vs ${pb.since} to ${pb.until}`, withCvr(tA), withCvr(tB), cur, [`${pa.since} to ${pa.until}`, `${pb.since} to ${pb.until}`], a.focus === "delivery" ? DELIVERY_KPI : undefined), "Headline KPIs for both periods with % change"));
     const bridge = driverBridge(tA, tB);
-    if (bridge) ids.push(addVisual(ctx, bridge.visual, "Bar chart splitting the ROAS change between AOV, click→purchase rate, CTR and CPM"));
+    if (bridge && a.focus !== "delivery") ids.push(addVisual(ctx, bridge.visual, "Bar chart splitting the ROAS change between AOV, click→purchase rate, CTR and CPM"));
     const cell = (now, before, f, lower = false) => ({ now, before, nowText: fmt(f, now, cur), beforeText: fmt(f, before, cur), delta: pctChange(now, before), good: lower ? "lower" : "higher" });
-    const mrows = entities.map((e) => ({ name: e.name, values: { spend: cell(e.spend_a, e.spend_b, "money"), roas: cell(e.roas_a, e.roas_b, "x"), cpa: cell(e.cpa_a, e.cpa_b, "money", true), ctr: cell(e.ctr_a, e.ctr_b, "pct"), cpm: cell(e.cpm_a, e.cpm_b, "money", true), freq: cell(e.freq_a, e.freq_b, "num", true) } }));
-    ids.push(addVisual(ctx, movers(`What moved most (${level}${breakdown !== "none" ? `, by ${breakdown.replace(/_/g, " ")}` : ""})`, [{ key: "spend", label: "Spend" }, { key: "roas", label: "ROAS" }, { key: "cpa", label: "Cost / purchase" }, { key: "ctr", label: "CTR" }, { key: "cpm", label: "CPM" }, { key: "freq", label: "Frequency" }], mrows, `${pa.since} to ${pa.until} against ${pb.since} to ${pb.until}${scope ? `. ${scope}` : ""}`), "Table of what moved most, now vs before, with coloured changes"));
+    const mrows = entities.map((e) => ({ name: e.name, values: { spend: cell(e.spend_a, e.spend_b, "money"), roas: cell(e.roas_a, e.roas_b, "x"), cpa: cell(e.cpa_a, e.cpa_b, "money", true), ctr: cell(e.ctr_a, e.ctr_b, "pct"), cpm: cell(e.cpm_a, e.cpm_b, "money", true), freq: cell(e.freq_a, e.freq_b, "num", true), impr: cell(e.impr_a, e.impr_b, "num") } }));
+    ids.push(addVisual(ctx, movers(`What moved most (${level}${breakdown !== "none" ? `, by ${breakdown.replace(/_/g, " ")}` : ""})`, (a.focus === "delivery" ? [{ key: "spend", label: "Spend" }, { key: "impr", label: "Impressions" }, { key: "freq", label: "Frequency" }, { key: "cpm", label: "CPM" }, { key: "ctr", label: "CTR" }, { key: "roas", label: "ROAS" }] : [{ key: "spend", label: "Spend" }, { key: "roas", label: "ROAS" }, { key: "cpa", label: "Cost / purchase" }, { key: "ctr", label: "CTR" }, { key: "cpm", label: "CPM" }, { key: "freq", label: "Frequency" }]), mrows, `${pa.since} to ${pa.until} against ${pb.since} to ${pb.until}${scope ? `. ${scope}` : ""}`), "Table of what moved most, now vs before, with coloured changes"));
     return { period_a: pa, period_b: pb, account_a: tA, account_b: tB, account_pct_change_a_vs_b: change, ...(bridge ? { roas_change_drivers_pp: bridge.contributions_pp, roas_change_total_pct: bridge.total_roas_change_pct } : { roas_change_drivers_pp: "not computable (a period has no purchases)" }), level, ...(scope ? { scope } : {}), breakdown, biggest_movers: entities, entities_seen: names.size, visuals: takeListed(ctx), visual_ids: ids };
   }
   if (name === "get_funnel") {
@@ -589,12 +595,29 @@ async function runToolInner(name, args, ctx) {
     return { period, sort_by: sortKey, account_roas: round(Number(totalsAll.roas)), ads: top.map((x) => ({ name: x.name, kind: details[x.id]?.creativeType || null, spend: round(Number(x.m.spend)), roas: round(Number(x.m.roas)), ctr: round(Number(x.m.ctr)), purchases: round(Number(x.m.purchases)) })), pictures_found: Object.values(details).filter((d) => d?.thumbnailUrl).length, visuals: takeListed(ctx), visual_ids: [id] };
   }
   if (name === "get_changes") {
-    const days = Math.min(Math.max(Number(a.last_n_days) || 7, 1), 30);
-    const untilUnix = Math.floor(Date.now() / 1000);
-    const json = await fetchActivities(ctx.accountId, ctx.token, { sinceUnix: untilUnix - days * 86400, untilUnix, fields: "actor_name,event_type,event_time,object_id,object_name,object_type,extra_data,translated_event_type", limit: 200 });
-    const events = (json.data || []).slice(0, Math.min(Number(a.limit) || 40, 60)).map((e) => ({ when: String(e.event_time || "").slice(0, 16).replace("T", " "), who: e.actor_name, what: e.translated_event_type || e.event_type, on: `${e.object_type || ""} ${e.object_name || e.object_id || ""}`.trim(), detail: describeChangeDetail(typeof e.extra_data === "string" ? safeJson(e.extra_data) : e.extra_data)?.text || undefined }));
-    const id = addVisual(ctx, dataTable(`Changes in the last ${days} days`, [{ key: "when", label: "When" }, { key: "who", label: "Who" }, { key: "what", label: "What" }, { key: "on", label: "On" }, { key: "detail", label: "Detail" }], events.map((e) => ({ ...e, detail: e.detail || "" })).slice(0, 25)), "Timeline table of account changes");
-    return { days, total_events_in_window: (json.data || []).length, shown: events.length, events, visuals: takeListed(ctx), visual_ids: [id] };
+    // A window of dates (since/until) or the last N days. Automatic events from Meta itself (an ad "delivered", a review result) are counted, not listed:
+    // they are not edits anyone made and used to fill the list. The whole window is fetched; what is shown is the people's edits, oldest first, so a
+    // question about an earlier date is answered from that date, and the result says plainly whether the list was cut.
+    const today = ctx.today;
+    let sinceD; let untilD;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(a.since || "")) && /^\d{4}-\d{2}-\d{2}$/.test(String(a.until || "")) && a.since <= a.until) { sinceD = a.since; untilD = a.until; }
+    else { const n = Math.min(Math.max(Number(a.last_n_days) || 7, 1), 60); untilD = today; sinceD = addDays(today, -(n - 1)); }
+    if (daysSpan(sinceD, untilD) > 62) sinceD = addDays(untilD, -61);
+    const sinceUnix = Math.floor(new Date(`${sinceD}T00:00:00Z`).getTime() / 1000) - 19800; // the account's day starts earlier than UTC for IST accounts: widen by 5.5 h
+    const untilUnix = Math.min(Math.floor(new Date(`${addDays(untilD, 1)}T00:00:00Z`).getTime() / 1000), Math.floor(Date.now() / 1000));
+    const json = await fetchActivities(ctx.accountId, ctx.token, { sinceUnix, untilUnix, fields: "actor_name,event_type,event_time,object_id,object_name,object_type,extra_data,translated_event_type", limit: 200 });
+    const seenEv = new Set();
+    const all = (json.data || []).map((e) => ({ when: String(e.event_time || "").slice(0, 16).replace("T", " "), who: e.actor_name || "", what: e.translated_event_type || e.event_type, on: `${e.object_type || ""} ${e.object_name || e.object_id || ""}`.trim(), detail: describeChangeDetail(typeof e.extra_data === "string" ? safeJson(e.extra_data) : e.extra_data)?.text || "" })).filter((e) => { const k = `${e.when}|${e.who}|${e.what}|${e.on}`; if (seenEv.has(k)) return false; seenEv.add(k); return true; });
+    const isSystem = (e) => /^(meta|facebook)$/i.test(e.who.trim()) || !e.who;
+    const people = all.filter((e) => !isSystem(e)).sort((x, y) => String(x.when).localeCompare(String(y.when)));
+    const systemCount = all.length - people.length;
+    const cap = Math.min(Math.max(Number(a.limit) || 60, 10), 80);
+    const kept = people.length > cap ? people.slice(-cap) : people; // if there are too many, the most recent are kept and the result says so
+    const byDay = {};
+    for (const e of people) { const d = String(e.when).slice(0, 10); byDay[d] = (byDay[d] || 0) + 1; }
+    const coverage = { since: sinceD, until: untilD, edits_by_people: people.length, automatic_meta_events_not_listed: systemCount, listed: kept.length, cut: people.length > cap, edits_per_day: byDay };
+    const id = addVisual(ctx, dataTable(`Changes made by people, ${sinceD} to ${untilD}`, [{ key: "when", label: "When" }, { key: "who", label: "Who" }, { key: "what", label: "What" }, { key: "on", label: "On" }, { key: "detail", label: "Detail" }], kept.slice(-25), `${people.length} edit${people.length === 1 ? "" : "s"} by people in this window${systemCount ? `; ${systemCount} automatic Meta events (ads delivered, review results) are not listed` : ""}${people.length > 25 ? `; the latest 25 are shown` : ""}.`), "Timeline table of the edits people made in the account");
+    return { window: { since: sinceD, until: untilD }, coverage, events: kept, visuals: takeListed(ctx), visual_ids: [id] };
   }
   if (name === "remember_fact") {
     const c = cleanFactValue(a.key, a.value);
@@ -661,6 +684,7 @@ async function runToolInner(name, args, ctx) {
   throw new Error(`Unknown tool ${name}`);
 }
 
+const daysSpan = (x, y) => Math.round((new Date(`${y}T00:00:00Z`) - new Date(`${x}T00:00:00Z`)) / 86400000) + 1;
 function safeJson(s) { try { return JSON.parse(s); } catch { return null; } }
 
 /** A tool result as the model sees it: compact JSON, cut to a size cap. */
