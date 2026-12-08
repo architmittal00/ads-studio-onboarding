@@ -15,6 +15,9 @@ export function answerSize({ intent, slots = {}, message = "" }) {
   if (intent === "account_metrics") return (slots.metrics || []).length <= 2 ? "one_line" : "full";
   if (intent === "performance_lookup") return (!slots.breakdown || slots.breakdown === "none") && (slots.top_n === 1 || ONE_ITEM.test(q)) ? "one_line" : "full";
   if (intent === "landing_pages") return /\b(most|top|main|biggest|majority)\b/i.test(q) && !/\b(pages|urls|links|list)\b/i.test(q) ? "one_line" : "full";
+  if (intent === "entity_metrics") return (slots.metrics || []).length <= 4 ? "one_line" : "full";
+  if (intent === "entity_compare") return "one_line";
+  if (intent === "recall") return "short";
   if (intent === "explain_previous") return "short";
   return "full";
 }

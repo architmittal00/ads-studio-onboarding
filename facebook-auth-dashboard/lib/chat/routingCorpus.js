@@ -364,8 +364,8 @@ export const ROUTING_CORPUS = [
  },
  {
   "q": "What are my worst campaigns?",
-  "expect": null,
-  "note": "counter-example: no scope named"
+  "expect": "ranking",
+  "note": "best / worst with no metric named means ROAS, the primary KPI"
  },
  {
   "q": "Should I pause prs_Jackets_pre_ces_CAT_cee_3Nov given its frequency is rising and CTR is falling?",

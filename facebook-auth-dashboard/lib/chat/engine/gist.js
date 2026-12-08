@@ -65,7 +65,18 @@ function statFor(intent, run, cur) {
   const one = (name) => res(name)[0];
   const small = [];
   let main = null;
-  if (intent === "count_items") {
+  if (intent === "metric_trend") {
+    const r = one("get_metric_trend");
+    if (r) { const k = r.metric; main = { label: `${LABEL[k] || k}, last ${r.bucket}`, value: fmt(FMT[k] || "num", r.last.y, cur), delta: r.change_pct, good: STAT_SPEC[k]?.dir === -1 ? (r.change_pct == null ? null : r.change_pct < 0) : STAT_SPEC[k]?.dir === 1 ? (r.change_pct == null ? null : r.change_pct > 0) : null, sub: `from ${fmt(FMT[k] || "num", r.first.y, cur)} in the first ${r.bucket}` }; small.push({ label: `Best ${r.bucket}`, value: fmt(FMT[k] || "num", r.best.y, cur), delta: null, good: null }); }
+  } else if (intent === "entity_metrics") {
+    const r = one("get_entity_metrics");
+    const m = (r?.metrics || []).find((x) => x.now !== null);
+    const name = run.computed.entity?.name || "this item";
+    if (m) {
+      main = { label: short(`${name} ${LABEL[m.id] || m.label}`, 34), value: fmt(FMT[m.id] || "num", m.now, cur), delta: m.change_pct, good: STAT_SPEC[m.id]?.dir === -1 ? (m.change_pct == null ? null : m.change_pct < 0) : STAT_SPEC[m.id]?.dir === 1 ? (m.change_pct == null ? null : m.change_pct > 0) : null, sub: m.before != null ? `from ${fmt(FMT[m.id] || "num", m.before, cur)}` : "" };
+      for (const x of (r.metrics || []).filter((y) => y !== m && y.now !== null).slice(0, 2)) small.push({ label: LABEL[x.id] || x.label, value: fmt(FMT[x.id] || "num", x.now, cur), delta: x.change_pct, good: null });
+    }
+  } else if (intent === "count_items") {
     const r = one("count_items");
     if (r) {
       const noun = { campaign: "campaigns", adset: "ad sets", ad: "ads" }[r.level] || "items";

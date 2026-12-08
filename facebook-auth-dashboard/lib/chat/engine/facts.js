@@ -117,3 +117,34 @@ export function factsForCount(r) {
   }
   return c.list;
 }
+
+/** Facts of one item's numbers (the get_entity_metrics result), with the whole account's figure beside each. */
+export function factsForEntity(r, name, currency) {
+  const c = collector();
+  if (!r) return c.list;
+  for (const m of r.metrics || []) {
+    const def = metricById(m.id) || { kind: "num", label: m.label };
+    c.add(`${name}: ${def.label}, ${r.period.since} to ${r.period.until}`, m.now !== null ? fmt(def.kind, m.now, currency) : null);
+    c.add(`${name}: ${def.label} in the period before (${r.previous_period.since} to ${r.previous_period.until})`, m.before !== null && m.before !== undefined ? fmt(def.kind, m.before, currency) : null);
+    c.add(`${name}: change in ${def.label}`, m.change_pct === null || m.change_pct === undefined ? null : signed(m.change_pct, "%"));
+    c.add(`the whole account's ${def.label}, same period`, m.account !== null && m.account !== undefined ? fmt(def.kind, m.account, currency) : null);
+    c.add(`${name} against the account on ${def.label}`, m.vs_account_pct === null || m.vs_account_pct === undefined ? null : signed(m.vs_account_pct, "%"));
+  }
+  return c.list;
+}
+
+/** Facts of a metric's trend (the get_metric_trend result). */
+export function factsForTrend(r, name, currency) {
+  const c = collector();
+  if (!r) return c.list;
+  const def = metricById(r.metric) || { kind: "num", label: r.metric };
+  const who = name ? `${name}: ` : "account ";
+  const unit = r.bucket === "week" ? "week" : "day";
+  c.add(`${who}${def.label} in the first ${unit} (${r.first.x})`, fmt(def.kind, r.first.y, currency));
+  c.add(`${who}${def.label} in the last ${unit} (${r.last.x})`, fmt(def.kind, r.last.y, currency));
+  c.add(`change in ${def.label} from the first to the last ${unit}`, r.change_pct === null ? null : signed(r.change_pct, "%"));
+  c.add(`best ${unit} (${r.best.x})`, fmt(def.kind, r.best.y, currency));
+  c.add(`weakest ${unit} (${r.worst.x})`, fmt(def.kind, r.worst.y, currency));
+  c.add("period", `${r.period.since} to ${r.period.until}`);
+  return c.list;
+}

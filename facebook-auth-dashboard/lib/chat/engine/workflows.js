@@ -1,7 +1,7 @@
 import { addVisual, hostOf, runTool } from "../tools";
-import { GRID_METRICS, RANK_METRICS } from "../metrics";
+import { GRID_METRICS, RANK_METRICS, metricById } from "../metrics";
 import { specFor } from "../skillspec";
-import { factsForAccount, factsForCount, factsForDecision, factsForLanding, factsForRanking } from "./facts";
+import { factsForAccount, factsForCount, factsForEntity, factsForTrend, factsForDecision, factsForLanding, factsForRanking } from "./facts";
 import { DECISION_RULES, decideEntity, premiseCheck } from "./analyzers";
 import { dataTable, fmt } from "../visuals";
 import { fatigueMeters, scorecard, whatIfSlider } from "../widgets";
@@ -9,7 +9,7 @@ import { detectBreak } from "../visuals";
 import { Cancelled } from "../llm";
 import { describe } from "./describe";
 import { planQueries } from "./plan";
-import { CART_LEAK_Q, DEFAULT_SHIFT_PCT, EVENT_Q, entityColumns, coverageOf, fitEvidence, matchEntities, periodArgs, scenarioMove, takeCount } from "./guards";
+import { nameHas, CART_LEAK_Q, DEFAULT_SHIFT_PCT, EVENT_Q, entityColumns, coverageOf, fitEvidence, matchEntities, periodArgs, scenarioMove, takeCount } from "./guards";
 
 // Step 2 of a turn: a CODED workflow per intent. The fixed list of data steps runs in code (in parallel where it can); the model never
 // chooses tools here. Each workflow returns an evidence bundle for the writer, or { ask } when a required input is missing.
@@ -179,7 +179,7 @@ async function entityFollowup(run, { emit }) {
   local(run, `Matching the ${items.length} ${noun} to the ones I showed`);
   const matched = matchEntities(items, list?.items || []);
   const perfById = new Map((perf?.rows || []).map((r) => [String(r.id), r]));
-  const these = matched.map(({ n: i, ref, found }) => { const p = (ref.id && perfById.get(String(ref.id))) || null; return { n: i, name: ref.name, ...(ref.id ? { id: ref.id } : {}), found: !!found, campaign: found?.campaign || found?.ad_set || null, status: found?.status || null, budget: found?.budget || null, launched: found?.created || null, ...(p ? { spend: p.spend, roas: p.roas, purchases: p.purchases, cost_per_purchase: p.cost_per_purchase, ctr: p.ctr, cpm: p.cpm } : {}) }; });
+  const these = matched.map(({ n: i, ref, found }) => { const p = (ref.id && perfById.get(String(ref.id))) || null; return { n: i, name: ref.name, ...(ref.id ? { id: ref.id } : {}), found: !!found, campaign: found?.campaign || found?.ad_set || null, parent_campaign: found?.campaign || null, parent_ad_set: found?.ad_set || null, status: found?.status || null, budget: found?.budget || null, launched: found?.created || null, ...(p ? { spend: p.spend, roas: p.roas, purchases: p.purchases, cost_per_purchase: p.cost_per_purchase, ctr: p.ctr, cpm: p.cpm } : {}) }; });
   const parents = new Map();
   for (const t of these) if (t.campaign) { const g = parents.get(t.campaign) || { campaign: t.campaign, count: 0, names: [] }; g.count += 1; g.names.push(t.name); parents.set(t.campaign, g); }
   run.computed.these = these;
@@ -300,6 +300,67 @@ async function explainPrevious(run, { emit }) {
   const lead = [...(pv.periods?.length ? [{ label: "the period the previous answer covered", text: pv.periods.join(" and ") }] : []), ...(pv.defaults || []).map((t) => ({ label: "a default that was used because no period was named", text: t })), ...(pv.limits || []).map((t) => ({ label: "a limit of the previous answer", text: t }))];
   run.facts = [...lead, ...(pv.facts || [])].map((f, i) => ({ id: `F${i + 1}`, label: f.label, text: f.text }));
   run.notes.push(`The person asks about HOW the previous answer was built: ${run.question}. Answer that, from computed.previous_answer and the facts. No new data.`);
+  emit(1);
+}
+
+// ── the numbers of ONE item (skill: entity metrics) and two items against each other (entity compare) ───────────────────────────
+const ENTITY_DEFAULT_METRICS = ["roas", "spend", "purchases", "cost_per_purchase"];
+async function entityMetrics(run, { emit }) {
+  const s = run.slots; const e = s.entity;
+  defaultPeriod(run, s.last_n_days || 7, !!(s.since || s.last_n_days));
+  const metrics = (s.metrics && s.metrics.length ? s.metrics : ENTITY_DEFAULT_METRICS).slice(0, 6);
+  const r = await call(run, `${e.name}: the numbers`, "get_entity_metrics", { level: e.level, id: e.id, name: e.name, metrics, ...periodArgs(s, 7) });
+  emit(0); emit(1);
+  run.computed.entity = { level: e.level, id: e.id, name: e.name };
+  if (r) { run.computed.entity_numbers = { period: r.period, previous_period: r.previous_period, metrics: r.metrics }; run.facts = factsForEntity(r, e.name, run.ctx.currency); }
+  run.notes.push(`The question is about ONE ${{ campaign: "campaign", adset: "ad set", ad: "ad" }[e.level]}: ${e.name}. Say its asked numbers for the period and how they moved against the period before${s.compareAccount ? ", and say how they compare with the whole account (use the account figures in the facts)" : ""}. Never use account numbers as this item's.`);
+  emit(2);
+}
+async function entityCompare(run, { emit }) {
+  const s = run.slots; const [x, y] = s.entities;
+  defaultPeriod(run, s.last_n_days || 7, !!s.last_n_days);
+  const metrics = (s.metrics && s.metrics.length ? s.metrics : ["roas", "cost_per_purchase", "spend"]).slice(0, 4);
+  const [rx, ry] = await Promise.all([x, y].map((e) => call(run, `${e.name}: the numbers`, "get_entity_metrics", { level: e.level, id: e.id, name: e.name, metrics, ...periodArgs(s, 7) }, { quiet: true })));
+  emit(0); emit(1);
+  run.computed.compare = { items: [{ name: x.name, level: x.level }, { name: y.name, level: y.level }], metrics };
+  run.facts = [...factsForEntity(rx, x.name, run.ctx.currency), ...factsForEntity(ry, y.name, run.ctx.currency)].map((f, i) => ({ ...f, id: `F${i + 1}` }));
+  run.items.push({ label: "The two items' numbers", data: null });
+  run.notes.push(`The question compares TWO items: ${x.name} and ${y.name}. Say which is better on each asked metric, with both figures (use the facts), in the fewest words.`);
+  emit(2);
+}
+
+// ── how ONE metric moved over a period (skill: metric trend) ──────────────────────────────────────────────────────────────────────
+async function metricTrend(run, { emit }) {
+  const s = run.slots; const e = s.entity || null;
+  defaultPeriod(run, s.last_n_days || 30, !!(s.since || s.last_n_days));
+  const r = await call(run, `${s.metric.replace(/_/g, " ")} over time${e ? ` for ${e.name}` : ""}`, "get_metric_trend", { metric: s.metric, ...(e ? { level: e.level, id: e.id, name: e.name } : { level: "account" }), ...(s.bucket ? { bucket: s.bucket } : {}), ...periodArgs(s, 30) });
+  emit(0); emit(1);
+  if (e) run.computed.entity = { level: e.level, id: e.id, name: e.name };
+  if (r) { run.computed.trend = { metric: r.metric, bucket: r.bucket, first: r.first, last: r.last, change_pct: r.change_pct, best: r.best, worst: r.worst, period: r.period }; run.facts = factsForTrend(r, e?.name || null, run.ctx.currency); }
+  run.notes.push(`The question is how ${s.metric.replace(/_/g, " ")} MOVED${e ? ` for ${e.name}` : " for the whole account"}. Say where it started, where it ended, the change, and the best and weakest point (use the facts).`);
+  emit(2);
+}
+
+// ── what was said earlier in the conversation (skill: recall) ──────────────────────────────────────────────────────────────────────
+async function recall(run, { emit }) {
+  const { frame, memory } = run.slots;
+  emit(0);
+  const rec = memory?.recall || [];
+  let picked = [];
+  if (frame.kind === "first") picked = rec.slice(0, 1);
+  else if (frame.kind === "all") picked = rec.slice(-6);
+  else if (frame.kind === "metric") { const label = (metricById(frame.metric)?.label || frame.metric).toLowerCase(); picked = [...rec].reverse().filter((r) => r.facts.some((f) => f.label.toLowerCase().includes(label))).slice(0, 1); }
+  else if (frame.kind === "about") picked = [...rec].reverse().filter((r) => nameHas(`${r.names.join(" ")} ${r.question}`, frame.about)).slice(0, 2).reverse();
+  const facts = [];
+  for (const r of picked) {
+    facts.push({ label: `you asked (question ${r.turn})`, text: r.question });
+    if (frame.kind === "metric") { const label = (metricById(frame.metric)?.label || frame.metric).toLowerCase(); for (const f of r.facts.filter((x) => x.label.toLowerCase().includes(label)).slice(0, 3)) facts.push({ label: f.label, text: f.text }); }
+    else { facts.push({ label: `the answer to question ${r.turn}`, text: r.text }); for (const f of r.facts.slice(0, 3)) facts.push({ label: f.label, text: f.text }); }
+  }
+  run.facts = facts.map((f, i) => ({ id: `F${i + 1}`, label: f.label, text: f.text }));
+  run.items.push({ label: "The conversation so far", data: null });
+  if (!picked.length) run.gaps.push("Nothing earlier in this conversation matches that.");
+  run.notes.push("The person asks what was said or asked EARLIER in this conversation. Answer from the facts only (the earlier questions, answers and figures); say plainly if nothing matches. No new data.");
   emit(1);
 }
 
@@ -653,6 +714,10 @@ async function explain(run, { emit }) { emit(0); run.noData = true; }
 export const WORKFLOWS = {
   site_audit: { plan: ["Find the website to review", "Screenshot the page on phone and desktop", "Review it like a conversion specialist", "Check how its traffic behaves", "Write the audit"], run: siteAudit },
   ranked_scope: { plan: specFor("ranked_scope").plan, run: rankedScope },
+  entity_metrics: { plan: specFor("entity_metrics").plan, run: entityMetrics },
+  entity_compare: { plan: specFor("entity_compare").plan, run: entityCompare },
+  metric_trend: { plan: specFor("metric_trend").plan, run: metricTrend },
+  recall: { plan: specFor("recall").plan, run: recall },
   explain_previous: { plan: specFor("explain_previous").plan, run: explainPrevious },
   count_items: { plan: specFor("count_items").plan, run: countItems },
   landing_pages: { plan: specFor("landing_pages").plan, run: landingPages },

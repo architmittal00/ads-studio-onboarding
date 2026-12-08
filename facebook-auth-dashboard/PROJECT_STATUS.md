@@ -85,6 +85,14 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: conversation memory, any-level follow-ups, 40 hypothetical conversations (2026-12-09)
+- **Memory across turns**: `engine/memory.js` keeps the focus item, the last compared pair, the items shown and a recall stack (question, answer, figures per turn) in the assistant message meta. "it", "the third one", "that campaign", "which campaign is it in?" resolve from it.
+- **One entity router** (`engine/entityRoute.js`): decision / rank-inside / numbers / compare for a campaign, ad set or ad found at ANY level; asks when the name is missing or ambiguous and continues the original question from the reply.
+- **New skills**: `entity_metrics` (how is X doing, with change and vs account), `entity_compare`, `metric_trend` (`get_metric_trend`, day or week buckets, account or one item), `recall` (what was the ROAS again / what did I ask first). Code routes for why, breakdown, actions on "the third one" / "it".
+- **40 hypothetical multi-turn conversations** (`testkit/hypothetical.js`, scenario names start with `H:`), run against three stand-in models. 415/521 turns pass. The turns still failing are listed in `testkit/hypothetical.baseline.json`: CI fails on a NEW failure, not on a known gap; fixing one means removing it (`UPDATE_BASELINE=1 npm run test:chat` rewrites it).
+- Still failing (largest groups): ad / ad set parent lookups, pronoun scopes for rankings ("ads inside it"), two-item compare follow-ups, trend/breakdown follow-ups with one changed slot, budget-change actions with a reference, "the campaign with the best ROAS".
+- "best / worst campaigns" with no metric now means ROAS (routing corpus updated). Not verified in the browser or with the real model; unverified live.
+
 ### Ask Sentinel: an in-app chatbot about the ad account, with spend limits (2026-12-07)
 `/chat` (sidebar "Ask Sentinel", desktop only for now, any signed-in Google user). Replaces the temporary RCA Lab. A marketer picks an ad account and chats in plain words (performance, spend, funnel, changes, "why did X move"); the model reads live Meta data through four read-only tools (`lib/chat/tools.js`: `compare_periods`, `get_performance`, `get_changes`, `list_entities`; the period maths is done in code) and answers in short markdown. It cannot change anything in the account. Live progress ("Comparing the last 7 days…") streams as NDJSON from `POST /api/chat/send`; the footer of each answer shows cents spent, seconds, and "How I got this" (the tools used).
 - **The model is ours, not the user's:** `lib/chat/models.js` (`CHAT_MODEL`, default Qwen3 235B via OpenRouter, override with env `CHAT_MODEL_ID`). About 0.6 cent per answer; one answer is capped at 10 cents and at what is left of the person's allowance.
