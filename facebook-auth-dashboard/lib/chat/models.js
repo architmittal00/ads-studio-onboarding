@@ -6,6 +6,14 @@ export const CHAT_MODEL = {
   out: 0.8,
 };
 
+// Writes the final answer from the evidence (one narrow call). Open-weight only. Defaults to the main model; env CHAT_WRITER_MODEL_ID
+// lets a different open model be tried without code changes.
+export const WRITER_MODEL = {
+  id: process.env.CHAT_WRITER_MODEL_ID || CHAT_MODEL.id,
+  in: Number(process.env.CHAT_WRITER_IN_PER_M) || CHAT_MODEL.in,
+  out: Number(process.env.CHAT_WRITER_OUT_PER_M) || CHAT_MODEL.out,
+};
+
 // Used only when the main model comes back with no text. Override with env CHAT_FALLBACK_MODEL_ID.
 export const FALLBACK_MODEL = {
   id: process.env.CHAT_FALLBACK_MODEL_ID || "deepseek/deepseek-v4.1-flash",

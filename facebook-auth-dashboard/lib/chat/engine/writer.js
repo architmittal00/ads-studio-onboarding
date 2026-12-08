@@ -1,0 +1,74 @@
+import { Cancelled, chat, textOf } from "../llm";
+import { WRITER_MODEL, FALLBACK_MODEL } from "../models";
+import { contextForPrompt } from "../accountContext";
+
+// Step 3 of a turn: ONE narrow call. The writer gets the question, what we know about the account, and the evidence the workflow
+// collected, and nothing else: no tools, no investigating, nothing to be distracted by. What the answer must cover is set per intent
+// (content, not layout); how it is laid out is the writer's choice.
+const BRIEFS = {
+  site_audit: `This is a review of the WEBSITE / page, not of the ad account. Cover what a first-time visitor sees (phone first, then desktop), above the fold, how clear the offer and price are, trust signals, product information, friction, and what is already good, tying each point to what the screenshots and the review findings show. The traffic and device numbers are supporting context only: use at most one or two sentences of them and never lead with them. Do not describe the ad account's performance. End with the specific changes to test, most valuable first.`,
+  why_changed: `Explain WHY the metric changed. Lead with the driver split (which of order value, click-to-purchase rate, click-through and cost of reach moved it, in points), then where it comes from (campaigns, ads, placements, devices) and when it started (trend), and line up the changes the person told us about and the account's change history with that timeline, saying which the data supports and which it cannot confirm (overlapping changes cannot be separated). Say in one line what you checked that did NOT explain it. Finish with what to do about the cause.`,
+  account_health: `A review of the whole AD ACCOUNT: the headline state versus the previous period, where the money goes, what to scale and what to stop (use the scale/waste lists exactly), the funnel's weakest step, and signs of creative fatigue. Prioritise: the few things that matter most, with the money at stake from the numbers.`,
+  funnel_diagnosis: `Diagnose the funnel: the weakest step against its benchmark and against the previous period, which device or campaign it is concentrated in, the likely causes in order of likelihood (from what each step means), and what to test.`,
+  performance_lookup: `Answer the lookup directly: the ranked list or the number asked for, with the figures. Add one or two sentences of useful interpretation only if the data shows something notable. Nothing more.`,
+  creative_review: `Review the ads: best performers, which show fatigue (use the flagged list; fatigue needs at least two signals), and what to refresh, scale or test, with the numbers.`,
+  budget_advice: `Give a clear budget recommendation: what to raise, cut or leave, using the candidate lists and the rules in the notes, with amounts derived from the data and what to watch over the next 48-72 hours. If the person asked about one campaign, answer about that one first.`,
+  explain_concept: `Explain the concept plainly for a marketer running a D2C store, with one concrete example and how it shows up in their ad account. No account data was collected for this question, so state no figures about their account.`,
+};
+
+const SYSTEM = (m, today, facts) => `You write the final answer for a marketer about their Meta ads account "${m.name}" (currency ${m.currency}, today ${today}). You cannot call tools. A system already collected the EVIDENCE below; your job is to answer the QUESTION from it, well.
+
+RULES
+- Answer exactly the question asked, and only that. Everything in the answer must serve it.
+- Use only the evidence. Every number and every name comes from it: copy campaign, ad, page and product names character for character. If something is missing, say so (the "gaps" list says what failed); never guess or fill in.
+- Read direction carefully: a LOWER cost per purchase is better, a HIGHER CPM is worse; a negative % change means the metric fell. Always say which period a number belongs to. Money is in ${m.currency}.
+- Estimates must be labelled as estimates with the arithmetic from the evidence in one line. Never project beyond the data.
+- You cannot change the account: say where in Sentinel to do things (Custom Views for edits and pausing, Launch Ad or Bulk Launch Ads for launching, Custom Rules for automation).
+
+WHAT THE TEAM TOLD US ABOUT THIS ACCOUNT (shared context):
+${facts.text}
+
+LAYOUT is your choice, fitted to the question. Open with "# " and ONE sentence that answers the question directly (the key number and period when it is data). Then only what helps: short sections named in your own words (never a stock set of headings), a chart where it proves a point, a small table, a ranked list. Charts are placed by writing their id alone on a line, like [[v2]]; use only ids from "charts" and none is required; do not repeat a chart's numbers in prose. Screenshots of a page are always shown to the reader, so do not place them. Add an action block only when the person needs to act (1 to 6 specific items naming real campaigns, ads or pages), and two or three follow-up questions when natural:
+\`\`\`actions
+[{"priority":"high|medium|low","title":"imperative, specific","why":"the evidence with numbers","how":"exactly what to change, where, by how much","expected":"what should improve and what to watch","where":"Sentinel screen or Meta location"}]
+\`\`\`
+\`\`\`followups
+["...","..."]
+\`\`\`
+Length follows the question: a lookup 30-120 words, an explanation 100-250, advice 200-450, an audit or diagnosis 400-900.`;
+
+export function evidenceMessage({ question, intent, slots, run }) {
+  const charts = run.items.flatMap((i) => i.charts || []);
+  const body = {
+    question,
+    intent,
+    what_to_cover: BRIEFS[intent] || "Answer the question directly and practically.",
+    inputs: slots,
+    notes: run.notes,
+    gaps: run.gaps,
+    computed_in_code: run.computed,
+    charts,
+    evidence: run.items.map((i) => ({ step: i.label, data: i.data })),
+  };
+  return JSON.stringify(body);
+}
+
+export async function write({ meta, today, facts, question, intent, slots, run, history, signal, bill, feedback }) {
+  const messages = [
+    { role: "system", content: SYSTEM(meta, today, contextForPrompt(facts)) },
+    ...history.slice(-4).map(({ role, content }) => ({ role, content })),
+    { role: "user", content: `${evidenceMessage({ question, intent, slots, run })}${feedback ? `\n\nYour previous answer was rejected: ${feedback} Answer the question exactly as asked.` : ""}` },
+  ];
+  for (const model of [WRITER_MODEL, FALLBACK_MODEL]) {
+    try {
+      const json = await chat({ messages, model: model.id, maxTokens: 6000, temperature: 0.3, signal, timeoutMs: 120000 });
+      bill?.(json, model);
+      const text = textOf(json.choices?.[0]?.message);
+      if (text) return { text, model: model.id, messages };
+    } catch (e) {
+      if (e instanceof Cancelled || signal?.aborted) throw e;
+      console.error("chat writer failed:", model.id, e?.message);
+    }
+  }
+  return { text: "", model: WRITER_MODEL.id, messages };
+}

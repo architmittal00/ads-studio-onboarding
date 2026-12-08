@@ -1,5 +1,6 @@
 import { TOOL_DEFS, accountMeta, forModel, hostOf, runTool, todayIn, urlsIn } from "./tools";
 import { CHAT_MODEL, FALLBACK_MODEL, MAX_TURN_USD } from "./models";
+import { Cancelled } from "./llm";
 import { playbooksFor } from "./skills";
 import { REFUSAL, route } from "./router";
 import { parseReport } from "./report";
@@ -74,7 +75,7 @@ const statusFor = (name, a = {}) => {
   return "Working…";
 };
 
-export class Cancelled extends Error {}
+export { Cancelled };
 
 async function complete(messages, withTools, model = CHAT_MODEL.id, maxTokens = 7000, signal) {
   let res;

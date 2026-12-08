@@ -2,7 +2,7 @@ import { FALLBACK_MODEL } from "./models";
 
 // A vision model looks at the page screenshots with a conversion-rate checklist. It only sees pixels: it must not guess at speed or code.
 // Tried in order until one answers: a model id that this OpenRouter account cannot reach must not silently kill the review.
-export const VISION_MODELS = [process.env.CHAT_VISION_MODEL_ID, "google/gemini-2.5-flash", "google/gemini-2.0-flash-001", "qwen/qwen2.5-vl-72b-instruct", "openai/gpt-4o-mini"].filter(Boolean);
+export const VISION_MODELS = [process.env.CHAT_VISION_MODEL_ID, "qwen/qwen2.5-vl-72b-instruct", "qwen/qwen2.5-vl-32b-instruct", "meta-llama/llama-3.2-90b-vision-instruct", "google/gemma-3-27b-it", "mistralai/pixtral-large-2411"].filter(Boolean); // open-weight only
 export const VISION_MODEL = VISION_MODELS[0];
 
 const RUBRIC = `You are a senior conversion-rate (CRO) specialist reviewing an e-commerce page from two screenshots (a phone view first, then a desktop view; both cut off after the first screens). Judge ONLY what is visible. Never comment on speed, code or anything you cannot see. Quote visible text where useful.

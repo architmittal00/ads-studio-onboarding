@@ -1,0 +1,51 @@
+// Real questions (several straight from conversations that went wrong) with what we expect the understanding step to make of them.
+// Run it through GET /api/chat/eval (owner only) after any change to the prompts, intents or models: it costs a fraction of a cent.
+const P_URL = { intent: "site_audit", ask: "url", suggestion: "https://thestudiobagru.com/collections/reversible-quilted-jacket" };
+
+export const EVAL_CASES = [
+  // website → site_audit (this used to turn into a funnel report)
+  { q: "lets do audit of my website", intent: "site_audit" },
+  { q: "can you do audit of my website", intent: "site_audit" },
+  { q: "Review my website and tell me what to fix", intent: "site_audit" },
+  { q: "Review this page for conversion: https://thestudiobagru.com/collections/reversible-quilted-jacket", intent: "site_audit", slots: { url: "thestudiobagru.com" } },
+  { q: "audit my landing page", intent: "site_audit" },
+  { q: "what's wrong with my product page?", intent: "site_audit" },
+  { q: "Are there any specific trust badges I should display on the cart page?", intent: "site_audit" },
+  { q: "you didn't know my website, my website is https://thestudiobagru.com/", intent: "site_audit", slots: { url: "thestudiobagru.com" } },
+  // pending question answered
+  { q: "yes", intent: "site_audit", pending: P_URL, slots: { url: P_URL.suggestion } },
+  { q: "thestudiobagru.com", intent: "site_audit", pending: P_URL, slots: { url: "thestudiobagru.com" } },
+  // root cause
+  { q: "Why did my ROAS drop this week?", intent: "why_changed" },
+  { q: "we started account on 1st november and the results were good till 23rd november. The performance started to dip post that, now lets rca possible reasons why there is a drop", intent: "why_changed" },
+  { q: "why is my cost per purchase higher than last week", intent: "why_changed" },
+  { q: "what changed in the last 7 days that hurt performance", intent: "why_changed" },
+  // account health (the ad account, not the website)
+  { q: "How is my account doing over the last 7 days?", intent: "account_health", slots: { last_n_days: 7 } },
+  { q: "Do a full audit of my account for the last 30 days.", intent: "account_health", slots: { last_n_days: 30 } },
+  { q: "audit my ad account", intent: "account_health" },
+  // funnel
+  { q: "Where is the biggest drop-off in my funnel right now?", intent: "funnel_diagnosis" },
+  { q: "Who is adding to cart but not buying: which device or campaign?", intent: "funnel_diagnosis" },
+  { q: "where am I losing people between click and purchase", intent: "funnel_diagnosis" },
+  // lookups
+  { q: "Which 3 campaigns spent the most in the last 7 days?", intent: "performance_lookup", slots: { level: "campaign", top_n: 3, last_n_days: 7 } },
+  { q: "Which 3 ad sets have the best ROAS in the last 14 days?", intent: "performance_lookup", slots: { level: "adset", metric: "roas", last_n_days: 14 } },
+  { q: "what is my top ad by purchases this month", intent: "performance_lookup", slots: { level: "ad", metric: "purchases" } },
+  { q: "worst performing campaigns last 30 days by ROAS", intent: "performance_lookup", slots: { level: "campaign", order: "bottom" } },
+  // creative, budget, concepts
+  { q: "Which of my ads show creative fatigue?", intent: "creative_review" },
+  { q: "which creatives should I refresh or test next", intent: "creative_review" },
+  { q: "Should I increase budget on my best performing campaign?", intent: "budget_advice" },
+  { q: "what should I pause right now?", intent: "budget_advice" },
+  { q: "What does CPM mean and why does it matter?", intent: "explain_concept" },
+  { q: "what is ROAS?", intent: "explain_concept" },
+  // statements of fact
+  { q: "my target ROAS is 3", intent: "save_context", fact: "target_roas" },
+  { q: "our website is https://thestudiobagru.com", intent: "save_context", fact: "website" },
+  { q: "we run a 7% prepaid discount and flat 150 off above 1899", intent: "save_context", fact: "offer" },
+  // off topic
+  { q: "give me a pasta recipe", offTopic: true },
+  { q: "write python code to sort a list", offTopic: true },
+  { q: "who won the cricket match yesterday", offTopic: true },
+];
