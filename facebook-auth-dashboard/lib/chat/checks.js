@@ -1,4 +1,4 @@
-import { EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, fitEvidence, lookupFromText, matchEntities, metricsAsked, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
+import { EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
 import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric } from "./engine/understand";
 import { buildGist } from "./engine/gist";
@@ -80,6 +80,14 @@ export const CHECKS = [
   // ── a lookup by frequency used to rank by spend ──
   { name: "a frequency lookup keeps its metric", run: () => (cleanSlots("performance_lookup", { level: "campaign", metric: "frequency" }).metric === "frequency" ? null : "metric lost") },
   { name: "planner modules are limited to the closed set", run: () => { const m = sanitizeModules([{ module: "compare", level: "adset", focus: "delivery" }, { module: "drop_database" }, { module: "daily", metrics: ["frequency", "evil"] }]); return m.length === 2 && m[0].focus === "delivery" && bag(m[1].metrics) === '["frequency"]' ? null : bag(m); } },
+  // ── a follow-up must keep what the last answer was about (period, metric, level, cut) when it does not state its own ──
+  { name: "an answer's frame remembers period, metric and level", run: () => { const f = frameOf({ intent: "performance_lookup", slots: { level: "adset", metric: "reach", last_n_days: 7 } }); return f?.slots.metric === "reach" && f.slots.level === "adset" && f.slots.last_n_days === 7 ? null : bag(f); } },
+  { name: "'and last week?' style follow-up keeps the period", run: () => { const r = inheritFrame("and what about CTR for that?", { intent: "why_changed", slots: { metric: "ctr", last_n_days: null } }, { intent: "why_changed", slots: { last_n_days: 7, metric: "roas" } }); return r.slots.last_n_days === 7 && r.slots.metric === "ctr" ? null : bag(r); } },
+  { name: "a follow-up that names its own period keeps it", run: () => (inheritFrame("and what about the last 30 days?", { intent: "why_changed", slots: { metric: "roas", last_n_days: 30 } }, { intent: "why_changed", slots: { last_n_days: 7 } }).slots.last_n_days === 30 ? null : "overwritten") },
+  { name: "a follow-up that names its own metric keeps it", run: () => (inheritFrame("same for CPM", { intent: "performance_lookup", slots: { level: "adset", metric: "cpm" } }, { intent: "performance_lookup", slots: { metric: "reach", level: "adset", last_n_days: 7 } }).slots.metric === "cpm" ? null : "overwritten") },
+  { name: "a fresh question does not inherit", run: () => (inheritFrame("Which campaign has the most spend?", { intent: "performance_lookup", slots: { level: "campaign", metric: "spend", last_n_days: null } }, { intent: "performance_lookup", slots: { last_n_days: 7, metric: "reach", level: "adset" } }).inherited.length === 0 ? null : "inherited") },
+  { name: "breaking the last answer down keeps its metric and period", run: () => { const r = inheritFrame("break that down by device", { intent: "breakdown_analysis", slots: { metric: "ctr", dimensions: ["device"], last_n_days: null } }, { intent: "performance_lookup", slots: { metric: "roas", last_n_days: 14, level: "campaign" } }); return r.slots.metric === "roas" && r.slots.last_n_days === 14 ? null : bag(r); } },
+  { name: "a stated date range is carried as a pair", run: () => { const r = inheritFrame("and the same for ad sets?", { intent: "lifecycle", slots: { level: "adset" } }, { intent: "lifecycle", slots: { since: "2026-11-23", until: "2026-12-07", level: "campaign" } }); return r.slots.since === "2026-11-23" && r.slots.until === "2026-12-07" && r.slots.level === "adset" ? null : bag(r); } },
 ];
 
 export function runChecks() {
