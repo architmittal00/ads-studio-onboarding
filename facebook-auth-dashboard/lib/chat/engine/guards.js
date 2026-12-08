@@ -13,12 +13,13 @@ export function createdIn(items, since, until) {
 }
 
 // ── follow-ups that point at what the last answer showed ("which campaigns are these five ad sets in?") ──
-export const REFERS_BACK = /\b(these|those|them|the same (ones?|five|three|four|ad sets?|campaigns?|ads?)|the (above|previous|top (\d+|five|three|four|ten))|each of (them|these|those)|(first|second|third|top|last) one|that (ad set|campaign|ad)|this (ad set|campaign|ad))\b/i;
+export const REFERS_BACK = /\b(these|those|them|the same (ones?|five|three|four|ad sets?|campaigns?|ads?)|the (above|previous (answer|list|ones?|results?|campaigns?|ad ?sets?|ads)|top (\d+|five|three|four|ten))|each of (them|these|those)|(first|second|third|top|last) one|that (ad set|campaign|ad)|this (ad set|campaign|ad))\b/i;
 const NOT_ENTITY = /\b(these|those)\s+(numbers|figures|metrics|results|stats|statistics|data|terms|words|things|changes|days|weeks)\b/i;
 /** An unmistakable pointer at the last answer's list ("these five ad sets", "the first one"): with no list to point at, ask instead of guessing. */
 export const strongRefersBack = (q) => /\b(these|those|the same)\s+(\w+\s+)?(ad ?sets?|campaigns?|ads|ones)\b|\bthe (first|second|third|top) one\b/i.test(String(q || ""));
 /** Does the question point at what the last answer listed? ("these numbers" does not.) */
-export const refersBack = (q) => REFERS_BACK.test(String(q || "")) && !NOT_ENTITY.test(String(q || ""));
+// a question that says it is about the ACCOUNT ("blended", "account-level", "overall") has left the items of the last answer behind, unless it points at them by name ("these five campaigns")
+export const refersBack = (q) => REFERS_BACK.test(String(q || "")) && !NOT_ENTITY.test(String(q || "")) && !(ACCOUNT_WORDS.test(String(q || "")) && !strongRefersBack(q));
 const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 /** "these three ad sets" -> the first 3 of what the last answer listed. */
 export function takeCount(question, items) {
@@ -92,7 +93,7 @@ export function inheritFrame(message, u, last) {
     if (u.intent === "segment_trend") { if (!s.metrics?.length) { s.metrics = [fromMetric]; inherited.push(fromMetric.replace(/_/g, " ")); } }
     else { s.metric = fromMetric; inherited.push(fromMetric.replace(/_/g, " ")); }
   }
-  if ((u.intent === "performance_lookup" || u.intent === "lifecycle") && from.level && !LEVEL_NAMED.test(q)) { s.level = from.level; inherited.push(`${from.level === "adset" ? "ad set" : from.level} level`); }
+  if ((u.intent === "performance_lookup" || u.intent === "lifecycle") && from.level && !LEVEL_NAMED.test(q) && !ACCOUNT_WORDS.test(q)) { s.level = from.level; inherited.push(`${from.level === "adset" ? "ad set" : from.level} level`); }
   if (["breakdown_analysis", "segment_trend"].includes(u.intent) && from.dimension && !DIMENSION_NAMED.test(q)) {
     if (u.intent === "breakdown_analysis") s.dimensions = [from.dimension]; else s.dimension = from.dimension;
     inherited.push(`by ${from.dimension}`);
@@ -194,9 +195,9 @@ export function datesFromText(question, today) {
 }
 const valid = (a, b) => (/^\d{4}-\d{2}-\d{2}$/.test(a) && /^\d{4}-\d{2}-\d{2}$/.test(b) && !Number.isNaN(Date.parse(a)) && !Number.isNaN(Date.parse(b)) && a <= b ? { since: a, until: b } : null);
 
-const ACCOUNT_WORDS = /\b(account[- ]level|whole account|entire account|overall|blended|in total|total|across (the|my|our) account|for (the|my|our) account|my account|the account)\b/i;
+export const ACCOUNT_WORDS = /\b(account[- ]level|whole account|entire account|overall|blended|in total|total|across (the|my|our) account|for (the|my|our) account|my account|the account)\b/i;
 const SCALAR_LEAD = /^\s*(what|how much|how many|show me|tell me|give me|what's|whats)\b/i;
-const NOT_SCALAR = /\b(campaigns?|ad ?sets?|ads|creatives?|top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country|hour|day|week|month)|trend|week by week|over time|why|should|compare|vs|versus|mean|means|meaning|explain|definition|stand for|how (do|does|to|should)|which|who|when)\b/i;
+const NOT_SCALAR = /\b(campaigns?|ad ?sets?|ads|creatives?|top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country|hour|day|week|month)|iphone|android|ipad|desktop|mobile|trend|week by week|over time|why|should|compare|vs|versus|mean|means|meaning|explain|definition|stand for|how (do|does|to|should)|which|who|when)\b/i;
 /**
  * A question that wants the account's own number(s) for a period, with no ranking, cut, trend, reason or explanation in it.
  * -> { metrics: [ids], since, until, last_n_days } | null. since/until come from dates written in the question, last_n_days from its words.
@@ -204,7 +205,7 @@ const NOT_SCALAR = /\b(campaigns?|ad ?sets?|ads|creatives?|top|best|worst|rank\w
 export function accountScalarFrame(question, today) {
   const q = String(question || "");
   if (NOT_SCALAR.test(q) && !ACCOUNT_WORDS.test(q)) return null;
-  if (/\b(top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country)|trend|week by week|over time|why|should|compare|vs|versus|mean|means|explain|definition|which|who|when)\b/i.test(q)) return null;
+  if (/\b(top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country)|iphone|android|ipad|desktop|mobile|trend|week by week|over time|why|should|mean|means|explain|definition|which|who|when)\b/i.test(q)) return null;
   if (!ACCOUNT_WORDS.test(q) && !SCALAR_LEAD.test(q)) return null;
   const metrics = metricsAsked(q).filter((k) => STAT_SPEC[k] || k === "cart_to_purchase");
   if (!metrics.length) return null;
