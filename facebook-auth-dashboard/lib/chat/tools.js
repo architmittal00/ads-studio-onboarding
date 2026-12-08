@@ -5,7 +5,7 @@ import { saveFact, saveImage } from "./chatDb";
 import { DIMENSIONS, INCREMENTS, LEVELS, METRIC_HELP, runQuery, validateSpec } from "./query";
 import { FACT_KEYS, FACT_KEY_IDS, cleanFactValue } from "./accountContext";
 import { extractLandingPageLabel, fetchAdDetails, fetchPostLandingUrls } from "../adCreativeDetails";
-import { BENCH, STAGES, barList, dataTable, driverBridge, fmt, kpiCompare, statusOf, trend } from "./visuals";
+import { BENCH, STAGES, barList, dataTable, detectBreak, driverBridge, fmt, kpiCompare, movers, quadrant, segmentCards, statusOf, trend } from "./visuals";
 import { graphGet, graphGetAllPages, graphGetInsights } from "../facebookGraph";
 import { fetchActivities } from "../activityLog";
 import { describeChangeDetail } from "../activityChangeDetail";
@@ -101,7 +101,7 @@ function assertAllowedUrl(ctx, url) {
 }
 
 // A visual is registered on the turn and the model is told its id, so it can place it in the answer with [[v1]].
-const addVisual = (ctx, visual, what) => {
+export const addVisual = (ctx, visual, what) => {
   const id = `v${ctx.visuals.length + 1}`;
   ctx.visuals.push({ ...visual, id });
   (ctx.listed ||= []).push({ id, what });
@@ -302,14 +302,19 @@ export async function runTool(name, args, ctx) {
       const daily = days.map((d) => ({ d, m: aggregateRowMetrics(byDay.get(d).map((row) => ({ row, customEvents: [] })), ["spend", "revenue", "purchases", "roas", "cpm", "ctr"], []) }));
       const mk = (name, key, kind) => ({ name, key, fmt: kind, points: daily.map((x) => ({ x: x.d, y: Number.isFinite(Number(x.m[key])) ? Math.round(Number(x.m[key]) * 100) / 100 : null })) });
       const markers = (Array.isArray(a.mark_dates) ? a.mark_dates : []).filter((m) => /^\d{4}-\d{2}-\d{2}$/.test(String(m?.date))).slice(0, 8).map((m) => ({ date: m.date, label: String(m.label || "").slice(0, 40) }));
-      const id = addVisual(ctx, trend(`Day by day, ${period.since} to ${period.until}`, [mk("Spend", "spend", "money"), mk("ROAS", "roas", "x"), mk("Purchases", "purchases", "num"), mk("CPM", "cpm", "money")], markers), "Daily trend of spend, ROAS, purchases and CPM");
-      return { period, level, breakdown: a.breakdown || "none", days: days.length, totals: totalsOf(raws, keys), daily: daily.map((x) => ({ date: x.d, spend: round(x.m.spend), roas: round(x.m.roas), purchases: round(x.m.purchases), cpm: round(x.m.cpm) })), visuals: takeListed(ctx), visual_ids: [id] };
+      const roasSeries = daily.map((x) => Number(x.m.roas));
+      const brk = detectBreak(roasSeries);
+      const withBreak = brk ? [...markers, { date: daily[brk.index].d, label: `ROAS ${brk.effectPct > 0 ? "up" : "down"} ${Math.abs(brk.effectPct)}% from here`, kind: "break" }] : markers;
+      const id = addVisual(ctx, trend(`Day by day, ${period.since} to ${period.until}`, [mk("Spend", "spend", "money"), mk("ROAS", "roas", "x"), mk("Purchases", "purchases", "num"), mk("CPM", "cpm", "money")], withBreak), "Daily trend of spend, ROAS, purchases and CPM, with the detected break point and the dates you gave");
+      return { period, level, breakdown: a.breakdown || "none", days: days.length, ...(brk ? { detected_break: { date: daily[brk.index].d, roas_change_pct: brk.effectPct } } : {}), totals: totalsOf(raws, keys), daily: daily.map((x) => ({ date: x.d, spend: round(x.m.spend), roas: round(x.m.roas), purchases: round(x.m.purchases), cpm: round(x.m.cpm) })), visuals: takeListed(ctx), visual_ids: [id] };
     }
     const sortKey = a.sort_by && keys.includes(a.sort_by) ? a.sort_by : "spend";
     const metricKind = { roas: "x", ctr: "pct", cpm: "money", cpc: "money", cost_per_purchase: "money", aov: "money", spend: "money", revenue: "money" }[sortKey] || "num";
     const bars = barList(`${level === "account" ? "Account" : level[0].toUpperCase() + level.slice(1) + "s"} by ${sortKey.replace(/_/g, " ")}${a.breakdown && a.breakdown !== "none" ? `, by ${String(a.breakdown).replace(/_/g, " ")}` : ""}`, rows.slice(0, 12).map((r) => ({ label: r.name, value: Number(r[sortKey]) || 0, text: fmt(metricKind, r[sortKey], cur) })), { note: scope || `${period.since} to ${period.until}` });
     const tbl = dataTable("Detail", [{ key: "name", label: "Name" }, { key: "spend", label: "Spend", align: "right" }, { key: "roas", label: "ROAS", align: "right" }, { key: "purchases", label: "Purchases", align: "right" }, { key: "cpa", label: "Cost / purchase", align: "right" }, { key: "ctr", label: "CTR", align: "right" }, { key: "cpm", label: "CPM", align: "right" }], rows.slice(0, 15).map((r) => ({ name: r.name, spend: fmt("money", r.spend, cur), roas: fmt("x", r.roas), purchases: fmt("num", r.purchases), cpa: fmt("money", r.cost_per_purchase, cur), ctr: fmt("pct", r.ctr), cpm: fmt("money", r.cpm, cur) })), scope || `${period.since} to ${period.until}`);
     const ids = [addVisual(ctx, bars, `Ranking chart of the ${rows.length} rows`), addVisual(ctx, tbl, "Table with spend, ROAS, purchases, cost per purchase, CTR, CPM")];
+    const map = (level !== "account" && (!a.breakdown || a.breakdown === "none")) ? quadrant(`Scale / fix / cut map of ${level}s: spend against ROAS`, rows.map((r) => ({ name: r.name, spend: Number(r.spend), roas: Number(r.roas) })), { avgRoas: Number(totalsOf(raws, keys).roas), currency: cur }) : null;
+    if (map) ids.push(addVisual(ctx, map, `Scatter of ${level}s by spend and ROAS with scale / protect / fix / cut quadrants`));
     return { period, level, ...(scope ? { scope } : {}), breakdown: a.breakdown || "none", rows_in_data: raws.length, totals: totalsOf(raws, keys), rows, visuals: takeListed(ctx), visual_ids: ids };
   }
   if (name === "compare_periods") {
@@ -342,8 +347,9 @@ export async function runTool(name, args, ctx) {
     ids.push(addVisual(ctx, kpiCompare(`Account, ${pa.since} to ${pa.until} vs ${pb.since} to ${pb.until}`, withCvr(tA), withCvr(tB), cur, [`${pa.since} to ${pa.until}`, `${pb.since} to ${pb.until}`]), "Headline KPIs for both periods with % change"));
     const bridge = driverBridge(tA, tB);
     if (bridge) ids.push(addVisual(ctx, bridge.visual, "Bar chart splitting the ROAS change between AOV, click→purchase rate, CTR and CPM"));
-    const mrows = entities.map((e) => ({ name: e.name, spend: `${fmt("money", e.spend_a, cur)} (${e.spend_delta >= 0 ? "+" : ""}${fmt("money", e.spend_delta, cur)})`, roas: `${fmt("x", e.roas_a)} vs ${fmt("x", e.roas_b)}`, cpa: `${fmt("money", e.cpa_a, cur)} vs ${fmt("money", e.cpa_b, cur)}`, ctr: `${fmt("pct", e.ctr_a)} vs ${fmt("pct", e.ctr_b)}`, cpm: `${fmt("money", e.cpm_a, cur)} vs ${fmt("money", e.cpm_b, cur)}`, freq: `${fmt("num", e.freq_a)} vs ${fmt("num", e.freq_b)}` }));
-    ids.push(addVisual(ctx, dataTable(`Biggest movers (${level}${breakdown !== "none" ? `, by ${breakdown.replace(/_/g, " ")}` : ""})`, [{ key: "name", label: "Name" }, { key: "spend", label: "Spend (change)", align: "right" }, { key: "roas", label: "ROAS now vs before", align: "right" }, { key: "cpa", label: "Cost / purchase", align: "right" }, { key: "ctr", label: "CTR", align: "right" }, { key: "cpm", label: "CPM", align: "right" }, { key: "freq", label: "Frequency", align: "right" }], mrows, scope || undefined), "Table of the entities that moved most, now vs before"));
+    const cell = (now, before, f, lower = false) => ({ now, before, nowText: fmt(f, now, cur), beforeText: fmt(f, before, cur), delta: pctChange(now, before), good: lower ? "lower" : "higher" });
+    const mrows = entities.map((e) => ({ name: e.name, values: { spend: cell(e.spend_a, e.spend_b, "money"), roas: cell(e.roas_a, e.roas_b, "x"), cpa: cell(e.cpa_a, e.cpa_b, "money", true), ctr: cell(e.ctr_a, e.ctr_b, "pct"), cpm: cell(e.cpm_a, e.cpm_b, "money", true), freq: cell(e.freq_a, e.freq_b, "num", true) } }));
+    ids.push(addVisual(ctx, movers(`What moved most (${level}${breakdown !== "none" ? `, by ${breakdown.replace(/_/g, " ")}` : ""})`, [{ key: "spend", label: "Spend" }, { key: "roas", label: "ROAS" }, { key: "cpa", label: "Cost / purchase" }, { key: "ctr", label: "CTR" }, { key: "cpm", label: "CPM" }, { key: "freq", label: "Frequency" }], mrows, `${pa.since} to ${pa.until} against ${pb.since} to ${pb.until}${scope ? `. ${scope}` : ""}`), "Table of what moved most, now vs before, with coloured changes"));
     return { period_a: pa, period_b: pb, account_a: tA, account_b: tB, account_pct_change_a_vs_b: change, ...(bridge ? { roas_change_drivers_pp: bridge.contributions_pp, roas_change_total_pct: bridge.total_roas_change_pct } : { roas_change_drivers_pp: "not computable (a period has no purchases)" }), level, ...(scope ? { scope } : {}), breakdown, biggest_movers: entities, entities_seen: names.size, visuals: takeListed(ctx), visual_ids: ids };
   }
   if (name === "get_funnel") {
@@ -443,6 +449,7 @@ export async function runTool(name, args, ctx) {
     const ids = [];
     ids.push(addVisual(ctx, barList(`CTR by ${label.toLowerCase()}, ${pa.since} to ${pa.until}`, out.map((r) => ({ label: r.segment, value: Number(r.ctr_pct) || 0, text: `${fmt("pct", r.ctr_pct)} · ${fmt("num", r.share_of_impressions_pct)}% of impressions` })), { note: small.length ? `${small.length} tiny segment${small.length === 1 ? "" : "s"} (under 1% of impressions) left out of the ranking.` : undefined }), `CTR by ${label.toLowerCase()}`));
     if (B) ids.push(addVisual(ctx, { type: "bars", title: `What moved CTR (${fmt("pct", summary.account_ctr_before_pct)} → ${fmt("pct", summary.account_ctr_now_pct)}): each ${label.toLowerCase()}'s own CTR change, weighted by its share (percentage points)`, diverging: true, unit: "pp", items: out.filter((r) => r.rate_effect_pp !== undefined).map((r) => ({ label: r.segment, value: Number(r.rate_effect_pp) || 0, text: `${r.rate_effect_pp > 0 ? "+" : ""}${r.rate_effect_pp}` })), note: "Rate effect only (the segment's own CTR moving). Shifts in where impressions went are in the table as mix effect." }, `What moved CTR, by ${label.toLowerCase()}`));
+    if (B) { const top3 = out.filter((r) => r.change_pct).slice(0, 3); if (top3.length) ids.push(addVisual(ctx, segmentCards(`${label} compared with the period before`, top3.map((r) => ({ title: r.segment, sub: `${fmt("num", r.share_of_impressions_pct)}% of impressions`, metrics: [{ label: "ROAS", value: fmt("x", r.roas), delta: r.change_pct.roas, good: "higher" }, { label: "CTR", value: fmt("pct", r.ctr_pct), delta: pctChange(r.ctr_pct, r.previous_ctr_pct), good: "higher" }, { label: "Cost / purchase", value: fmt("money", r.cost_per_purchase, cur), delta: r.change_pct.cost_per_purchase, good: "lower" }, { label: "AOV", value: fmt("money", r.aov, cur), delta: r.change_pct.aov, good: "higher" }] })), `${pa.since} to ${pa.until} against ${pb.since} to ${pb.until}`), `Cards for the biggest ${label.toLowerCase()} segments with their changes`)); }
     ids.push(addVisual(ctx, dataTable(`${label} detail`, [{ key: "segment", label }, { key: "share", label: "Impressions", align: "right" }, { key: "spend", label: "Spend", align: "right" }, { key: "ctr", label: B ? "CTR now (before)" : "CTR", align: "right" }, { key: "cpm", label: "CPM", align: "right" }, { key: "pur", label: "Purchases", align: "right" }, { key: "roas", label: B ? "ROAS now (before)" : "ROAS", align: "right" }, { key: "aov", label: B ? "AOV now (before)" : "AOV", align: "right" }], out.map((r) => ({ segment: r.segment, share: `${fmt("num", r.share_of_impressions_pct)}%`, spend: fmt("money", r.spend, cur), ctr: B ? `${fmt("pct", r.ctr_pct)} (${fmt("pct", r.previous_ctr_pct)})` : fmt("pct", r.ctr_pct), cpm: fmt("money", r.cpm, cur), pur: fmt("num", r.purchases), roas: B ? `${fmt("x", r.roas)} (${fmt("x", r.previous?.roas)})` : fmt("x", r.roas), aov: B ? `${fmt("money", r.aov, cur)} (${fmt("money", r.previous?.aov, cur)})` : fmt("money", r.aov, cur) }))), `${label} table`));
     return { dimension: dim, period: pa, previous_period: B ? pb : null, segments: out, small_segments: { count: small.length, impressions: Math.round(small.reduce((t, r) => t + r.impressions, 0)) }, ...(summary ? { summary } : {}), visuals: takeListed(ctx), visual_ids: ids };
   }
@@ -489,6 +496,7 @@ export async function runTool(name, args, ctx) {
       const chg = (k) => (first && last && points.length > 1 ? pctChange(last[k], first[k]) : null);
       return { segment: g.name, covers: g.match, points, first_to_last_change_pct: { roas: chg("roas"), aov: chg("aov"), ctr: chg("ctr"), cpm: chg("cpm"), cost_per_purchase: chg("cost_per_purchase"), spend: chg("spend"), purchases: chg("purchases") } };
     });
+    const cardMetrics = (Array.isArray(a.metrics) && a.metrics.length ? a.metrics : ["roas"]).filter((m) => ["roas", "aov", "ctr", "cpm"].includes(m));
     const FMT = { roas: ["ROAS", "x"], aov: ["AOV", "money"], ctr: ["CTR", "pct"], cpm: ["CPM", "money"], cost_per_purchase: ["Cost per purchase", "money"], spend: ["Spend", "money"] };
     const ids = [];
     const drawn = (Array.isArray(a.metrics) ? a.metrics : []).filter((m) => ["roas", "aov", "ctr", "cpm"].includes(m));
@@ -496,7 +504,14 @@ export async function runTool(name, args, ctx) {
       const lines = series.filter((x) => x.points.length > 1).map((x) => ({ name: x.segment, key: k, fmt: FMT[k][1], group: FMT[k][0], points: x.points.map((p) => ({ x: p.x, y: p[k] })) }));
       if (lines.length) ids.push(addVisual(ctx, { ...trend(`${FMT[k][0]} ${bucket === "week" ? "week by week" : "day by day"}, ${period.since} to ${period.until}`, lines, [], bucket === "week" ? "Each point is one full 7-day block ending on that date; part-weeks are left out." : undefined), must: true }, `${FMT[k][0]} over time for ${series.map((x) => x.segment).join(" vs ")}`));
     }
-    return { dimension: dim, period, bucket, segments: series, note: bucket === "week" ? "Weekly blocks end on the date shown; blocks with fewer than 4 days are dropped." : undefined, visuals: takeListed(ctx), visual_ids: ids };
+    const trending = series.filter((x) => x.points.length > 1);
+    const cardItems = trending.map((x) => ({
+      title: x.segment,
+      sub: `${x.points.length} ${bucket}s`,
+      metrics: cardMetrics.map((k) => ({ label: FMT[k][0], value: fmt(FMT[k][1], x.points[x.points.length - 1][k], cur), delta: x.first_to_last_change_pct[k], good: k === "cpm" ? "lower" : "higher", sub: `from ${fmt(FMT[k][1], x.points[0][k], cur)}` })),
+    }));
+    const cardIds = cardItems.length ? [addVisual(ctx, segmentCards(`First ${bucket} to last, per segment`, cardItems), "Cards per segment: first full week to last, with the change")] : [];
+    return { dimension: dim, period, bucket, segments: series, note: bucket === "week" ? "Weekly blocks end on the date shown; blocks with fewer than 4 days are dropped." : undefined, visuals: takeListed(ctx), visual_ids: [...ids, ...cardIds] };
   }
   if (name === "query_insights") {
     const v = validateSpec(a, ctx.today);

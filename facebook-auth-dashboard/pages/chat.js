@@ -257,6 +257,9 @@ export default function Chat() {
     if (activeId && id !== threadAccount) newChat(); // a conversation belongs to one account
   }
 
+  // "Ask about this" on any widget: puts it into the message box as the subject of the next question.
+  const askAbout = (title) => { setInput(`About "${title}": `); setTimeout(() => box.current?.focus(), 0); };
+
   async function send(text) {
     const message = (text ?? input).trim();
     if (busy || message.length < 2 || !selectedAccountId || blocked) return;
@@ -316,7 +319,7 @@ export default function Chat() {
             {messages.map((m) => (
               <div key={m.id} className={m.role === "user" ? styles.rowUser : styles.rowBot}>
                 <div className={m.role === "user" ? styles.bubbleUser : styles.bubbleBot}>
-                  {m.role === "user" ? m.content : m.meta?.blocks?.length ? <ReportView blocks={m.meta.blocks} /> : <ChatMarkdown text={m.content} />}
+                  {m.role === "user" ? m.content : m.meta?.blocks?.length ? <ReportView blocks={m.meta.blocks} onAsk={askAbout} /> : <ChatMarkdown text={m.content} />}
                 </div>
                 {m.role === "assistant" && <AssistantFooter meta={m.meta} text={m.content} />}
                 {m.role === "assistant" && !busy && m.id === lastBotId && m.meta?.followups?.length > 0 && (

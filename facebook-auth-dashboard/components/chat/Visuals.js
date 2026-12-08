@@ -79,7 +79,7 @@ function Line({ s, markers, xs }) {
       <svg viewBox={`0 0 ${W} ${H}`} className={styles.lineSvg} preserveAspectRatio="none" role="img" aria-label={`${s.name} over time`}>
         <path d={area} className={styles.lineArea} />
         <path d={path} className={styles.linePath} vectorEffect="non-scaling-stroke" />
-        {(markers || []).map((m) => (idx.has(m.date) ? <line key={m.date} x1={X(idx.get(m.date))} x2={X(idx.get(m.date))} y1={0} y2={H} className={styles.lineMark} vectorEffect="non-scaling-stroke" /> : null))}
+        {(markers || []).map((m) => (idx.has(m.date) ? <line key={m.date} x1={X(idx.get(m.date))} x2={X(idx.get(m.date))} y1={0} y2={H} className={m.kind === "break" ? styles.lineBreak : styles.lineMark} vectorEffect="non-scaling-stroke" /> : null))}
       </svg>
     </div>
   );
@@ -123,7 +123,7 @@ function Trend({ v }) {
         {[...groups.entries()].map(([g, lines]) => <MultiLine key={g} title={g} lines={lines} xs={xs} />)}
         {singles.map((s) => <Line key={s.name} s={s} markers={v.markers} xs={xs} />)}
       </div>
-      <div className={styles.axis}><span>{short(xs[0])}</span>{(v.markers || []).map((m) => <span key={m.date} className={styles.markTag}>┆ {short(m.date)} {m.label}</span>)}<span>{short(xs[xs.length - 1])}</span></div>
+      <div className={styles.axis}><span>{short(xs[0])}</span>{(v.markers || []).map((m) => <span key={m.date + m.label} className={m.kind === "break" ? styles.breakTag : styles.markTag}>┆ {short(m.date)} {m.label}</span>)}<span>{short(xs[xs.length - 1])}</span></div>
     </div>
   );
 }
@@ -162,6 +162,134 @@ function Table({ v }) {
   );
 }
 
+// ── widgets: the glance layer ──────────────────────────────────────────────────────────────────────────────────────────────────────
+function Delta({ delta, text, good, lowerIsGood }) {
+  if ((delta === null || delta === undefined) && !text) return null;
+  const up = delta > 0; const flat = delta === 0 || Math.abs(delta) < 0.05;
+  const tone = good === null || good === undefined ? "" : good ? styles.deltaGood : styles.deltaBad;
+  return <span className={`${styles.delta} ${tone}`}>{text || `${flat ? "" : up ? "▲" : "▼"} ${Math.abs(delta)}%`}</span>;
+}
+
+const CONF = { high: ["High", "Every check ran and the data is solid."], medium: ["Medium", "One check could not run: see below."], low: ["Low", "Several checks could not run or there was little data."] };
+
+export function VerdictCard({ v }) {
+  const c = CONF[v.confidence?.level] || CONF.high;
+  return (
+    <div className={styles.verdict}>
+      <div className={styles.verdictMain}>
+        <p className={styles.verdictHead}>{v.headline}</p>
+        <div className={styles.chipsRow}>
+          {(v.chips || []).map((ch, i) => <span key={i} className={`${styles.chipFact} ${ch.icon === "gap" ? styles.chipGap : ""}`}>{ch.text}</span>)}
+          <span className={`${styles.conf} ${styles[`conf_${v.confidence?.level || "high"}`]}`} title={`${c[1]}${v.confidence?.notes?.length ? ` ${v.confidence.notes.join(" · ")}` : ""}`}>Confidence: {c[0]}</span>
+        </div>
+      </div>
+      {v.stat && (
+        <div className={styles.verdictStat}>
+          <span className={styles.statLabel}>{v.stat.label}</span>
+          <span className={styles.statValue}>{v.stat.value}</span>
+          <span className={styles.statFoot}><Delta delta={v.stat.delta} text={v.stat.deltaText} good={v.stat.good} />{v.stat.sub && <span className={styles.kpiPrev}>{v.stat.sub}</span>}</span>
+          {v.small?.length > 0 && <div className={styles.statSmall}>{v.small.map((s) => <span key={s.label}><em>{s.label}</em> <b>{s.value}</b> <Delta delta={s.delta} good={s.good} /></span>)}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Waterfall({ v }) {
+  const W = 640; const H = 170; const PL = 8; const PB = 42; const PT = 14;
+  const bars = [{ label: v.start.label, from: 0, to: v.start.value, kind: "total" }];
+  let run = v.start.value;
+  for (const s of v.steps) { bars.push({ label: s.label, from: run, to: run + s.delta, kind: s.delta >= 0 ? "up" : "down", delta: s.delta }); run += s.delta; }
+  bars.push({ label: v.end.label, from: 0, to: v.end.value, kind: "total" });
+  const hi = Math.max(...bars.flatMap((b) => [b.from, b.to])) * 1.08; const lo = Math.min(0, ...bars.flatMap((b) => [b.from, b.to]));
+  const Y = (x) => PT + (1 - (x - lo) / ((hi - lo) || 1)) * (H - PT - PB);
+  const bw = (W - PL * 2) / bars.length;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className={styles.wfSvg} role="img" aria-label={v.title}>
+      {bars.map((b, i) => {
+        const x = PL + i * bw + bw * 0.18; const w = bw * 0.64; const y1 = Y(Math.max(b.from, b.to)); const y2 = Y(Math.min(b.from, b.to));
+        return (
+          <g key={b.label + i}>
+            <rect x={x} y={y1} width={w} height={Math.max(y2 - y1, 2)} rx="4" className={b.kind === "total" ? styles.wfTotal : b.kind === "up" ? styles.wfUp : styles.wfDown} />
+            <text x={x + w / 2} y={y1 - 4} textAnchor="middle" className={styles.wfVal}>{b.kind === "total" ? `${b.to}${v.unit}` : `${b.delta > 0 ? "+" : ""}${b.delta}`}</text>
+            <foreignObject x={PL + i * bw} y={H - PB + 6} width={bw} height={PB - 6}><div className={styles.wfLabel}>{b.label}</div></foreignObject>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+const QUAD = { scale: ["Scale", "scale"], protect: ["Protect", "protect"], fix: ["Fix", "fix"], cut: ["Test or cut", "cut"] };
+function Quadrant({ v }) {
+  const W = 640; const H = 260; const P = 30;
+  const maxX = Math.max(...v.points.map((p) => p.x)) * 1.05; const maxY = Math.max(...v.points.map((p) => p.y), v.avgRoas * 1.2) * 1.08;
+  const X = (x) => P + (x / maxX) * (W - P * 1.5); const Y = (y) => H - P - (y / maxY) * (H - P * 1.6);
+  const top = [...v.points].sort((a, b) => b.x - a.x).slice(0, 4);
+  return (
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className={styles.quadSvg} role="img" aria-label={v.title}>
+        <line x1={P} x2={W - 8} y1={Y(v.avgRoas)} y2={Y(v.avgRoas)} className={styles.quadLine} />
+        <line x1={X(v.midX)} x2={X(v.midX)} y1={8} y2={H - P} className={styles.quadLine} />
+        <text x={P + 4} y={Y(v.avgRoas) + 12} className={styles.quadTxt}>account average ROAS {v.avgRoas}x</text>
+        <text x={P + 4} y={20} className={styles.quadZone}>Scale</text><text x={W - 10} y={20} textAnchor="end" className={styles.quadZone}>Protect</text>
+        <text x={P + 4} y={H - P - 6} className={styles.quadZone}>Test or cut</text><text x={W - 10} y={H - P - 6} textAnchor="end" className={styles.quadZone}>Fix</text>
+        {v.points.map((p) => <circle key={p.name} cx={X(p.x)} cy={Y(p.y)} r="6" className={`${styles.dot} ${styles[`dot_${p.quad}`]}`}><title>{`${p.name}: spend ${p.xText}, ROAS ${p.yText}`}</title></circle>)}
+        {top.map((p) => <text key={`t${p.name}`} x={X(p.x) + 9} y={Y(p.y) + 4} className={styles.quadTxt}>{p.name.length > 22 ? `${p.name.slice(0, 21)}…` : p.name}</text>)}
+        <text x={W / 2} y={H - 4} textAnchor="middle" className={styles.quadAxis}>spend →</text>
+        <text x={10} y={H / 2} className={styles.quadAxis} transform={`rotate(-90 10 ${H / 2})`} textAnchor="middle">ROAS →</text>
+      </svg>
+      <div className={styles.legend}>{Object.entries(QUAD).map(([k, [name]]) => <span key={k} className={styles.legendItem}><i className={`${styles.swatch} ${styles[`dotbg_${k}`]}`} />{name} ({v.points.filter((p) => p.quad === k).length})</span>)}</div>
+    </div>
+  );
+}
+
+function Movers({ v }) {
+  const cell = (c, key) => {
+    if (!c) return <td key={key} />;
+    const d = c.delta; const better = d === null || d === undefined ? null : c.good === "lower" ? d < 0 : d > 0;
+    const w = d === null || d === undefined ? 0 : Math.min(Math.abs(d), 100);
+    return (
+      <td key={key} className={styles.mvCell}>
+        <span className={styles.mvNow}>{c.nowText}</span>
+        <span className={styles.mvBefore}>was {c.beforeText}</span>
+        {d !== null && d !== undefined && <span className={styles.mvBarWrap}><span className={`${styles.mvBar} ${better === null || Math.abs(d) < 1 ? "" : better ? styles.mvGood : styles.mvBad}`} style={{ width: `${Math.max(w, 3)}%` }} /><b className={better === null || Math.abs(d) < 1 ? "" : better ? styles.posText : styles.negText}>{d > 0 ? "+" : ""}{d}%</b></span>}
+      </td>
+    );
+  };
+  return (
+    <div className={styles.tblWrap}>
+      <table className={styles.tbl}>
+        <thead><tr><th>Name</th>{v.columns.map((c) => <th key={c.key} style={{ textAlign: "left" }}>{c.label}</th>)}</tr></thead>
+        <tbody>{v.rows.map((r, i) => <tr key={i}><td className={styles.mvName} title={r.name}>{r.name}</td>{v.columns.map((c) => cell(r.values[c.key], c.key))}</tr>)}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function Cards({ v }) {
+  return (
+    <div className={styles.cardsGrid}>
+      {v.items.map((it) => (
+        <div key={it.title} className={styles.segCard}>
+          <div className={styles.segTitle}>{it.title}</div>
+          {it.sub && <div className={styles.segSub}>{it.sub}</div>}
+          {it.metrics.map((m) => {
+            const d = m.delta; const better = d === null || d === undefined ? null : m.good === "lower" ? d < 0 : d > 0;
+            return (
+              <div key={m.label} className={styles.segRow}>
+                <span className={styles.segLabel}>{m.label}</span>
+                <span className={styles.segVal}>{m.value}</span>
+                <span className={`${styles.delta} ${better === null || Math.abs(d) < 0.5 ? "" : better ? styles.deltaGood : styles.deltaBad}`}>{d === null || d === undefined ? "–" : `${d > 0 ? "▲" : d < 0 ? "▼" : ""} ${Math.abs(d)}%`}</span>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const SEV = { high: "High", medium: "Medium", low: "Low" };
 
 function Screenshots({ v }) {
@@ -193,12 +321,12 @@ function Screenshots({ v }) {
   );
 }
 
-function Visual({ v }) {
-  const body = v.type === "kpis" ? <Kpis v={v} /> : v.type === "bars" ? <Bars v={v} /> : v.type === "trend" ? <Trend v={v} /> : v.type === "funnel" ? <Funnel v={v} /> : v.type === "table" ? <Table v={v} /> : v.type === "screenshots" ? <Screenshots v={v} /> : null;
+function Visual({ v, onAsk }) {
+  const body = v.type === "kpis" ? <Kpis v={v} /> : v.type === "bars" ? <Bars v={v} /> : v.type === "trend" ? <Trend v={v} /> : v.type === "funnel" ? <Funnel v={v} /> : v.type === "table" ? <Table v={v} /> : v.type === "screenshots" ? <Screenshots v={v} /> : v.type === "waterfall" ? <Waterfall v={v} /> : v.type === "quadrant" ? <Quadrant v={v} /> : v.type === "movers" ? <Movers v={v} /> : v.type === "cards" ? <Cards v={v} /> : null;
   if (!body) return null;
   return (
     <figure className={styles.visual}>
-      <figcaption className={styles.visualTitle}>{v.title}{v.type === "kpis" && v.labels ? <span className={styles.visualSub}> · now = {v.labels[0]}</span> : null}</figcaption>
+      <figcaption className={styles.visualTitle}>{v.title}{onAsk && <button type="button" className={styles.askBtn} onClick={() => onAsk(v.title)}>Ask about this</button>}{v.type === "kpis" && v.labels ? <span className={styles.visualSub}> · now = {v.labels[0]}</span> : null}</figcaption>
       {body}
       {v.note && <p className={styles.visualNote}>{v.note}</p>}
     </figure>
