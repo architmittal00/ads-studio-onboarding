@@ -4,6 +4,7 @@ import GOLDEN from "./golden";
 import { checkReplay, replayCapture } from "./replay";
 import { decideEntity, fatigueScore, premiseCheck } from "./engine/analyzers";
 import { rankCandidates, decide, pickCandidate } from "./catalog";
+import { SPECS, specFor } from "./skillspec";
 import { rankRows, valueOf } from "./resultset";
 import { ADD_TO_CART_TYPES, pickAnyActionValue } from "../insightsMetrics";
 import { bindFacts, factsForRanking, factsForDecision } from "./engine/facts";
@@ -194,6 +195,11 @@ export const CHECKS = [
   // ── "Which ads inside the Interest ABO 3 NOV campaign...": the model read the period as 1 day (99 carts) ──
   { name: "a period is read only from the question's own words", run: () => (periodFromText("worst ads in the last 7 days") === 7 && periodFromText("over the past two weeks") === 14 && periodFromText("last month") === 30 && periodFromText("last week") === 7 && periodFromText("Which ads inside the Interest ABO 3 NOV campaign have the worst rate?") === null && periodFromText("created 3 Nov") === null ? null : "wrong") },
   { name: "a scoped ranking takes its period from the words, never from a slot", run: () => (rankFrameFromText("Which ads inside the Interest ABO 3 NOV campaign have the worst cart-to-purchase rate?")?.last_n_days === null && rankFrameFromText("Which ads inside the LAL CBO campaign have the worst cart-to-purchase rate in the last 30 days?")?.last_n_days === 30 ? null : "wrong") },
+  // ── the declarative skills: each file's own examples are run as tests, and its rules are sane ──
+  { name: "every skill file is complete (intent, plan, brief, widgets, examples)", run: () => { for (const s of SPECS) { if (!s.id || !s.intent || !s.plan?.length || !s.answer?.brief || !s.answer?.widgets?.length || !s.examples?.length) return `${s.id} is incomplete`; if (specFor(s.intent) !== s) return `${s.id} not registered`; } return null; } },
+  { name: "decide skill: its examples route to it and its counter-examples do not", run: () => { const s = specFor("entity_decision"); for (const q of s.examples) if (!DECIDE_Q.test(q)) return `does not route: ${q}`; for (const q of s.notExamples) if (DECIDE_Q.test(q)) return `wrongly routes: ${q}`; return null; } },
+  { name: "rank skill: its examples route to it and its counter-examples do not", run: () => { const s = specFor("ranked_scope"); for (const q of s.examples) if (!rankFrameFromText(q)) return `does not route: ${q}`; for (const q of s.notExamples) if (rankFrameFromText(q)) return `wrongly routes: ${q}`; return null; } },
+  { name: "decide skill rules: pause below the account's ROAS, scale above it, steps within the cap", run: () => { const r = specFor("entity_decision").rules; return r.pauseBelowRoasPct < 100 && r.scaleAboveRoasPct > 100 && r.scaleStepPct[1] <= specFor("entity_decision").actions.maxBudgetStepPct && r.minPurchases >= 1 ? null : bag(r); } },
 ];
 
 /** Golden answers (recorded real runs): each is replayed through today's display code. A knownFailing case must still fail; when it passes, the flag is stale. */

@@ -1,3 +1,5 @@
+import decideSpec from "../skillspec/decide_pause_or_scale";
+
 // Analyzers: pure functions that turn result rows into findings. They compute, they never fetch and never draw, so each can be tested with plain numbers.
 
 const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
@@ -34,7 +36,7 @@ export function fatigueScore(cur, prev) {
 }
 
 // Thresholds of the "decide whether to pause or scale" skill (from the playbooks: scale well above the account average with enough purchases, cut where clearly worse).
-export const DECISION_RULES = { minPurchases: 5, minImpressions: 3000, pauseBelowRoasPct: 50, scaleAboveRoasPct: 130, scaleStepPct: [10, 20], reviewAfterHours: 48 };
+export const DECISION_RULES = decideSpec.rules;
 
 /**
  * The decision about one item. cur / prev: its metrics now and before; account: the account's metrics now.

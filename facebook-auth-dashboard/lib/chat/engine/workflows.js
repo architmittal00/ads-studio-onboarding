@@ -1,5 +1,6 @@
 import { addVisual, hostOf, runTool } from "../tools";
 import { GRID_METRICS } from "../metrics";
+import { specFor } from "../skillspec";
 import { factsForDecision, factsForRanking } from "./facts";
 import { DECISION_RULES, decideEntity, premiseCheck } from "./analyzers";
 import { dataTable, fmt } from "../visuals";
@@ -565,8 +566,8 @@ async function explain(run, { emit }) { emit(0); run.noData = true; }
 
 export const WORKFLOWS = {
   site_audit: { plan: ["Find the website to review", "Screenshot the page on phone and desktop", "Review it like a conversion specialist", "Check how its traffic behaves", "Write the audit"], run: siteAudit },
-  ranked_scope: { plan: ["Find the campaign or ad set you mean", "Read every item inside it", "Rank them against the whole scope", "Write the answer"], run: rankedScope },
-  entity_decision: { plan: ["Find the item you mean", "Read how it did now and before", "Check what you said about it", "Apply the pause / keep / scale rules"], run: entityDecision },
+  ranked_scope: { plan: specFor("ranked_scope").plan, run: rankedScope },
+  entity_decision: { plan: specFor("entity_decision").plan, run: entityDecision },
   entity_followup: { plan: ["Find the items you mean", "Look up where they sit and how they are doing", "Write the answer"], run: entityFollowup },
   lifecycle: { plan: ["List what was launched in the window", "Read the edits people made", "Line launches up with who made them", "Write the answer"], run: lifecycle },
   delivery_check: { plan: ["Compare delivery now vs before", "Split it by campaign and ad set", "Plot impressions and frequency day by day", "Check the edits people made", "Write the answer"], run: deliveryCheck },
