@@ -1,0 +1,23 @@
+name: chat-tests
+# Ask Sentinel: regression checks, labelled question banks and end-to-end conversations (real engine, fake ad account, stand-in model).
+on:
+  pull_request:
+    paths: ["facebook-auth-dashboard/**", ".github/workflows/chat-tests.yml"]
+  push:
+    branches: [main]
+    paths: ["facebook-auth-dashboard/**"]
+jobs:
+  chat:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: facebook-auth-dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: facebook-auth-dashboard/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: bash scripts/chat-test.sh

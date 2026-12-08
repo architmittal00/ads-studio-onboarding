@@ -1,4 +1,4 @@
-import { CART_LEAK_Q, DECIDE_Q, accountScalarFrame, countFrameFromText, metaQuestion, landingFrameFromText, mentionsFromText, rankFrameFromText } from "./guards";
+import { CART_LEAK_Q, DECIDE_Q, accountScalarFrame, countFrameFromText, metaQuestion, plainRankingFrame, landingFrameFromText, mentionsFromText, rankFrameFromText } from "./guards";
 
 // Every wording-based question matcher in one list, so they can be tested TOGETHER: one question must be claimed by one skill (or by none, and then the
 // general path answers it). The engine reads the same functions; lib/chat/routingCorpus.js is the labelled bank of questions that checks them all.
@@ -9,6 +9,7 @@ export const MATCHERS = [
   { id: "count_items", match: (q, today, lastFrame) => countFrameFromText(q, today, lastFrame) },
   { id: "landing_pages", match: (q, today) => landingFrameFromText(q, today) },
   { id: "ranked_scope", match: (q) => rankFrameFromText(q) },
+  { id: "ranking", match: (q, today, lastFrame) => plainRankingFrame(q, today, lastFrame) },
   { id: "entity_decision", match: (q) => (DECIDE_Q.test(q) && mentionsFromText(q).length ? { mention: mentionsFromText(q)[0] } : null) },
   // a ranking INSIDE a named campaign / ad set that is by cart-to-purchase belongs to the ranking skill
   { id: "cart_leak", match: (q) => (CART_LEAK_Q.test(q) && !rankFrameFromText(q) ? { cart_leak: true } : null) },

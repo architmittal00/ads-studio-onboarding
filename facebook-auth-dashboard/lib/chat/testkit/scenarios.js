@@ -1,0 +1,189 @@
+import { addDays } from "./fakeMeta";
+import { runConversation } from "./conversation";
+import { todayIn } from "../tools";
+
+// Whole conversations, run through the real engine against the fake ad account. Each turn says what a person must be able to rely on: which skill answered, how big the
+// answer is, which period it covered, and that a follow-up keeps (or drops) the right context. Every conversation that went wrong live becomes a scenario here, with
+// its FOLLOW-UPS: most of the trouble is in the second and third question, not the first.
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const human = (iso) => `${Number(iso.slice(8))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+const rangeText = (a, b) => (a.slice(0, 7) === b.slice(0, 7) ? `${Number(a.slice(8))}–${Number(b.slice(8))} ${MONTHS[Number(a.slice(5, 7)) - 1]} ${a.slice(0, 4)}` : `${human(a)} to ${human(b)}`);
+
+const ONE_LINE = (r) => (r.blocks.length === 1 && r.blocks[0] === "markdown" && !r.hasGist && r.actions === 0 && r.widgets.length === 0 && r.text.length <= 320 && !/^#|\n\s*[-*] /.test(r.text) ? null : `not one line: blocks ${r.blocks}, ${r.text.length} chars`);
+const FULL = (r) => (r.hasGist ? null : "expected the full view (card + widgets)");
+const cap = (r) => r.out.capture || {};
+const result = (r, tool) => (cap(r).results || []).find((x) => x.name === tool)?.data;
+const periodOf = (r) => (r.out.provenance?.periods || [])[0];
+
+// The model is the least reliable part, so the same conversations also run against two BAD models: one that understands nothing ("explore" for everything) and one that
+// answers every question as a campaign ranking over one day. Code that routes by wording must still get the right skill, period and answer size.
+const MODELS = {
+  sloppy: {},
+  blank: { understand: () => ({ off_topic: false, intent: "explore", slots: {}, events: [], facts: [] }) },
+  wild: { understand: () => ({ off_topic: false, intent: "performance_lookup", slots: { level: "campaign", metric: "spend", order: "top", top_n: 5, last_n_days: 1 }, events: [], facts: [] }) },
+};
+
+/** Scenarios: ({ d, range, fake }) => [{ name, turns: [{ q, expect }] }]. expect: { intent, size: "one_line"|"full", textIncludes, textExcludes, pending, check(r, c) -> problem|null }. */
+export function buildScenarios(c) {
+  const { d, range } = c;
+  return [
+    { name: "a plain number is one line", turns: [
+      { q: "What was my ROAS last week?", expect: { intent: "account_metrics", size: "one_line", textIncludes: [d(-7), d(-1)], textExcludes: ["#"] } },
+    ] },
+    { name: "a number, then 'show the numbers behind this' gives the full view", turns: [
+      { q: "What was my ROAS last week?", expect: { intent: "account_metrics", size: "one_line" } },
+      { q: "show the numbers behind this", expect: { intent: "account_metrics", size: "full", check: (r) => (r.widgets.includes("kpis") ? null : `no tiles: ${r.widgets}`) } },
+    ] },
+    { name: "a dated week, then 'that week' for the lowest campaign: the dates and the order carry", turns: [
+      { q: `What was the blended cost per purchase for the week of ${range(d(-30), d(-24))}?`, expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-30)} to ${d(-24)}` ? null : `period ${periodOf(r)}`) } },
+      { q: "Which campaign had the lowest cost per purchase that week?", expect: { intent: "performance_lookup", size: "one_line", check: (r) => (periodOf(r) === `${d(-30)} to ${d(-24)}` ? (result(r, "rank_entities")?.order === "asc" ? null : `order ${result(r, "rank_entities")?.order}`) : `period ${periodOf(r)} (expected ${d(-30)} to ${d(-24)})`) } },
+    ] },
+    { name: "a count is a real count, never the cap, and 'this day' is carried", turns: [
+      { q: "how many total ads were live yesterday?", expect: { intent: "count_items", size: "one_line", check: (r, x) => { const n = x.fake.ads.filter((a) => x.fake.day(a, d(-1))).length; const shown = (r.text.match(/\d[\d,]*/g) || []).map((t) => Number(t.replace(/,/g, ""))); return shown.includes(n) && !shown.includes(300) ? null : `expected ${n} live ads, text says ${r.text}`; } } },
+    ] },
+    { name: "'what period did you consider?' is answered from the last answer", turns: [
+      { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
+      { q: "what is the period you have considered here?", expect: { intent: "explain_previous", textIncludes: [d(-7), d(-1)], check: (r) => (r.out.capture?.results?.length ? "fetched new data to explain" : null) } },
+    ] },
+    { name: "a ranking, then a pointer at its items, then a switch to the account", turns: [
+      { q: "Show me my top 5 ad sets by spend in the last 14 days", expect: { intent: "performance_lookup", size: "full", check: (r) => (r.widgets.includes("bars") && r.widgets.includes("table") ? null : `widgets ${r.widgets}`) } },
+      { q: "Which campaigns are these five ad sets sitting inside?", expect: { intent: "entity_followup", check: (r) => ((cap(r).computed?.these || []).length === 5 ? null : `items ${(cap(r).computed?.these || []).length}`) } },
+      { q: "How did the blended cost per purchase move versus the previous week?", expect: { intent: "account_metrics", check: (r) => ((cap(r).results || []).some((x) => x.name === "get_account_metrics") ? null : "not an account question") } },
+    ] },
+    { name: "a ranking, then 'and the worst?': same level, metric and period, other end", turns: [
+      { q: "Show me my top 5 ad sets by spend in the last 14 days", expect: { intent: "performance_lookup" } },
+      { q: "and the worst?", expect: { intent: "performance_lookup", check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "rank_entities"); return a?.args?.level === "adset" && a.args.order === "asc" && a.args.last_n_days === 14 ? null : `args ${JSON.stringify(a?.args)}`; } } },
+    ] },
+    { name: "a ranking inside a campaign ignores a month read as a period", turns: [
+      { q: "Which ads inside the Interest ABO 3 NOV campaign have the worst cart-to-purchase rate?", expect: { intent: "ranked_scope", size: "full", check: (r) => (periodOf(r) === `${d(-14)} to ${d(-1)}` ? ((result(r, "rank_entities")?.ranked || []).length >= 3 ? null : "fewer than 3 ads ranked") : `period ${periodOf(r)}`) } },
+    ] },
+    { name: "a pause question with two ads of the same name asks which, then answers about the one picked", turns: [
+      { q: "Should I pause prs_Jackets_pre_ces_CAT_cee_3Nov given its frequency is rising and CTR is falling?", expect: { check: (r) => (r.out.pending || r.intent === "entity_decision" ? null : `intent ${r.intent}`) } },
+      { q: "the first one", expect: { intent: "entity_decision", check: (r) => (r.hasGist || r.text ? null : "no answer") } },
+    ] },
+    { name: "a top item is one line", turns: [
+      { q: "Which campaign has the best ROAS?", expect: { intent: "performance_lookup", size: "one_line", check: (r, x) => (x.fake.campaigns.some((cm) => r.text.includes(cm.name.slice(0, 20))) ? null : `no campaign named: ${r.text}`) } },
+    ] },
+    { name: "a concept question stays a concept question after a data answer", modelDependent: true, turns: [
+      { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
+      { q: "What does ROAS mean?", expect: { intent: "explain_concept" } },
+    ] },
+    // ── follow-ups on a period ──
+    { name: "number, then another metric: the period stays", turns: [
+      { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
+      { q: "what about the cost per purchase?", expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-7)} to ${d(-1)}` ? ((cap(r).results || [])[0]?.args?.metrics?.includes("cost_per_purchase") ? null : "metric not changed") : `period ${periodOf(r)}`) } },
+    ] },
+    { name: "number, then another period: the metric stays", turns: [
+      { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
+      { q: "and for the last 30 days?", expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-30)} to ${d(-1)}` ? ((cap(r).results || [])[0]?.args?.metrics?.[0] === "roas" ? null : "metric lost") : `period ${periodOf(r)}`) } },
+    ] },
+    { name: "number, then 'which campaign drove that?': the week and the metric carry into a ranking", turns: [
+      { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
+      { q: "which campaign has the best one that week?", expect: { intent: "performance_lookup", check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "rank_entities"); return a?.args?.metric === "roas" && a.args.last_n_days === 7 ? null : `args ${JSON.stringify(a?.args)}`; } } },
+    ] },
+    // ── follow-ups on a ranking ──
+    { name: "ranking, then 'and for ads?': the level changes, the metric and period stay", turns: [
+      { q: "Show me my top 5 ad sets by spend in the last 14 days", expect: { intent: "performance_lookup" } },
+      { q: "and for ads?", expect: { intent: "performance_lookup", check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "rank_entities"); return a?.args?.level === "ad" && a.args.metric === "spend" && a.args.last_n_days === 14 ? null : `args ${JSON.stringify(a?.args)}`; } } },
+    ] },
+    { name: "ranking, then 'same for last month'", turns: [
+      { q: "Show me my top 5 campaigns by spend in the last 7 days", expect: { intent: "performance_lookup" } },
+      { q: "same for last month", expect: { intent: "performance_lookup", check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "rank_entities"); return a?.args?.level === "campaign" && a.args.last_n_days === 30 ? null : `args ${JSON.stringify(a?.args)}`; } } },
+    ] },
+    { name: "ranking, then 'what about by ROAS?'", turns: [
+      { q: "Show me my top 5 campaigns by spend in the last 14 days", expect: { intent: "performance_lookup" } },
+      { q: "what about by ROAS?", expect: { intent: "performance_lookup", check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "rank_entities"); return a?.args?.metric === "roas" && a.args.level === "campaign" && a.args.last_n_days === 14 ? null : `args ${JSON.stringify(a?.args)}`; } } },
+    ] },
+    { name: "ranking, then 'which of them has the best ROAS?'", turns: [
+      { q: "Show me my top 5 campaigns by spend in the last 14 days", expect: { intent: "performance_lookup" } },
+      { q: "which of them has the best ROAS?", expect: { intent: "entity_followup", check: (r) => ((cap(r).computed?.these || []).length === 5 ? null : `items ${(cap(r).computed?.these || []).length}`) } },
+    ] },
+    { name: "ranking, then 'why only 5?' is answered from the last answer", turns: [
+      { q: "Show me my top 5 ad sets by spend in the last 14 days", expect: { intent: "performance_lookup" } },
+      { q: "why only 5?", expect: { intent: "explain_previous", check: (r) => (r.out.capture?.results?.length ? "fetched new data to explain" : null) } },
+    ] },
+    { name: "ranking, then 'I didn't get it'", turns: [
+      { q: "Show me my top 5 ad sets by spend in the last 14 days", expect: { intent: "performance_lookup" } },
+      { q: "can you explain i didn't get it", expect: { intent: "explain_previous", textIncludes: [d(-14), d(-1)] } },
+    ] },
+    // ── follow-ups on a count ──
+    { name: "count, then 'and campaigns?': the day stays", turns: [
+      { q: "how many total ads were live yesterday?", expect: { intent: "count_items", size: "one_line" } },
+      { q: "and campaigns?", expect: { intent: "count_items", size: "one_line", check: (r) => ((cap(r).results || [])[0]?.args?.level === "campaign" ? null : `args ${JSON.stringify((cap(r).results || [])[0]?.args)}`) } },
+    ] },
+    { name: "count, then 'how many are active right now?'", turns: [
+      { q: "how many ads were live yesterday?", expect: { intent: "count_items" } },
+      { q: "how many ads are active right now?", expect: { intent: "count_items", size: "one_line", check: (r) => ((cap(r).results || [])[0]?.args?.mode === "active_now" ? null : `args ${JSON.stringify((cap(r).results || [])[0]?.args)}`) } },
+    ] },
+    { name: "count, then 'which of them spent the most?': a ranking for that day", turns: [
+      { q: "how many ads were live yesterday?", expect: { intent: "count_items" } },
+      { q: "which ads spent the most that day?", expect: { intent: "performance_lookup", check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "rank_entities"); return a?.args?.level === "ad" && (a.args.since === d(-1) || a.args.last_n_days === 1) ? null : `args ${JSON.stringify(a?.args)}`; } } },
+    ] },
+    // ── switching topic ──
+    { name: "ranking of campaigns, then the overall account for a period: no leftovers", turns: [
+      { q: "Show me my top 5 campaigns by spend in the last 7 days", expect: { intent: "performance_lookup" } },
+      { q: `What is the account-level blended cost per purchase and ROAS for ${range(d(-10), d(-4))}?`, expect: { intent: "account_metrics", check: (r) => (periodOf(r) === `${d(-10)} to ${d(-4)}` ? null : `period ${periodOf(r)}`) } },
+    ] },
+    { name: "a decision, then a switch to a number", turns: [
+      { q: "Should I pause the Interest ABO 3 NOV campaign?", expect: { intent: "entity_decision" } },
+      { q: "What was my ROAS last week?", expect: { intent: "account_metrics", size: "one_line" } },
+    ] },
+    { name: "a number, then a different question about a named campaign", turns: [
+      { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
+      { q: "Which ads inside the Interest ABO 3 NOV campaign have the lowest CTR?", expect: { intent: "ranked_scope", check: (r) => (periodOf(r) === `${d(-14)} to ${d(-1)}` ? null : `period ${periodOf(r)}`) } },
+    ] },
+    // ── ambiguity and unknowns ──
+    { name: "a name that exists nowhere is said so, not guessed", turns: [
+      { q: "Should I pause the Zebra Mango campaign?", expect: { check: (r) => (/could not find|not find/i.test(r.text) ? null : `text: ${r.text.slice(0, 120)}`) } },
+    ] },
+    { name: "a pause request asks for confirmation and changes nothing", modelDependent: true, turns: [
+      { q: "pause the Interest ABO 3 NOV campaign", expect: { check: (r, x) => ((r.out.pending || r.blocks.includes("actions")) && x.fake.state.writes.length === 0 ? null : `writes ${x.fake.state.writes.length}, pending ${!!r.out.pending}`) } },
+    ] },
+    { name: "'no' to a pending change cancels it", modelDependent: true, turns: [
+      { q: "pause the Interest ABO 3 NOV campaign", expect: {} },
+      { q: "no", expect: { check: (r, x) => (/cancel/i.test(r.text) && x.fake.state.writes.length === 0 ? null : `text: ${r.text.slice(0, 80)}, writes ${x.fake.state.writes.length}`) } },
+    ] },
+    { name: "'yes' to a pending change makes exactly that change", modelDependent: true, turns: [
+      { q: "pause the Interest ABO 3 NOV campaign", expect: {} },
+      { q: "yes", expect: { check: (r, x) => (x.fake.state.writes.length === 1 && x.fake.state.writes[0].status === "PAUSED" ? null : `writes ${JSON.stringify(x.fake.state.writes)}`) } },
+    ] },
+    // ── size ──
+    { name: "'show me my top 5 ad sets' is a list, not a line", turns: [
+      { q: "Show me my top 5 ad sets by spend in the last 14 days", expect: { intent: "performance_lookup", size: "full" } },
+    ] },
+    { name: "'which ad set drove the most reach?' is one line", turns: [
+      { q: "Which ad set drove the most reach?", expect: { intent: "performance_lookup", size: "one_line" } },
+    ] },
+  ];
+}
+
+/** Runs every scenario. -> { passed, total, failures: [{ scenario, turn, problem }] } */
+export async function runScenarios({ only = null } = {}) {
+  const today = todayIn("Asia/Kolkata");
+  const c = { d: (n) => addDays(today, n), range: rangeText };
+  const failures = []; let total = 0;
+  for (const sc of buildScenarios(c)) {
+    if (only && !sc.name.includes(only)) continue;
+    for (const mode of sc.modelDependent ? ["sloppy"] : ["sloppy", "blank", "wild"]) {
+    let run;
+    try { run = await runConversation({ turns: sc.turns.map((t) => t.q), today, script: MODELS[mode] }); } catch (e) { total += sc.turns.length; failures.push({ scenario: `${sc.name} [${mode} model]`, turn: "-", problem: `crashed: ${String(e?.stack || e).slice(0, 300)}` }); continue; }
+    sc.turns.forEach((t, i) => {
+      total += 1;
+      const r = run.results[i]; const e = t.expect || {};
+      const problems = [];
+      if (!r) { problems.push("no answer"); }
+      else {
+        if (e.intent && r.intent !== e.intent) problems.push(`intent ${r.intent}, expected ${e.intent}`);
+        if (e.size === "one_line") { const p = ONE_LINE(r); if (p) problems.push(p); }
+        if (e.size === "full") { const p = FULL(r); if (p) problems.push(p); }
+        for (const s of e.textIncludes || []) if (!r.text.includes(s)) problems.push(`text lacks "${s}"`);
+        for (const s of e.textExcludes || []) if (r.text.includes(s)) problems.push(`text has "${s}"`);
+        if (e.pending === true && !r.out.pending) problems.push("expected a question back");
+        if (e.check) { const p = e.check(r, { fake: run.fake, d: c.d }); if (p) problems.push(p); }
+      }
+      if (problems.length) failures.push({ scenario: mode === "sloppy" ? sc.name : `${sc.name} [${mode} model]`, turn: `${i + 1}: ${t.q.slice(0, 60)}`, problem: problems.join("; ") });
+    });
+    }
+  }
+  return { passed: total - failures.length, total, failures };
+}

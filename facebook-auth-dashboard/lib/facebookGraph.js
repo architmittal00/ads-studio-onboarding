@@ -100,7 +100,11 @@ async function graphRequest({ method, path, url, redactedUrl, init, isWrite }) {
   throw lastErr;
 }
 
+// Test seam: lib/chat/testkit swaps the network for a fake ad account so whole conversations can run offline. Never set in production.
+export const testHooks = {};
+
 export async function graphGet(path, accessToken, params = {}) {
+  if (testHooks.graphGet) return testHooks.graphGet(path, accessToken, params);
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null) {
@@ -122,6 +126,7 @@ export async function graphGet(path, accessToken, params = {}) {
 // for rate-limit rejections (nothing was executed), never for ambiguous
 // failures that might have been applied.
 export async function graphPost(path, accessToken, params = {}) {
+  if (testHooks.graphPost) return testHooks.graphPost(path, accessToken, params);
   const body = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null) {

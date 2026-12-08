@@ -297,7 +297,8 @@ async function explainPrevious(run, { emit }) {
   if (!pv) { run.gaps.push("There is no record of how the previous answer was built."); emit(1); return; }
   run.items.push({ label: "The record of the previous answer", data: null });
   run.computed.previous_answer = { question_it_answered: pv.question, kind_of_answer: pv.intent, period_covered: pv.periods, defaults: pv.defaults, data_steps: pv.tools, limits: pv.limits, scope: pv.scope };
-  run.facts = (pv.facts || []).map((f, i) => ({ id: `F${i + 1}`, label: f.label, text: f.text }));
+  const lead = [...(pv.periods?.length ? [{ label: "the period the previous answer covered", text: pv.periods.join(" and ") }] : []), ...(pv.defaults || []).map((t) => ({ label: "a default that was used because no period was named", text: t })), ...(pv.limits || []).map((t) => ({ label: "a limit of the previous answer", text: t }))];
+  run.facts = [...lead, ...(pv.facts || [])].map((f, i) => ({ id: `F${i + 1}`, label: f.label, text: f.text }));
   run.notes.push(`The person asks about HOW the previous answer was built: ${run.question}. Answer that, from computed.previous_answer and the facts. No new data.`);
   emit(1);
 }

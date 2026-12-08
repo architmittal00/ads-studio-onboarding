@@ -74,7 +74,8 @@ export function fixLookupOrder(message, slots) {
   else if (/\bworst\b/i.test(q)) order = dir === -1 ? "top" : "bottom";
   return order && order !== slots.order ? { ...slots, order } : slots;
 }
-const clampInt = (v, lo, hi) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(Math.max(n, lo), hi) : null; };
+// null / undefined / "" mean "not stated" (Number(null) is 0, which used to clamp to 1: a missing period became "last 1 day")
+const clampInt = (v, lo, hi) => { if (v === null || v === undefined || v === "") return null; const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(Math.max(n, lo), hi) : null; };
 const isoDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : null);
 const oneOf = (v, list) => (list.includes(v) ? v : null);
 
@@ -139,7 +140,10 @@ export async function understand({ message, today, tail = "", pending = null, si
     const rawSlots = intent === "performance_lookup" ? fixLookupOrder(message, fixLookupMetric(message, cleanSlots(intent, rerouted ? lookupFromText(message, cleanSlots("explore", out.slots)) : out.slots))) : cleanSlots(intent, out.slots);
     // The model's period is trusted only when the question states one in its own words ("3 NOV" was once read as "last 1 day").
     const statedPeriod = periodFromText(message, today) !== null || !!datesFromText(message, today);
-    const slots = rawSlots.last_n_days && !statedPeriod ? { ...rawSlots, last_n_days: null } : rawSlots;
+    // a period the words state is applied even when the model left it out; one the words do not state is dropped
+    const wordsDays = periodFromText(message, today);
+    // the words win over the model: a period they state is applied (even over a different number the model gave); one they do not state is dropped
+    const slots = !statedPeriod ? (rawSlots.last_n_days ? { ...rawSlots, last_n_days: null } : rawSlots) : (wordsDays && !datesFromText(message, today) ? { ...rawSlots, last_n_days: wordsDays } : rawSlots);
     return {
       offTopic: out.off_topic === true,
       intent,

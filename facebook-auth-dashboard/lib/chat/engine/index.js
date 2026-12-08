@@ -15,8 +15,9 @@ import { runTool } from "../tools";
 import { buildGist } from "./gist";
 import { bindFacts } from "./facts";
 import { buildProvenance } from "./provenance";
+import { DETAIL_Q, answerSize, shrinkAnswer } from "./size";
 import { skillMatches } from "./matchers";
-import { accountScalarFrame, metaQuestion, countFrameFromText, landingFrameFromText, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { plainRankingFrame, patchFrame, accountScalarFrame, metaQuestion, countFrameFromText, landingFrameFromText, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -73,8 +74,13 @@ async function saveStated({ u, message, ctx, accountFacts, email, accountId }) {
   return saved;
 }
 
+const metaIsOn = (u) => u.intent === "explain_previous";
+
 export async function runChatTurn(params) {
-  const { token, accountId, email, threadId, accountFacts = [], history = [], pending = null, lastEntities = null, lastFrame = null, lastProvenance = null, message, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
+  const { token, accountId, email, threadId, accountFacts = [], history = [], pending = null, lastEntities = null, lastFrame = null, lastProvenance = null, message: rawMessage, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
+  // "Show the numbers behind this" after a short answer: the same question again, at full size.
+  const detail = DETAIL_Q.test(String(rawMessage || "")) && lastProvenance?.size && lastProvenance.size !== "full" && lastProvenance.question ? lastProvenance : null;
+  const message = detail ? detail.question : rawMessage;
   const started = Date.now();
   const stopCheck = () => { if (shouldStop()) throw new Cancelled(); };
   // The live activity log: every step that really runs is announced with what it does, and finished with how long it took.
@@ -109,16 +115,22 @@ export async function runChatTurn(params) {
     u.slots = { ...u.slots, refs: lastEntities, last_n_days: u.slots?.last_n_days || 14 };
   }
   // "and last week?", "what about CTR?": a follow-up that does not state its own period, metric, level or cut keeps the last answer's.
+  // "Which campaign has the best ROAS?": a plain ranking is read from the words (level, metric, which end, how many, period); the model's slots never override it.
+  const ranking = !pending?.ask && !metaIsOn(u) && !["site_audit", "explain_concept", "save_context", "take_action", "entity_followup"].includes(u.intent) ? plainRankingFrame(message, today, lastFrame) : null;
+  if (ranking) { u.intent = "performance_lookup"; u.slots = { ...u.slots, ...ranking }; }
+  // "and for ads?", "same for last month", "what about by ROAS?", "and campaigns?": the previous question with one thing changed, re-asked without the model.
+  const patch = !pending?.ask && !ranking && u.intent !== "explain_previous" && u.intent !== "take_action" ? patchFrame(message, lastFrame, today) : null;
+  if (patch) { u.intent = patch.intent; u.slots = { ...u.slots, ...patch.slots }; }
   const carried = inheritFrame(message, u, ctxShift.mode === "continue" ? lastFrame : ctxShift.mode === "switch" && ctxShift.shape ? shapeOnly(lastFrame) : null);
   u.slots = carried.slots;
   // "What is the account-level blended cost per purchase and ROAS for 1-7 Dec?": the account's own number(s), not a ranking of campaigns.
-  const acctFrame = !pending?.ask && !["site_audit", "explain_concept", "explain_previous", "save_context", "take_action", "entity_followup"].includes(u.intent) ? accountScalarFrame(message, today, lastFrame) : null;
+  const acctFrame = !pending?.ask && !patch && !["site_audit", "explain_concept", "explain_previous", "save_context", "take_action", "entity_followup"].includes(u.intent) ? accountScalarFrame(message, today, lastFrame) : null;
   if (acctFrame) { u.intent = "account_metrics"; u.slots = { ...u.slots, ...acctFrame }; }
   // "Where do my ads land?": the PAGES the ads send people to (not the placements they appear in).
-  const landing = !pending?.ask && !acctFrame && !["site_audit", "explain_concept", "explain_previous", "save_context", "take_action", "entity_followup"].includes(u.intent) ? landingFrameFromText(message, today) : null;
+  const landing = !pending?.ask && !patch && !acctFrame && !["site_audit", "explain_concept", "explain_previous", "save_context", "take_action", "entity_followup"].includes(u.intent) ? landingFrameFromText(message, today) : null;
   if (landing) { u.intent = "landing_pages"; u.slots = { ...u.slots, ...landing }; }
   // "How many ads were live this day?": a COUNT (never the length of a capped ranking).
-  const counting = !pending?.ask && !acctFrame && !landing && !["site_audit", "explain_concept", "explain_previous", "save_context", "take_action", "entity_followup"].includes(u.intent) ? countFrameFromText(message, today, lastFrame) : null;
+  const counting = !pending?.ask && !patch && !acctFrame && !landing && !["site_audit", "explain_concept", "explain_previous", "save_context", "take_action", "entity_followup"].includes(u.intent) ? countFrameFromText(message, today, lastFrame) : null;
   if (counting) { u.intent = "count_items"; u.slots = { ...u.slots, ...counting }; }
   act({ id: "understood", label: `Understood this as ${INTENT_LABEL[u.intent] || specFor(u.intent)?.label || "a question"}`, state: "done", ms: tUnderstand });
 
@@ -176,7 +188,8 @@ export async function runChatTurn(params) {
   }
 
   const wf = WORKFLOWS[u.intent];
-  const run = { results: [], ledger: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, defaults: [], gaps: [], notes: [...(carried.inherited.length ? [`Carried over from the previous question because this one did not state its own: ${carried.inherited.join(", ")}. Say so in one short line so the person can correct it.`] : []), ...(ctxShift.mode === "switch" ? [`This question moves to a different scope than the previous answer (${ctxShift.switched.join(", ")}). Do not reuse the earlier items or their numbers.`] : [])], facts: accountFacts, slots: u.slots, events: u.events };
+  const size = detail ? "full" : answerSize({ intent: u.intent, slots: u.slots, message });
+  const run = { size, results: [], ledger: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, defaults: [], gaps: [], notes: [...(carried.inherited.length ? [`Carried over from the previous question because this one did not state its own: ${carried.inherited.join(", ")}. Say so in one short line so the person can correct it.`] : []), ...(ctxShift.mode === "switch" ? [`This question moves to a different scope than the previous answer (${ctxShift.switched.join(", ")}). Do not reuse the earlier items or their numbers.`] : [])], facts: accountFacts, slots: u.slots, events: u.events };
   const emit = () => stopCheck();
   mark = Date.now();
   const res = await wf.run(run, { emit });
@@ -279,15 +292,18 @@ export async function runChatTurn(params) {
 
   if (!failed) { const dt = draftTalk(answer); if (dt) checks.push({ check: "draft_talk", reason: dt }); }
   onAction({ id: "check", label: "Checked the answer", state: "done", ms: Date.now() - mark });
-  const report = failed ? { blocks: [{ type: "markdown", text: answer }], followups: [] } : parseReport(answer, ctx.visuals);
+  // A one-line (or short) answer is just its text: no card, no chart, no action list; the bigger view is offered as a follow-up.
+  const direct = !failed && size !== "full";
+  if (direct) answer = shrinkAnswer(answer, size);
+  const report = failed ? { blocks: [{ type: "markdown", text: answer }], followups: [] } : direct ? { blocks: [{ type: "markdown", text: answer }], followups: [...(size === "one_line" ? ["Show the numbers behind this"] : []), ...(specFor(u.intent)?.answer.followups || DEFAULT_FOLLOWUPS[u.intent] || DEFAULT_FOLLOWUPS.explore)].slice(0, 4) } : parseReport(answer, ctx.visuals);
   // "Do it" buttons: an action item the writer tied to a named campaign / ad set / ad becomes runnable only when that item is found by id in the evidence.
-  if (!failed) {
+  if (!failed && !direct) {
     const byName = async (level, name) => { const r = await runTool("list_entities", { level, names: [name] }, ctx); const hit = (r?.items || []).filter((x) => String(x.name).toLowerCase() === String(name).toLowerCase()); return hit.length === 1 ? hit[0].id : null; };
     for (const b of report.blocks) if (b.type === "actions") b.items = await resolveActions(b.items, run.results, byName);
   }
   // The at-a-glance layer goes on top; the written answer stays below it, without the headline (the card has it) and without repeating the charts already shown.
   let gistOut = null;
-  if (!failed) {
+  if (!failed && !direct) {
     const headline = (String(answer).match(/^#\s+(.+)$/m) || [])[1] || "";
     const build = () => buildGist({ intent: u.intent, headline: headline.replace(/\*\*/g, ""), run, visuals: ctx.visuals, account: meta.name, currency: meta.currency });
     let gist = build();
@@ -318,5 +334,5 @@ export async function runChatTurn(params) {
   // What this answer was built from, kept for replay (lib/chat/replay.js): never sent to the browser.
   const dropViz = (d) => { if (!d || typeof d !== "object" || Array.isArray(d)) return d; const { visuals, ...rest } = d; void visuals; return rest; };
   const capture = failed ? null : { v: 1, question: message, today, account: meta.name, currency: meta.currency, intent: u.intent, slots: u.slots, results: run.results.map((r) => ({ name: r.name, args: r.args, data: dropViz(r.data) })), visuals: ctx.visuals, items: run.items, gaps: run.gaps, notes: run.notes, computed: run.computed, ledger: run.ledger, answer, verdict: gistOut?.verdict || null, widgets: (gistOut?.items || []).map((v) => ({ type: v.type, title: v.title || "" })), checks, qframe, context: ctxShift, route: skillMatches(message, today, lastFrame).map((m) => m.id) };
-  return { provenance: u.intent === "explain_previous" ? lastProvenance : failed ? null : buildProvenance({ question: message, intent: u.intent, slots: u.slots, results: run.results, gaps: run.gaps, facts: run.facts, notes: run.notes, defaults: run.defaults }), capture, memo, entities, frame: u.intent === "entity_followup" ? undefined : frameOf(u), answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
+  return { provenance: u.intent === "explain_previous" ? lastProvenance : failed ? null : buildProvenance({ question: message, intent: u.intent, slots: u.slots, results: run.results, gaps: run.gaps, facts: run.facts, notes: run.notes, defaults: run.defaults, size }), capture, memo, entities, frame: u.intent === "entity_followup" ? undefined : frameOf(u), answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
 }
