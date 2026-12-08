@@ -328,8 +328,19 @@ export default function Chat() {
               <div className={styles.rowBot}>
                 <div className={styles.working}>
                   <div className={styles.workHead}><span className={styles.dots}><i /><i /><i /></span>{status}<Elapsed since={run?.startedAt} /><button type="button" className={styles.stopLink} disabled={run?.stopping} onClick={() => stop(activeId || DRAFT_KEY)}>{run?.stopping ? "Stopping…" : "Stop"}</button></div>
-                  <p className={styles.bgNote}>Deep answers take 1–2 minutes (a page review adds about 40 seconds). You can open another conversation or screen; I will keep working and tell you when it is ready.</p>
-                  {plan && (
+                  <p className={styles.bgNote}>This is what I am doing right now. You can open another conversation or screen; I will keep working and tell you when it is ready.</p>
+                  {run?.actions?.length > 0 ? (
+                    <ul className={styles.actLog}>
+                      {run.actions.map((a) => (
+                        <li key={a.id} className={a.state === "running" ? styles.actNow : a.state === "error" ? styles.actErr : styles.actDone}>
+                          {a.state === "running" ? <span className={styles.actSpin} /> : a.state === "error" ? <CloseIcon size={12} /> : <CheckIcon size={12} />}
+                          <span>{a.label}</span>
+                          {a.state !== "running" && a.ms > 600 && <em>{(a.ms / 1000).toFixed(1)}s</em>}
+                          {a.state === "error" && <em>could not be read</em>}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : plan && (
                     <ol className={styles.planList}>
                       {plan.steps.map((st, i) => { const done = Math.min(plan.done, plan.steps.length - 1); return <li key={st} className={i < done ? styles.planDone : i === done ? styles.planNow : ""}>{i < done ? <CheckIcon size={12} /> : <span className={styles.planDot} />}{st}</li>; })}
                     </ol>

@@ -53,6 +53,7 @@ export default async function handler(req, res) {
   const watcher = setInterval(async () => {
     try { if (!stopRequested && await stopWasRequested(run.id)) { stopRequested = true; abort.abort(); } } catch { /* try again next tick */ }
   }, 1500);
+  const actionsLog = [];
   const track = (patch) => { patchRun(run.id, patch).catch(() => {}); };
   let finalStatus = "error";
   try {
@@ -75,6 +76,12 @@ export default async function handler(req, res) {
       onStatus: (s) => { send({ type: "status", text: s }); track({ text: s }); },
       onPlan: (steps, skills) => { send({ type: "plan", steps, skills }); track({ plan: { steps, skills } }); },
       onStep: (n) => { send({ type: "step", n }); track({ step: n }); },
+      onAction: (e) => {
+        send({ type: "action", ...e });
+        const i = actionsLog.findIndex((x) => x.id === e.id);
+        if (i >= 0) actionsLog[i] = { ...actionsLog[i], ...e }; else actionsLog.push(e);
+        track({ plan: { actions: actionsLog } });
+      },
     });
     const usedModel = out.stopped === "backup-model" ? FALLBACK_MODEL.id : CHAT_MODEL.id;
     const meta = { trace: out.trace, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, ms: out.ms, model: usedModel, stopped: out.stopped || undefined, failed: out.failed || undefined, debug: out.debug, blocks: out.blocks, followups: out.followups, skills: out.skills, refused: out.refused || undefined, memo: out.memo || undefined, intent: out.intent, pending: out.pending || undefined, checks: out.checks, timings: out.timings };

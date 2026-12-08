@@ -1,0 +1,23 @@
+import { hostOf } from "../tools";
+
+// What a data step is doing, in words, from its real arguments. This is what the person sees while the answer is being prepared, so it
+// must say what is actually being fetched (not a canned list for the kind of question).
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const day = (iso) => { const [, m, d] = String(iso).split("-"); return `${Number(d)} ${MONTHS[Number(m) - 1] || ""}`; };
+const span = (a) => (a.since && a.until ? `${day(a.since)}–${day(a.until)}` : a.last_n_days ? `the last ${a.last_n_days} days` : "the last 7 days");
+const words = (s) => String(s || "").replace(/_/g, " ");
+
+export function describe(name, a = {}) {
+  switch (name) {
+    case "compare_periods": return `Comparing ${span(a)} with the period before it${a.breakdown && a.breakdown !== "none" ? `, by ${words(a.breakdown)}` : ""} (${a.level || "campaign"}s)`;
+    case "get_performance": return a.daily ? `Plotting the account day by day, ${span(a)}` : `Ranking ${a.level || "campaign"}s by ${words(a.sort_by || "spend")}, ${span(a)}${a.breakdown && a.breakdown !== "none" ? `, by ${words(a.breakdown)}` : ""}`;
+    case "get_funnel": return `Walking the conversion funnel, ${span(a)}${a.split_by && a.split_by !== "none" ? `, split by ${a.split_by}` : ""}`;
+    case "get_breakdown": return `Splitting ${span(a)} by ${words(a.dimension)}${a.compare === false ? "" : " and comparing with the period before"}`;
+    case "get_changes": return `Reading the account's change history (last ${a.last_n_days || 7} days)`;
+    case "get_landing_pages": return "Finding the pages your ads send traffic to";
+    case "read_landing_page": return `Reading the text of ${hostOf(a.url) || "the page"}`;
+    case "review_page_visually": return `Opening ${hostOf(a.url) || "the page"}, taking phone and desktop screenshots and reviewing them`;
+    case "list_entities": return `Listing ${a.level || "campaign"}s with their budgets and status`;
+    default: return "Working…";
+  }
+}

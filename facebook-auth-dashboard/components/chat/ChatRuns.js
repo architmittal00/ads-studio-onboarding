@@ -5,7 +5,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 // screen or another browser tab does not lose it. The server also keeps working if the tab closes, and saves its progress, so
 // after a reload the runs are picked up again by polling. Finished answers wait as "unread" until their conversation is opened.
 const Ctx = createContext(null);
-const DRAFT = "draft"; // a new conversation's run, until the server tells us its id
+const DRAFT = "draft";
+const upsert = (list = [], e) => { const i = list.findIndex((x) => x.id === e.id); return i >= 0 ? list.map((x, k) => (k === i ? { ...x, ...e } : x)) : [...list, e]; }; // a new conversation's run, until the server tells us its id
 
 const USED_KEY = "sentinel-chat-used"; // only people who have used the chat are checked for running answers on page load
 const used = () => { try { return localStorage.getItem(USED_KEY) === "1"; } catch { return false; } };
@@ -47,14 +48,14 @@ export function ChatRunsProvider({ children }) {
   // Follow a run that is happening on the server without a stream we are reading (after a reload, or a dropped connection).
   const watch = useCallback((threadId, initial) => {
     if (polls.current.has(threadId)) return;
-    setRuns((r) => (r[threadId] ? r : { ...r, [threadId]: { text: initial?.text || "Working…", plan: initial?.plan ? { steps: initial.plan.steps, done: initial.step || 0, skills: initial.plan.skills } : null, startedAt: initial?.startedAt ? new Date(initial.startedAt).getTime() : Date.now(), stopping: !!initial?.stopping } }));
+    setRuns((r) => (r[threadId] ? r : { ...r, [threadId]: { text: initial?.text || "Working…", plan: initial?.plan?.steps ? { steps: initial.plan.steps, done: initial.step || 0, skills: initial.plan.skills } : null, actions: initial?.plan?.actions || [], startedAt: initial?.startedAt ? new Date(initial.startedAt).getTime() : Date.now(), stopping: !!initial?.stopping } }));
     const id = setInterval(async () => {
       try {
         const res = await fetch(`/api/chat/threads?id=${encodeURIComponent(threadId)}`);
         const j = await res.json();
         if (!res.ok) return;
         if (j.run?.status === "running") {
-          patch(threadId, { text: j.run.text || "Working…", plan: j.run.plan ? { steps: j.run.plan.steps, done: j.run.step || 0, skills: j.run.plan.skills } : null, stopping: !!j.run.stopping });
+          patch(threadId, { text: j.run.text || "Working…", plan: j.run.plan?.steps ? { steps: j.run.plan.steps, done: j.run.step || 0, skills: j.run.plan.skills } : null, actions: j.run.plan?.actions || [], stopping: !!j.run.stopping });
           return;
         }
         clearInterval(id); polls.current.delete(threadId);
@@ -115,6 +116,7 @@ export function ChatRunsProvider({ children }) {
             }
             setLastThread({ id: ev.id, accountId: ev.accountId, tick: ++tick.current });
           } else if (ev.type === "status") patch(key, { text: ev.text });
+          else if (ev.type === "action") setRuns((r) => (r[key] ? { ...r, [key]: { ...r[key], actions: upsert(r[key].actions, ev) } } : r));
           else if (ev.type === "plan") patch(key, { plan: { steps: ev.steps, done: 0, skills: ev.skills } });
           else if (ev.type === "step") setRuns((r) => (r[key]?.plan ? { ...r, [key]: { ...r[key], plan: { ...r[key].plan, done: ev.n } } } : r));
           else if (ev.type === "done") { finished = true; finish(key, ev.message, ev.allowance); }
