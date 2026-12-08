@@ -1,11 +1,11 @@
 import { addVisual, hostOf, runTool } from "../tools";
-import { dataTable } from "../visuals";
+import { dataTable, fmt } from "../visuals";
 import { fatigueMeters, scorecard, whatIfSlider } from "../widgets";
 import { detectBreak } from "../visuals";
 import { Cancelled } from "../llm";
 import { describe } from "./describe";
 import { planQueries } from "./plan";
-import { EVENT_Q, coverageOf, fitEvidence } from "./guards";
+import { EVENT_Q, coverageOf, fitEvidence, matchEntities, takeCount } from "./guards";
 
 // Step 2 of a turn: a CODED workflow per intent. The fixed list of data steps runs in code (in parallel where it can); the model never
 // chooses tools here. Each workflow returns an evidence bundle for the writer, or { ask } when a required input is missing.
@@ -149,6 +149,37 @@ async function whyChanged(run, { emit }) {
   await Promise.all(drill);
   emit(2); emit(3);
   if (stated.length) run.notes.push(`Changes the person told us about: ${stated.map((m) => `${m.date} ${m.label}`).join("; ")}.`);
+}
+
+// ── a follow-up about what the last answer showed ("which campaigns are these five ad sets in?") ──────────
+async function entityFollowup(run, { emit }) {
+  const refs = run.slots.refs;
+  const level = refs.level;
+  const items = takeCount(run.question, refs.items);
+  const ids = items.map((x) => x.id).filter(Boolean);
+  const names = items.filter((x) => !x.id).map((x) => x.name);
+  const noun = { adset: "ad sets", ad: "ads", campaign: "campaigns" }[level] || "items";
+  const n = run.slots.last_n_days || 14;
+  const [list, perf] = await Promise.all([
+    call(run, `Those ${noun}: campaign, status, budget and launch date`, "list_entities", { level, ...(ids.length ? { ids } : {}), ...(names.length ? { names } : {}) }),
+    ids.length ? call(run, `How those ${noun} performed`, "get_performance", { level, ids, last_n_days: n, sort_by: "spend", top_n: 25 }) : Promise.resolve(null),
+  ]);
+  emit(0); emit(1);
+  local(run, `Matching the ${items.length} ${noun} to the ones I showed`);
+  const matched = matchEntities(items, list?.items || []);
+  const perfById = new Map((perf?.rows || []).map((r) => [String(r.id), r]));
+  const these = matched.map(({ n: i, ref, found }) => { const p = (ref.id && perfById.get(String(ref.id))) || null; return { n: i, name: ref.name, ...(ref.id ? { id: ref.id } : {}), found: !!found, campaign: found?.campaign || found?.ad_set || null, status: found?.status || null, budget: found?.budget || null, launched: found?.created || null, ...(p ? { spend: p.spend, roas: p.roas, purchases: p.purchases, cost_per_purchase: p.cost_per_purchase, ctr: p.ctr, cpm: p.cpm } : {}) }; });
+  const parents = new Map();
+  for (const t of these) if (t.campaign) { const g = parents.get(t.campaign) || { campaign: t.campaign, count: 0, names: [] }; g.count += 1; g.names.push(t.name); parents.set(t.campaign, g); }
+  run.computed.these = these;
+  run.computed.parent_groups = [...parents.values()];
+  run.computed.entity_level = level;
+  const missing = these.filter((t) => !t.found).length;
+  if (missing) run.gaps.push(`${missing} of the ${these.length} ${noun} could not be found in the account any more (deleted or renamed).`);
+  const parentNoun = level === "ad" ? "Ad set" : "Campaign";
+  addVisual(run.ctx, dataTable(`The ${these.length} ${noun} you asked about`, [{ key: "n", label: "#" }, { key: "name", label: "Name" }, { key: "campaign", label: parentNoun }, { key: "status", label: "Status" }, { key: "launched", label: "Launched" }, { key: "spend", label: "Spend" }, { key: "roas", label: "ROAS" }], these.map((t) => ({ n: String(t.n), name: t.name, campaign: t.campaign || "not found", status: String(t.status || "").toLowerCase().replace(/_/g, " "), launched: t.launched || "", spend: t.spend != null ? fmt("money", t.spend, run.ctx.currency) : "", roas: t.roas != null ? fmt("x", t.roas) : "" })), `The same ${noun} as in the previous answer, in the same order${ids.length ? ", matched by id" : ""}. Performance: last ${n} days.`), `Table of the ${noun} the person is asking about`);
+  run.notes.push(`The question is about EXACTLY these ${these.length} ${noun} from the previous answer (see computed these and parent_groups). Answer about them only, in their order: no other ${level === "campaign" ? "campaigns" : "campaigns or ad sets"} may appear. Two entries can share a name: they are different ${noun}, tell them apart by ${parentNoun.toLowerCase()} and never merge them.`);
+  emit(2);
 }
 
 // ── when / by whom was something launched or changed ────────────────────────────────────────
@@ -473,6 +504,7 @@ async function explain(run, { emit }) { emit(0); run.noData = true; }
 
 export const WORKFLOWS = {
   site_audit: { plan: ["Find the website to review", "Screenshot the page on phone and desktop", "Review it like a conversion specialist", "Check how its traffic behaves", "Write the audit"], run: siteAudit },
+  entity_followup: { plan: ["Find the items you mean", "Look up where they sit and how they are doing", "Write the answer"], run: entityFollowup },
   lifecycle: { plan: ["List what was launched in the window", "Read the edits people made", "Line launches up with who made them", "Write the answer"], run: lifecycle },
   delivery_check: { plan: ["Compare delivery now vs before", "Split it by campaign and ad set", "Plot impressions and frequency day by day", "Check the edits people made", "Write the answer"], run: deliveryCheck },
   why_changed: { plan: ["Compare the two periods and split the change", "Plot it day by day with your changes", "Find where it came from", "Check the account's change history", "Write the explanation"], run: whyChanged },

@@ -1,4 +1,4 @@
-import { EVENT_Q, claimIssues, contractIssues, createdIn, fitEvidence, metricsAsked, routeOverride, softenClaims } from "./engine/guards";
+import { EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, fitEvidence, matchEntities, metricsAsked, refersBack, routeOverride, softenClaims, takeCount } from "./engine/guards";
 import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric } from "./engine/understand";
 import { buildGist } from "./engine/gist";
@@ -35,6 +35,12 @@ export const CHECKS = [
   { name: "'none of them crossed the threshold' is not a claim about edits", run: () => (claimIssues("The seven not listed each spent less: none of them crossed the threshold.", []).length === 0 ? null : "flagged wrongly") },
   { name: "a flagged sentence is softened", run: () => { const i = claimIssues("The change history only records events on 8 Dec.", [{ tool: "get_changes", cut: true, listed: 60, total: 523, since: "a", until: "b" }]); return softenClaims("The change history only records events on 8 Dec.", i).includes("cannot rule that out") ? null : "not softened"; } },
 
+  // ── "Which campaigns are these five ad sets sitting inside?" ran a fresh campaign ranking and claimed all five sat in one campaign ──
+  { name: "'these five ad sets' points back at the last answer", run: () => (refersBack("Which campaigns are these five ad sets sitting inside?") && refersBack("when were they launched, the first one?") ? null : "not recognised") },
+  { name: "a fresh question does not point back", run: () => (refersBack("Which campaign has the most spend?") || refersBack("Which ad set drove the most reach?") || refersBack("What do these numbers mean?") ? "matched" : null) },
+  { name: "the answer's ad sets are remembered with their ids", run: () => { const e = entitiesFromResults([{ name: "get_performance", args: { level: "adset" }, data: { rows: [{ id: "11", name: "AAA | june 26" }, { id: "12", name: "AAA | june 26" }, { id: "13", name: "Other" }] } }], { top: 2 }); return e && e.level === "adset" && bag(e.items.map((x) => x.id)) === '["11","12"]' ? null : bag(e); } },
+  { name: "'these three' takes the first three", run: () => (takeCount("which campaigns are these three ad sets in?", [{ name: "a" }, { name: "b" }, { name: "c" }, { name: "d" }, { name: "e" }]).length === 3 ? null : "wrong count") },
+  { name: "two ad sets with the same name keep their own campaign", run: () => { const m = matchEntities([{ id: "11", name: "AAA" }, { id: "12", name: "AAA" }], [{ id: "12", name: "AAA", campaign: "Camp B" }, { id: "11", name: "AAA", campaign: "Camp A" }]); return m[0].found?.campaign === "Camp A" && m[1].found?.campaign === "Camp B" ? null : bag(m.map((x) => x.found?.campaign)); } },
   // ── "when did i launch adsets in last 30 days?" was answered with a spend ranking and "I can't give you launch dates" ──
   { name: "launch and who questions are event questions", run: () => (["when did i launch adsets in last 30 days?", "who paused the retargeting campaign", "which campaigns did we create this month"].every((q) => EVENT_Q.test(q)) ? null : "missed one") },
   { name: "performance questions are not event questions", run: () => (["Which ad set drove the most reach?", "what is my ROAS", "top 5 ad sets by spend"].some((q) => EVENT_Q.test(q)) ? "matched one" : null) },

@@ -13,6 +13,7 @@ const short = (s, n = 30) => (String(s).length > n ? `${String(s).slice(0, n - 1
 
 // which widgets carry the story, per kind of question (first of each type, in the order the data arrived)
 const PICKS = {
+  entity_followup: ["table"],
   lifecycle: ["table", "table"],
   delivery_check: ["kpis", "trend", "movers", "table"],
   why_changed: ["waterfall", "trend", "movers"],
@@ -47,7 +48,12 @@ function statFor(intent, run, cur) {
   const one = (name) => res(name)[0];
   const small = [];
   let main = null;
-  if (intent === "lifecycle") {
+  if (intent === "entity_followup") {
+    const t = run.computed.these || []; const g = run.computed.parent_groups || [];
+    const noun = { adset: "ad sets", ad: "ads", campaign: "campaigns" }[run.computed.entity_level] || "items";
+    const parentNoun = run.computed.entity_level === "ad" ? "ad sets" : "campaigns";
+    if (t.length) main = run.computed.entity_level === "campaign" ? { label: `${noun} asked about`, value: String(t.length), delta: null, good: null, sub: "from the previous answer" } : { label: `${parentNoun[0].toUpperCase()}${parentNoun.slice(1)}`, value: String(g.length), delta: null, good: null, sub: `${t.length} ${noun} sit in ${g.length} ${g.length === 1 ? parentNoun.slice(0, -1) : parentNoun}` };
+  } else if (intent === "lifecycle") {
     const l = run.computed.launched;
     if (l) main = { label: `${{ adset: "Ad sets", ad: "Ads", campaign: "Campaigns" }[l.level] || "Items"} launched`, value: String(l.count), delta: null, good: null, sub: l.newest ? `latest ${short(l.newest.name, 28)}, ${day(l.newest.date)}` : l.window };
   } else if (intent === "delivery_check") {
