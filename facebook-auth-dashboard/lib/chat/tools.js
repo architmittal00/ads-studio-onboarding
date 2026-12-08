@@ -44,7 +44,7 @@ function periodOf(args, today, which = "a") {
   return { since: addDays(a.since, -len), until: addDays(a.since, -1) };
 }
 
-async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_KEYS, daily = false, campaignIds = null, adsetIds = null, entityIds = null, allStatuses = false } = {}) {
+async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_KEYS, daily = false, campaignIds = null, adsetIds = null, entityIds = null, allStatuses = false, topBySpend = 0 } = {}) {
   const group = BREAKDOWN_GROUPS.find((g) => g.value === breakdown) || BREAKDOWN_GROUPS[0];
   const fields = resolveGraphFields(keys, [], level === "account" ? "account" : level);
   const params = { level: level === "account" ? "account" : level, fields: fields.join(","), time_range: { since: period.since, until: period.until }, limit: 500 };
@@ -57,6 +57,13 @@ async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_
   if (allStatuses && level !== "account") filters.push({ field: `${level}.effective_status`, operator: "IN", value: ["ACTIVE", "PAUSED", "DELETED", "ARCHIVED", "PENDING_REVIEW", "DISAPPROVED", "PREAPPROVED", "PENDING_BILLING_INFO", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "IN_PROCESS", "WITH_ISSUES"] });
   if (filters.length) params.filtering = filters;
   if (entityIds?.length && level !== "account") params.filtering = [{ field: `${level}.id`, operator: "IN", value: entityIds }];
+  // The biggest spenders first, one page: a ranking over a whole account's ads must not read thousands of rows. The caller says how much of the spend that covers.
+  if (topBySpend) {
+    params.sort = ["spend_descending"]; params.limit = topBySpend;
+    const first = await graphGet(`/${ctx.accountId}/insights`, ctx.token, params);
+    if (!first?.report_run_id) return first?.data || [];
+    delete params.sort; params.limit = 500;
+  }
   const json = await graphGetInsights(`/${ctx.accountId}/insights`, ctx.token, params);
   return json.data || [];
 }
@@ -185,7 +192,7 @@ export const TOOL_DEFS = [
     type: "function",
     function: {
       name: "rank_entities",
-      description: "Rank the campaigns, ad sets or ads INSIDE one campaign or ad set by any ranking metric, including derived ratios such as cart-to-purchase rate (purchases per add to cart). Items with too little volume are left out of the ranking and counted. Use it for 'which ads in campaign X have the worst / best <metric>' and for any ranking inside a named scope.",
+      description: "Rank campaigns, ad sets or ads (inside one campaign or ad set when an id is given, else across the whole account) by any ranking metric, including derived ratios such as cart-to-purchase rate (purchases per add to cart). Items with too little volume are left out of the ranking and counted. Use it for 'which ads in campaign X have the worst / best <metric>' and for any ranking inside a named scope.",
       parameters: {
         type: "object",
         properties: {
@@ -334,7 +341,7 @@ export const TOOL_DEFS = [
 
 // Tools whose charts can be re-run for another period right on the chart (no model call): the page posts the tool name and its
 // arguments back to /api/chat/widget with a new number of days.
-export const REFRESHABLE = new Set(["get_performance", "get_breakdown", "compare_periods", "get_funnel", "get_heatmap", "get_creatives"]);
+export const REFRESHABLE = new Set(["rank_entities", "get_performance", "get_breakdown", "compare_periods", "get_funnel", "get_heatmap", "get_creatives"]);
 // Which tool call a chart is being built for: several calls run side by side on one turn, so each gets its own view of the turn's context
 // (same shared list of visuals, its own list of "listed" charts and its own recipe) and addVisual stamps the recipe on the chart.
 export async function runTool(name, args, ctx) {
@@ -473,9 +480,11 @@ async function runToolInner(name, args, ctx) {
     const period = periodOf({ last_n_days: a.last_n_days || 14, since: a.since, until: a.until }, ctx.today, "a");
     const id = (x) => (/^\d+$/.test(String(x || "")) ? [String(x)] : null);
     const scopeLevel = a.adset_id ? "adset" : a.campaign_id ? "campaign" : null;
+    // no scope: the whole account. Campaigns are few; ad sets and ads are read as the 300 biggest spenders, and the answer says how much of the spend that covers.
+    const wide = !scopeLevel && level !== "campaign";
     const [raws, scopeRows] = await Promise.all([
-      insightRows(ctx, level, period, { keys: ROW_KEYS, campaignIds: id(a.campaign_id), adsetIds: id(a.adset_id), allStatuses: true }),
-      scopeLevel ? insightRows(ctx, scopeLevel, period, { keys: ["spend", "add_to_cart", "purchases"], campaignIds: id(a.campaign_id), adsetIds: id(a.adset_id), allStatuses: true }).catch(() => []) : Promise.resolve([]),
+      insightRows(ctx, level, period, { keys: ROW_KEYS, campaignIds: id(a.campaign_id), adsetIds: id(a.adset_id), allStatuses: !!scopeLevel, topBySpend: wide ? 300 : 0 }),
+      scopeLevel ? insightRows(ctx, scopeLevel, period, { keys: ["spend", "add_to_cart", "purchases"], campaignIds: id(a.campaign_id), adsetIds: id(a.adset_id), allStatuses: true }).catch(() => []) : wide ? insightRows(ctx, "account", period, { keys: ["spend", "add_to_cart", "purchases"] }).catch(() => []) : Promise.resolve([]),
     ]);
     const scopeTotals = scopeRows.length ? totalsOf(scopeRows, ["spend", "add_to_cart", "purchases"]) : null;
     const rows = raws.map((raw) => ({ id: raw[ID_FIELD[level]], name: raw[NAME_FIELD[level]] || raw[ID_FIELD[level]], parent: (level === "ad" ? raw.adset_name : raw.campaign_name) || null, base: deriveRowMetrics(raw, ROW_KEYS, []) })).filter((r) => r.id && Number(r.base.spend) > 0);

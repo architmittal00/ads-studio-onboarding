@@ -1,5 +1,5 @@
 import { addVisual, hostOf, runTool } from "../tools";
-import { GRID_METRICS } from "../metrics";
+import { GRID_METRICS, RANK_METRICS } from "../metrics";
 import { specFor } from "../skillspec";
 import { factsForDecision, factsForRanking } from "./facts";
 import { DECISION_RULES, decideEntity, premiseCheck } from "./analyzers";
@@ -366,6 +366,20 @@ async function funnel(run, { emit }) {
 // ── lookup ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 async function lookup(run, { emit }) {
   const s = run.slots;
+  const plain = !s.breakdown || s.breakdown === "none";
+  if (plain && RANK_METRICS.includes(s.metric)) {
+    // A plain ranking is a result set: ranked in code against the whole account's own figure, small items left out and counted, chart and table drawn from it.
+    const bottom = s.order === "bottom";
+    const r = await call(run, "The ranking asked for", "rank_entities", { level: s.level, metric: s.metric, order: bottom ? "asc" : "desc", top_n: Math.min(Math.max(s.top_n || 1, 5), 25), last_n_days: s.last_n_days || 7 });
+    if (r) {
+      run.facts = factsForRanking(r, run.ctx.currency);
+      run.computed.ranking = { level: r.level, metric: r.metric, order: r.order, baseline_for_whole_account: r.baseline, volume_rule: r.floor, items_listed: r.rows_in_scope, items_left_out_for_low_volume: r.left_out_small, period: r.period, listed_items_cover_pct_of_account_spend: r.listed_items_cover_pct_of_scope_spend };
+      if (r.listed_items_cover_pct_of_scope_spend !== null && r.listed_items_cover_pct_of_scope_spend !== undefined && r.listed_items_cover_pct_of_scope_spend < 90) run.gaps.push(`The ${r.level}s listed (the 300 biggest spenders) cover ${r.listed_items_cover_pct_of_scope_spend}% of the account's spend in this period, so the ranking describes that part.`);
+    }
+    if ((s.top_n || 1) < 5) run.notes.push(`The person asked for the top ${s.top_n || 1}: answer with that one first, the others are context.`);
+    emit(0); emit(1);
+    return;
+  }
   const r = await call(run, "The ranking asked for", "get_performance", { level: s.level, last_n_days: s.last_n_days || 7, breakdown: s.breakdown, sort_by: s.metric, top_n: s.order === "bottom" ? 25 : Math.max(s.top_n || 1, 5) });
   if (s.order !== "bottom" && (s.top_n || 1) < 5) run.notes.push(`The person asked for the top ${s.top_n || 1}: answer with that one first, the other rows are there for context.`);
   emit(0);
@@ -574,7 +588,7 @@ export const WORKFLOWS = {
   why_changed: { plan: ["Compare the two periods and split the change", "Plot it day by day with your changes", "Find where it came from", "Check the account's change history", "Write the explanation"], run: whyChanged },
   account_health: { plan: ["Compare this period with the one before", "Rank campaigns by spend and return", "Walk the funnel", "Look for creative fatigue", "Write the review"], run: accountHealth },
   funnel_diagnosis: { plan: ["Walk the funnel now vs before, by device", "Split the funnel by campaign", "Rank the leaks", "Write the diagnosis"], run: funnel },
-  performance_lookup: { plan: ["Pull the numbers asked for", "Rank them", "Write the answer"], run: lookup },
+  performance_lookup: { plan: specFor("performance_lookup").plan, run: lookup },
   breakdown_analysis: { plan: ["Cut the metric by the segments asked for", "Compare with the previous period", "Find where the change is concentrated", "Write the answer"], run: breakdownAnalysis },
   creative_review: { plan: ["Compare ads now vs before", "Find the best performers", "Flag fatigue", "Write the review"], run: creative },
   budget_advice: { plan: ["Pull campaign and ad set performance", "Compare with the previous period", "Check budgets and status", "Apply the scaling rules", "Write the advice"], run: budget },

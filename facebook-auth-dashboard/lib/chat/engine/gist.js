@@ -115,6 +115,12 @@ function statFor(intent, run, cur) {
     const cl = one("get_cart_leak");
     if (cl?.worst_overall?.[0]) { const w = cl.worst_overall[0]; main = { label: short(w.name, 34), value: `${w.rate_pct}%`, delta: null, good: false, sub: `of carts become purchases, account ${cl.account.cart_to_purchase_pct}% (${w.excess_abandoned} purchases missing)` }; }
     else if (leak) { main = { label: leak.stage, value: fmt("pct", leak.rate_pct), delta: null, good: leak.status === "healthy", sub: `target ${leak.benchmark}${leak.previous_rate_pct ? `, was ${fmt("pct", leak.previous_rate_pct)}` : ""}` }; }
+  } else if (intent === "performance_lookup" && one("rank_entities")?.ranked?.length) {
+    const r = one("rank_entities");
+    const top = r.ranked[0]; const k = r.metric;
+    // the whole-account figure is the yardstick; for a count (spend, purchases) there is none and the card just names the top item
+    main = { label: short(top.name, 34), value: fmt(FMT[k] || "num", top.value, cur), delta: top.vs_baseline_pct, good: STAT_SPEC[k]?.dir === -1 ? top.vs_baseline_pct < 0 : STAT_SPEC[k]?.dir === 1 ? top.vs_baseline_pct > 0 : null, sub: `${r.order === "asc" ? "lowest" : "highest"} ${LABEL[k] || k}${r.baseline !== null && r.baseline !== undefined ? `, whole account ${fmt(FMT[k] || "num", r.baseline, cur)}` : ""}` };
+    small.push({ label: "Ranked", value: `${r.ranked.length} of ${r.rows_in_scope}`, delta: null, good: null });
   } else if (intent === "performance_lookup") {
     const r = one("get_performance");
     const row = (run.computed.lowest || r?.rows || [])[0];

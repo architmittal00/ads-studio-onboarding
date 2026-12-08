@@ -1,0 +1,195 @@
+{
+ "name": "ranked scope (Interest ABO): worst ad first, only the ranking's own widgets, card is the worst ad",
+ "capture": {
+  "v": 1,
+  "source": "Figures taken from the production answers of 2026-12-08 (Studio Bagru), assembled by hand into the shape of a trace because the trace export was not reachable; replace with exported traces when available.",
+  "question": "Which ads inside the Interest ABO 3 NOV campaign have the worst cart-to-purchase rate?",
+  "today": "2026-12-08",
+  "account": "Studio Bagru",
+  "currency": "INR",
+  "intent": "ranked_scope",
+  "slots": {
+   "scope": {
+    "level": "campaign",
+    "id": "120250086773970173",
+    "name": "SR1201_StudioBagru_Apparel_2026_Sales_AO_India_CPP_Interest_ABO_3_NOV_2026"
+   },
+   "rank": {
+    "level": "ad",
+    "metric": "cart_to_purchase",
+    "order": "asc",
+    "top_n": null,
+    "last_n_days": null
+   },
+   "last_n_days": 14
+  },
+  "results": [
+   {
+    "name": "rank_entities",
+    "args": {
+     "level": "ad",
+     "metric": "cart_to_purchase",
+     "order": "asc",
+     "campaign_id": "120250086773970173"
+    },
+    "data": {
+     "period": {
+      "since": "2026-11-24",
+      "until": "2026-12-07"
+     },
+     "level": "ad",
+     "scope": {
+      "campaign_id": "120250086773970173",
+      "adset_id": null
+     },
+     "metric": "cart_to_purchase",
+     "order": "asc",
+     "baseline": 18.83,
+     "floor": "at least 40 add to carts",
+     "rows_in_scope": 21,
+     "left_out_small": 9,
+     "scope_totals": {
+      "spend": 163606.67,
+      "add_to_cart": 2015,
+      "purchases": 379
+     },
+     "listed_items_cover_pct_of_scope_spend": 100,
+     "ranked": [
+      {
+       "id": "1",
+       "name": "prs_Jackets_pre_ces_CAT_cee_3Nov",
+       "value": 10.45,
+       "vs_baseline_pct": -44.5,
+       "gap_pp": -8.4,
+       "missing_purchases": 6,
+       "carts": 67,
+       "purchases": 7,
+       "spend": 5904,
+       "cost_per_purchase": 843,
+       "roas": 1.44
+      },
+      {
+       "id": "2",
+       "name": "prs_Jackets_pre_ces_Video | Hook 2_cee_6Nov - Copy",
+       "value": 11.29,
+       "vs_baseline_pct": -40.0,
+       "gap_pp": -7.5,
+       "missing_purchases": 5,
+       "carts": 62,
+       "purchases": 7,
+       "spend": 6100,
+       "cost_per_purchase": 870,
+       "roas": 2.9
+      },
+      {
+       "id": "3",
+       "name": "prs_Jackets_pre_ces_Video Hook 1_cee_3Nov",
+       "value": 13.47,
+       "vs_baseline_pct": -28.5,
+       "gap_pp": -5.4,
+       "missing_purchases": 10,
+       "carts": 193,
+       "purchases": 26,
+       "spend": 18000,
+       "cost_per_purchase": 692,
+       "roas": 3.6
+      },
+      {
+       "id": "4",
+       "name": "prs_Jackets_pre_ces_Video Hook Lipika",
+       "value": 14.06,
+       "vs_baseline_pct": -25.3,
+       "gap_pp": -4.8,
+       "missing_purchases": 3,
+       "carts": 64,
+       "purchases": 9,
+       "spend": 5200,
+       "cost_per_purchase": 578,
+       "roas": 3.9
+      }
+     ]
+    }
+   }
+  ],
+  "visuals": [
+   {
+    "id": "v1",
+    "type": "bars",
+    "title": "Ads ranked by cart → purchase (lowest first), 2026-11-24 to 2026-12-07",
+    "items": [
+     {
+      "label": "prs_Jackets_pre_ces_CAT_cee_3Nov",
+      "value": 10.45,
+      "text": "10.45%"
+     },
+     {
+      "label": "prs_Jackets_pre_ces_Video | Hook 2_cee_6Nov - Copy",
+      "value": 11.29,
+      "text": "11.29%"
+     },
+     {
+      "label": "prs_Jackets_pre_ces_Video Hook 1_cee_3Nov",
+      "value": 13.47,
+      "text": "13.47%"
+     },
+     {
+      "label": "prs_Jackets_pre_ces_Video Hook Lipika",
+      "value": 14.06,
+      "text": "14.06%"
+     }
+    ],
+    "unit": ""
+   },
+   {
+    "id": "v2",
+    "type": "table",
+    "title": "Detail",
+    "columns": [
+     {
+      "key": "name",
+      "label": "Name"
+     }
+    ],
+    "rows": [
+     {
+      "name": "prs_Jackets_pre_ces_CAT_cee_3Nov"
+     },
+     {
+      "name": "prs_Jackets_pre_ces_Video | Hook 2_cee_6Nov - Copy"
+     },
+     {
+      "name": "prs_Jackets_pre_ces_Video Hook 1_cee_3Nov"
+     },
+     {
+      "name": "prs_Jackets_pre_ces_Video Hook Lipika"
+     }
+    ]
+   }
+  ],
+  "items": [
+   {
+    "label": "ranking"
+   }
+  ],
+  "gaps": [],
+  "notes": [],
+  "computed": {},
+  "ledger": [],
+  "answer": "# The weakest cart-to-purchase ad in Interest ABO 3 NOV is prs_Jackets_pre_ces_CAT_cee_3Nov, at 10.45% against an 18.83% campaign baseline.\n\nIt is missing about 6 purchases at the campaign's own rate."
+ },
+ "expect": {
+  "widgetTypesOnly": [
+   "bars",
+   "table"
+  ],
+  "noWidgetTitle": [
+   "by spend",
+   "fatigue",
+   "what moved most"
+  ],
+  "noContractIssues": true,
+  "noClaimIssues": true,
+  "noDraftTalk": true,
+  "statLabel": "prs_Jackets_pre_ces_CAT_cee_3Nov"
+ }
+}

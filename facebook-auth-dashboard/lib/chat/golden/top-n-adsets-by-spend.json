@@ -1,0 +1,200 @@
+{
+ "name": "top N lookup: a ranking by spend shows the item's own bars and table, card names the top ad set",
+ "capture": {
+  "v": 1,
+  "source": "Figures taken from the production answers of 2026-12-08 (Studio Bagru), assembled by hand into the shape of a trace because the trace export was not reachable; replace with exported traces when available.",
+  "question": "Show me my top 5 ad sets by spend in the last 14 days",
+  "today": "2026-12-08",
+  "account": "Studio Bagru",
+  "currency": "INR",
+  "intent": "performance_lookup",
+  "slots": {
+   "level": "adset",
+   "metric": "spend",
+   "order": "top",
+   "top_n": 5,
+   "last_n_days": 14,
+   "breakdown": "none"
+  },
+  "results": [
+   {
+    "name": "rank_entities",
+    "args": {
+     "level": "adset",
+     "metric": "spend",
+     "order": "desc",
+     "top_n": 5,
+     "last_n_days": 14
+    },
+    "data": {
+     "period": {
+      "since": "2026-11-24",
+      "until": "2026-12-07"
+     },
+     "level": "adset",
+     "scope": {
+      "campaign_id": null,
+      "adset_id": null
+     },
+     "metric": "spend",
+     "order": "desc",
+     "baseline": null,
+     "floor": null,
+     "rows_in_scope": 24,
+     "left_out_small": 0,
+     "scope_totals": {
+      "spend": 351000,
+      "add_to_cart": 7514,
+      "purchases": 1140
+     },
+     "listed_items_cover_pct_of_scope_spend": 97,
+     "ranked": [
+      {
+       "id": "1",
+       "name": "22/9/26 | 12:20 | PM | TOF | 1 % value pixel",
+       "value": 77141,
+       "vs_baseline_pct": null,
+       "carts": 0,
+       "purchases": 0,
+       "spend": 77141,
+       "cost_per_purchase": 0,
+       "roas": 3.62
+      },
+      {
+       "id": "2",
+       "name": "ASC+ | Catalogue | June 26",
+       "value": 76178,
+       "vs_baseline_pct": null,
+       "carts": 0,
+       "purchases": 0,
+       "spend": 76178,
+       "cost_per_purchase": 0,
+       "roas": 4.05
+      },
+      {
+       "id": "3",
+       "name": "AAA | june 26",
+       "value": 69520,
+       "vs_baseline_pct": null,
+       "carts": 0,
+       "purchases": 0,
+       "spend": 69520,
+       "cost_per_purchase": 0,
+       "roas": 4.05
+      },
+      {
+       "id": "4",
+       "name": "22/9/26 | 12:20 | PM | TOF | 1 % value pixel (copy)",
+       "value": 59593,
+       "vs_baseline_pct": null,
+       "carts": 0,
+       "purchases": 0,
+       "spend": 59593,
+       "cost_per_purchase": 0,
+       "roas": 3.79
+      },
+      {
+       "id": "5",
+       "name": "AAA | Jackets | 3 Nov",
+       "value": 57638,
+       "vs_baseline_pct": null,
+       "carts": 0,
+       "purchases": 0,
+       "spend": 57638,
+       "cost_per_purchase": 0,
+       "roas": 3.74
+      }
+     ]
+    }
+   }
+  ],
+  "visuals": [
+   {
+    "id": "v1",
+    "type": "bars",
+    "title": "Ad sets ranked by spend (highest first), 2026-11-24 to 2026-12-07",
+    "items": [
+     {
+      "label": "22/9/26 | 12:20 | PM | TOF | 1 % value pixel",
+      "value": 77141,
+      "text": "₹77,141"
+     },
+     {
+      "label": "ASC+ | Catalogue | June 26",
+      "value": 76178,
+      "text": "₹76,178"
+     },
+     {
+      "label": "AAA | june 26",
+      "value": 69520,
+      "text": "₹69,520"
+     },
+     {
+      "label": "22/9/26 | 12:20 | PM | TOF | 1 % value pixel (copy)",
+      "value": 59593,
+      "text": "₹59,593"
+     },
+     {
+      "label": "AAA | Jackets | 3 Nov",
+      "value": 57638,
+      "text": "₹57,638"
+     }
+    ],
+    "unit": ""
+   },
+   {
+    "id": "v2",
+    "type": "table",
+    "title": "Detail",
+    "columns": [
+     {
+      "key": "name",
+      "label": "Name"
+     }
+    ],
+    "rows": [
+     {
+      "name": "22/9/26 | 12:20 | PM | TOF | 1 % value pixel"
+     },
+     {
+      "name": "ASC+ | Catalogue | June 26"
+     },
+     {
+      "name": "AAA | june 26"
+     },
+     {
+      "name": "22/9/26 | 12:20 | PM | TOF | 1 % value pixel (copy)"
+     },
+     {
+      "name": "AAA | Jackets | 3 Nov"
+     }
+    ]
+   }
+  ],
+  "items": [
+   {
+    "label": "The ranking asked for"
+   }
+  ],
+  "gaps": [],
+  "notes": [],
+  "computed": {},
+  "ledger": [],
+  "answer": "# Your five biggest ad sets by spend are led by 22/9/26 | 12:20 | PM | TOF | 1 % value pixel at ₹77,141.\n\nThe top five together spent over ₹3 lakh."
+ },
+ "expect": {
+  "widgetTypesOnly": [
+   "bars",
+   "table"
+  ],
+  "noWidgetTitle": [
+   "what moved most",
+   "fatigue",
+   "scale / fix"
+  ],
+  "noContractIssues": true,
+  "noClaimIssues": true,
+  "noDraftTalk": true,
+  "statLabel": "22/9/26 | 12:20 | PM | TOF | 1 % …"
+ }
+}
