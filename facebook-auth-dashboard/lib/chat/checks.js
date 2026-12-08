@@ -2,7 +2,9 @@ import { cleanDo, entityRegistry, resolveId, specFromModel } from "./actions";
 import { ASK_PATTERNS, BREAKDOWN_METRICS, GRID_METRICS, LOOKUP_METRICS, STAT_SPEC, TREND_METRICS, WHY_METRICS } from "./metrics";
 import GOLDEN from "./golden";
 import { checkReplay, replayCapture } from "./replay";
-import { CART_LEAK_Q, draftTalk, nameHas, rankCartCohorts, EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
+import { decideEntity, fatigueScore, premiseCheck } from "./engine/analyzers";
+import { rankCandidates, decide } from "./catalog";
+import { CART_LEAK_Q, DECIDE_Q, claimsFromText, mentionsFromText, draftTalk, nameHas, rankCartCohorts, EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
 import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric } from "./engine/understand";
 import { buildGist } from "./engine/gist";
@@ -142,6 +144,20 @@ export const CHECKS = [
   // ── draft talk in an answer ("Wait — I need to correct the framing…") was shown to the reader ──
   { name: "writer self-corrections are detected", run: () => (draftTalk("The table is ranked.\n\nWait — I need to correct the framing. Let me re-rank properly.") && draftTalk("Actually, the table shows the best converters.") ? null : "not detected") },
   { name: "ordinary sentences are not draft talk", run: () => (draftTalk("Spend actually rose 12% while ROAS fell. We waited a week before the change.") === null && draftTalk("Let me know if you want the ad level.") === null ? null : "flagged wrongly") },
+  // ── "Should I pause prs_Jackets_pre_ces_CAT_cee_3Nov given its frequency is rising and CTR is falling?" was answered about a different campaign ──
+  { name: "an ad named with underscores is read from the question", run: () => { const m = mentionsFromText("Should I pause prs_Jackets_pre_ces_CAT_cee_3Nov given its frequency is rising and CTR is falling?"); return m[0]?.text === "prs_Jackets_pre_ces_CAT_cee_3Nov" ? null : bag(m); } },
+  { name: "'the X campaign' gives the name and the level", run: () => { const m = mentionsFromText("Should I pause the Interest ABO 3 NOV campaign?"); return m[0]?.text === "Interest ABO 3 NOV" && m[0].level === "campaign" ? null : bag(m); } },
+  { name: "a question about a named item is a decision question", run: () => (DECIDE_Q.test("Should I pause prs_Jackets_pre_ces_CAT_cee_3Nov given its frequency is rising?") && DECIDE_Q.test("should I scale the LAL campaign") && !DECIDE_Q.test("Which ad has the highest ROAS?") ? null : "wrong") },
+  { name: "the claims in the question are read: frequency up, CTR down", run: () => { const c = claimsFromText("given its frequency is rising and CTR is falling"); return bag(c) === bag([{ metric: "frequency", direction: "up" }, { metric: "ctr", direction: "down" }]) ? null : bag(c); } },
+  { name: "a question with no claims has none", run: () => (claimsFromText("Should I pause this ad?").length === 0 ? null : "found claims") },
+  { name: "an ad name is found among ads, and a name that fits nothing is 'none'", run: () => { const items = [{ level: "ad", id: "1", name: "prs_Jackets_pre_ces_CAT_cee_3Nov" }, { level: "ad", id: "2", name: "prs_Jackets_pre_ces_Video Hook 6_cee_19Nov" }]; return decide(rankCandidates(items, "prs_Jackets_pre_ces_CAT_cee_3Nov")).status === "found" && decide(rankCandidates(items, "no such thing")).status === "none" ? null : "wrong"; } },
+  { name: "two items with the same name are ambiguous, never guessed", run: () => { const items = [{ level: "adset", id: "1", name: "TOF", campaign: "A" }, { level: "adset", id: "2", name: "TOF", campaign: "B" }]; return decide(rankCandidates(items, "TOF")).status === "ambiguous" ? null : "guessed"; } },
+  { name: "the claims are checked against the numbers (frequency +16%, CTR -24%: both hold; 'CTR rising' does not)", run: () => { const r = premiseCheck([{ metric: "frequency", direction: "up" }, { metric: "ctr", direction: "down" }, { metric: "ctr", direction: "up" }], { frequency: 1.16, ctr: 3.9 }, { frequency: 1, ctr: 5.1 }); return r[0].holds === true && r[1].holds === true && r[2].holds === false ? null : bag(r); } },
+  { name: "tiny moves are noise, not a rising metric", run: () => (premiseCheck([{ metric: "frequency", direction: "up" }], { frequency: 1.51 }, { frequency: 1.5 })[0].holds === false ? null : "held") },
+  { name: "fatigue needs real moves: frequency +16%, CTR -24% is a 2", run: () => (fatigueScore({ frequency: 1.16, ctr: 3.8, cpm: 100 }, { frequency: 1, ctr: 5, cpm: 100 }).score === 2 ? null : "wrong") },
+  { name: "an ad with above-average ROAS and two fatigue signals is watched, not paused", run: () => { const d = decideEntity({ purchases: 40, impressions: 50000, roas: 4.34, cost_per_purchase: 391, frequency: 1.16, ctr: 3.8, cpm: 120 }, { frequency: 1, ctr: 5, cpm: 100 }, { roas: 3.45, cost_per_purchase: 434 }); return d.verdict === "watch" ? null : d.verdict; } },
+  { name: "ROAS under half the account's with enough purchases is a pause", run: () => (decideEntity({ purchases: 12, impressions: 40000, roas: 1.5, cost_per_purchase: 700 }, {}, { roas: 3.45, cost_per_purchase: 434 }).verdict === "pause" ? null : "not a pause") },
+  { name: "too little data is never a verdict", run: () => (decideEntity({ purchases: 2, impressions: 900, roas: 9 }, {}, { roas: 3 }).verdict === "not_enough_data" ? null : "decided") },
 ];
 
 /** Golden answers (recorded real runs): each is replayed through today's display code. A knownFailing case must still fail; when it passes, the flag is stale. */

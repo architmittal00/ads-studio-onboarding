@@ -7,11 +7,12 @@ import { cleanFactValue, FACT_KEYS } from "../accountContext";
 import { saveFact } from "../chatDb";
 import { headlineOf, stripUngrounded, ungroundedQuotes } from "../grounding";
 import { parseReport } from "../report";
+import { resolveEntity } from "../catalog";
 import { cleanDo, executeAction, proposeFromChat, resolveActions } from "../actions";
 import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
-import { claimIssues, contractIssues, draftTalk, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -19,12 +20,13 @@ import { write } from "./writer";
 // A turn, end to end:  understand → (coded workflow → one narrow write → checks)  |  ask for a missing input  |  explore (the old free agent).
 // The model is only ever asked a narrow question: classify this message / write this answer from this evidence / does it answer the question.
 
-const INTENT_LABEL = { take_action: "a request to change something", site_audit: "a website audit", entity_followup: "a question about what I just showed", lifecycle: "a question about launches and changes", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
+const INTENT_LABEL = { entity_decision: "a decision about one item", take_action: "a request to change something", site_audit: "a website audit", entity_followup: "a question about what I just showed", lifecycle: "a question about launches and changes", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
 
 const REWRITE_ON = new Set(["site_audit", "explore", "performance_lookup", "breakdown_analysis", "segment_trend", "funnel_diagnosis", "creative_review"]);
 
 const DEFAULT_FOLLOWUPS = {
   site_audit: ["Which of these changes should I test first?", "How does the cart page compare?", "What is my mobile checkout rate?"],
+  entity_decision: ["What should I test instead?", "How are the other ads in its ad set doing?", "What is the trend over the last 30 days?"],
   entity_followup: ["How are they performing now?", "Which of them should I scale?", "When were they launched?"],
   lifecycle: ["Who made those changes?", "Did performance change after the newest launch?", "Which of the new ones are working?"],
   delivery_check: ["Which campaigns have the highest frequency now?", "Did this change ROAS or cost per purchase?", "Which ads are tiring?"],
@@ -110,6 +112,20 @@ export async function runChatTurn(params) {
       ? `Saved to your account context, shared with your team:\n\n${savedNow.map((s) => `- ${s}`).join("\n")}\n\nI will use it in every answer from now on. What would you like to look at?`
       : "I could not save that as a business fact. Tell me things like your website address, what you sell, your target ROAS, an offer or a change you made to the site (with its date), and I will remember it for your team.";
     return reply(text, { intent: u.intent, memo: savedNow.length ? `saved to the account context: ${savedNow.join("; ")}` : undefined });
+  }
+
+  // A decision about one named item ("Should I pause X given its frequency is rising?"): find it at ANY level; ask when it is not found or not unique; never answer about another item.
+  let qframe = null;
+  if (u.intent !== "take_action" && !["site_audit", "explain_concept", "save_context"].includes(u.intent) && DECIDE_Q.test(message)) {
+    const mentions = mentionsFromText(message);
+    if (mentions.length) {
+      const hit = await resolveEntity(ctx, mentions[0].text, mentions[0].level).catch(() => null);
+      qframe = { task: "decide", mention: mentions[0], status: hit?.status || "error", candidates: (hit?.candidates || []).map((c) => ({ level: c.level, id: c.id, name: c.name })), claims: claimsFromText(message) };
+      const lvl = { campaign: "campaign", adset: "ad set", ad: "ad" };
+      if (hit?.status === "none") return { ...reply(`I could not find a campaign, ad set or ad called "${mentions[0].text}" in this ad account, so I will not guess which one you mean. Check the name, or paste more of it.`, { intent: "entity_decision" }), capture: null };
+      if (hit?.status === "ambiguous") return reply(`More than one item matches "${mentions[0].text}":\n\n${hit.candidates.map((c) => `- ${c.name} (${lvl[c.level]}${c.campaign ? `, in ${c.campaign}` : ""}, ${String(c.status || "").toLowerCase().replace(/_/g, " ")})`).join("\n")}\n\nWhich one do you mean? Tell me more of its name or whether it is a campaign, ad set or ad.`, { intent: "entity_decision" });
+      if (hit?.status === "found") { u.intent = "entity_decision"; u.slots = { ...u.slots, entity: hit.candidates[0], claims: qframe.claims, last_n_days: u.slots?.last_n_days || 14 }; }
+    }
   }
 
   if (u.intent === "take_action") {
@@ -246,6 +262,6 @@ export async function runChatTurn(params) {
   const entities = u.intent === "entity_followup" ? run.slots.refs : entitiesFromResults(run.results);
   // What this answer was built from, kept for replay (lib/chat/replay.js): never sent to the browser.
   const dropViz = (d) => { if (!d || typeof d !== "object" || Array.isArray(d)) return d; const { visuals, ...rest } = d; void visuals; return rest; };
-  const capture = failed ? null : { v: 1, question: message, today, account: meta.name, currency: meta.currency, intent: u.intent, slots: u.slots, results: run.results.map((r) => ({ name: r.name, args: r.args, data: dropViz(r.data) })), visuals: ctx.visuals, items: run.items, gaps: run.gaps, notes: run.notes, computed: run.computed, ledger: run.ledger, answer, verdict: gistOut?.verdict || null, widgets: (gistOut?.items || []).map((v) => ({ type: v.type, title: v.title || "" })), checks };
+  const capture = failed ? null : { v: 1, question: message, today, account: meta.name, currency: meta.currency, intent: u.intent, slots: u.slots, results: run.results.map((r) => ({ name: r.name, args: r.args, data: dropViz(r.data) })), visuals: ctx.visuals, items: run.items, gaps: run.gaps, notes: run.notes, computed: run.computed, ledger: run.ledger, answer, verdict: gistOut?.verdict || null, widgets: (gistOut?.items || []).map((v) => ({ type: v.type, title: v.title || "" })), checks, qframe };
   return { capture, memo, entities, frame: u.intent === "entity_followup" ? undefined : frameOf(u), answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
 }
