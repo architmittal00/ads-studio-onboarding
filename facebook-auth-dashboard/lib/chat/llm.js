@@ -1,0 +1,46 @@
+import { CHAT_MODEL } from "./models";
+
+// One thin client for OpenRouter chat completions (open-weight models only; our choice, never the user's).
+export class Cancelled extends Error {}
+
+export const textOf = (msg) => {
+  const c = msg?.content;
+  if (typeof c === "string") return c.trim();
+  if (Array.isArray(c)) return c.map((p) => (typeof p === "string" ? p : p?.text || "")).join("").trim();
+  return "";
+};
+
+export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, temperature = 0.2, signal, timeoutMs = 90000 }) {
+  let res; let text;
+  try {
+    res = await fetch(`${(process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "")}/chat/completions`, {
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "HTTP-Referer": process.env.APP_URL || "http://localhost", "X-Title": "Sentinel chat" },
+      body: JSON.stringify({ model, messages, temperature, max_tokens: maxTokens, usage: { include: true }, provider: { data_collection: "deny" } }),
+    });
+    text = await res.text();
+  } catch (e) {
+    if (signal?.aborted) throw new Cancelled();
+    throw e;
+  }
+  let json; try { json = JSON.parse(text); } catch { json = null; }
+  if (!res.ok || json?.error) throw new Error(json?.error?.message || `OpenRouter ${res.status}: ${text.slice(0, 200)}`);
+  return json;
+}
+
+/** Adds one reply's cost to the caller's accumulator. */
+export function bill(usage, json, price = CHAT_MODEL) {
+  const u = json?.usage || {};
+  usage.requests += 1;
+  usage.promptTokens += u.prompt_tokens || 0;
+  usage.completionTokens += u.completion_tokens || 0;
+  usage.costUsd += typeof u.cost === "number" ? u.cost : ((u.prompt_tokens || 0) * price.in + (u.completion_tokens || 0) * price.out) / 1e6;
+}
+
+/** The first {...} object in a reply, parsed; null when there is none. */
+export function parseJson(text) {
+  const m = String(text || "").match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try { return JSON.parse(m[0]); } catch { return null; }
+}

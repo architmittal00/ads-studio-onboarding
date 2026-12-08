@@ -1,6 +1,7 @@
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
-import { Cancelled, runTurn } from "@/lib/chat/agent";
+import { Cancelled } from "@/lib/chat/llm";
+import { runChatTurn } from "@/lib/chat/engine";
 import { CHAT_MODEL, FALLBACK_MODEL, MAX_TURN_USD } from "@/lib/chat/models";
 import { addMessage, chatConfigured, ensureThread, finishRun, clientMeta, getAllowance, listFacts, patchRun, publicAllowance, recentTurns, recordSpend, startRun, stopWasRequested } from "@/lib/chat/chatDb";
 
@@ -55,15 +56,17 @@ export default async function handler(req, res) {
   const track = (patch) => { patchRun(run.id, patch).catch(() => {}); };
   let finalStatus = "error";
   try {
-    const [history, accountFacts] = await Promise.all([threadId ? recentTurns(thread.id) : [], listFacts(thread.accountId, email)]);
+    const [recent, accountFacts] = await Promise.all([threadId ? recentTurns(thread.id) : { turns: [], pending: null }, listFacts(thread.accountId, email)]);
+    const history = recent.turns;
     await addMessage(thread.id, "user", text);
-    const out = await runTurn({
+    const out = await runChatTurn({
       token: session.accessToken,
       accountId: thread.accountId,
       email,
       threadId: thread.id,
       accountFacts,
       history,
+      pending: recent.pending,
       message: text,
       budgetUsd: Math.min(MAX_TURN_USD, allowance.remainingUsd),
       usage,
@@ -74,7 +77,7 @@ export default async function handler(req, res) {
       onStep: (n) => { send({ type: "step", n }); track({ step: n }); },
     });
     const usedModel = out.stopped === "backup-model" ? FALLBACK_MODEL.id : CHAT_MODEL.id;
-    const meta = { trace: out.trace, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, ms: out.ms, model: usedModel, stopped: out.stopped || undefined, failed: out.failed || undefined, debug: out.debug, blocks: out.blocks, followups: out.followups, skills: out.skills, refused: out.refused || undefined, memo: out.memo || undefined };
+    const meta = { trace: out.trace, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, ms: out.ms, model: usedModel, stopped: out.stopped || undefined, failed: out.failed || undefined, debug: out.debug, blocks: out.blocks, followups: out.followups, skills: out.skills, refused: out.refused || undefined, memo: out.memo || undefined, intent: out.intent, pending: out.pending || undefined };
     const saved = await addMessage(thread.id, "assistant", out.answer, meta);
     await recordSpend(email, thread.id, CHAT_MODEL.id, usage);
     finalStatus = "done";

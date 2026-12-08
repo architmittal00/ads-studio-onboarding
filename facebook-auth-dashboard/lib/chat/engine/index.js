@@ -1,0 +1,132 @@
+import { runTurn } from "../agent";
+import { Cancelled, bill, chat, parseJson, textOf } from "../llm";
+import { CHAT_MODEL, FALLBACK_MODEL, WRITER_MODEL } from "../models";
+import { REFUSAL, ON_TOPIC } from "../router";
+import { accountMeta, hostOf, todayIn, urlsIn } from "../tools";
+import { cleanFactValue, FACT_KEYS } from "../accountContext";
+import { saveFact } from "../chatDb";
+import { headlineOf, stripUngrounded, ungroundedQuotes } from "../grounding";
+import { parseReport } from "../report";
+import { understand } from "./understand";
+import { WORKFLOWS } from "./workflows";
+import { write } from "./writer";
+
+// A turn, end to end:  understand → (coded workflow → one narrow write → checks)  |  ask for a missing input  |  explore (the old free agent).
+// The model is only ever asked a narrow question: classify this message / write this answer from this evidence / does it answer the question.
+
+const norm = (s) => String(s).toLowerCase().replace(/\s+/g, " ");
+
+/** Facts and dated events the person STATED are saved to the shared account context, only when their own words back them up. */
+async function saveStated({ u, message, ctx, accountFacts, email, accountId }) {
+  const saved = [];
+  const said = norm(message);
+  const candidates = [
+    ...u.facts.map((f) => ({ key: f?.key, value: f?.value, evidence: f?.evidence, date: f?.event_date })),
+    ...u.events.map((e) => ({ key: "site_change", value: e.text, evidence: e.text, date: e.date, loose: true })),
+  ];
+  for (const f of candidates) {
+    if (!FACT_KEYS[f.key]) continue;
+    const c = cleanFactValue(f.key, f.value);
+    if (!c.ok) continue;
+    const quote = norm(f.evidence || "");
+    const words = c.value.toLowerCase().split(/\W+/).filter((w) => w.length >= 4);
+    const backed = f.loose ? words.some((w) => said.includes(w)) : quote.length >= 3 && said.includes(quote);
+    if (!backed) continue;
+    if (f.key === "website" && !urlsIn(message).map(hostOf).includes(hostOf(c.value))) continue;
+    if (accountFacts.some((x) => x.key === f.key && norm(x.value) === norm(c.value) && (x.eventDate || null) === (f.date || null))) continue;
+    try {
+      const fact = await saveFact(accountId, email, { key: f.key, value: c.value, eventDate: f.date });
+      accountFacts.push(fact); saved.push(`${f.key}: ${fact.value}`);
+      if (f.key === "website") (ctx.allowedHosts ||= new Set()).add(hostOf(fact.value));
+    } catch (e) { console.error("chat save fact failed:", e?.message); }
+  }
+  return saved;
+}
+
+export async function runChatTurn(params) {
+  const { token, accountId, email, threadId, accountFacts = [], history = [], pending = null, message, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, signal, shouldStop = () => false } = params;
+  const started = Date.now();
+  const stopCheck = () => { if (shouldStop()) throw new Cancelled(); };
+  const meta = await accountMeta(accountId, token);
+  const today = todayIn(meta.timezone);
+  const allowedHosts = new Set([...history.filter((h) => h.role === "user").map((h) => h.content), message].flatMap(urlsIn).map(hostOf).filter(Boolean));
+  for (const f of accountFacts) if (f.key === "website") { const h = hostOf(f.value); if (h) allowedHosts.add(h); }
+  const userText = [...history.filter((h) => h.role === "user").map((h) => h.content), message].join("\n");
+  const ctx = { userText, allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], seen: "", bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
+  const reply = (text, extra = {}) => ({ answer: text, blocks: [{ type: "markdown", text }], followups: [], trace: [], ms: Date.now() - started, account: meta.name, ...extra });
+
+  onStatus("Understanding your question…");
+  const tail = history.slice(-4).map((h) => `${h.role}: ${h.content.slice(0, 300)}`).join("\n");
+  const u = await understand({ message, today, tail, pending, signal, bill: (json) => bill(usage, json, CHAT_MODEL) });
+  stopCheck();
+  if (u.offTopic && !ON_TOPIC.test(message)) return reply(REFUSAL, { refused: true });
+
+  const savedNow = await saveStated({ u, message, ctx, accountFacts, email, accountId });
+
+  if (u.intent === "save_context") {
+    const text = savedNow.length
+      ? `Saved to your account context, shared with your team:\n\n${savedNow.map((s) => `- ${s}`).join("\n")}\n\nI will use it in every answer from now on. What would you like to look at?`
+      : "I could not save that as a business fact. Tell me things like your website address, what you sell, your target ROAS, an offer or a change you made to the site (with its date), and I will remember it for your team.";
+    return reply(text, { intent: u.intent, memo: savedNow.length ? `saved to the account context: ${savedNow.join("; ")}` : undefined });
+  }
+
+  if (u.intent === "explore") {
+    onStatus("Looking into it…");
+    const out = await runTurn(params);
+    return { ...out, intent: "explore" };
+  }
+
+  const wf = WORKFLOWS[u.intent];
+  onPlan(wf.plan, [u.intent]);
+  const run = { ctx, trace: [], items: [], computed: {}, gaps: [], notes: [], facts: accountFacts, slots: u.slots, events: u.events };
+  const emit = (i) => { onStep(Math.min(i + 1, wf.plan.length - 1)); onStatus(wf.plan[Math.min(i + 1, wf.plan.length - 1)] + "…"); stopCheck(); };
+  onStatus(wf.plan[0] + "…");
+  const res = await wf.run(run, { emit });
+  stopCheck();
+
+  if (res?.ask) {
+    const pend = { intent: u.intent, ask: res.ask.slot, suggestion: res.ask.suggestion || null };
+    return reply(res.ask.question, { intent: u.intent, pending: pend, trace: run.trace, memo: [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", `asked the person for ${res.ask.slot} to continue ${u.intent}${res.ask.suggestion ? ` (suggested ${res.ask.suggestion})` : ""}`].filter(Boolean).join(" | ") });
+  }
+
+  onStatus("Writing up the answer…");
+  const known = () => `${ctx.seen}\n${userText}\n${accountFacts.map((f) => f.value).join("\n")}`;
+  const writeOnce = (feedback) => write({ meta, today, facts: accountFacts, question: message, intent: u.intent, slots: u.slots, run, history, signal, feedback, bill: (json, model) => bill(usage, json, model || WRITER_MODEL) });
+  let w = await writeOnce();
+  stopCheck();
+  let answer = w.text;
+  let failed = false;
+  const debug = [];
+
+  // Check 1: does it answer the question that was asked? (a tiny yes/no call; one rewrite if not)
+  if (answer) {
+    try {
+      const json = await chat({ model: CHAT_MODEL.id, maxTokens: 150, signal, timeoutMs: 30000, messages: [
+        { role: "system", content: 'You check whether an answer addresses a question. Reply with JSON only: {"addresses": true|false, "reason": "one short sentence"}. "addresses" is false when the answer is mainly about something else than what was asked (for example a funnel report when a website review was asked).' },
+        { role: "user", content: `Question: ${message}\nKind of question: ${u.intent}\n\nStart of the answer:\n${answer.slice(0, 900)}` },
+      ] });
+      bill(usage, json, CHAT_MODEL);
+      const verdict = parseJson(textOf(json.choices?.[0]?.message));
+      if (verdict && verdict.addresses === false) {
+        debug.push({ check: "relevance", reason: String(verdict.reason || "").slice(0, 160) });
+        const w2 = await writeOnce(String(verdict.reason || "it did not address the question"));
+        if (w2.text) answer = w2.text;
+      }
+    } catch (e) { if (e instanceof Cancelled) throw e; }
+  }
+  if (!answer) {
+    failed = true;
+    answer = "I couldn't put a complete answer together. Please try again or ask it a little differently.";
+  }
+
+  // Check 2: names quoted in the opening line must exist in the evidence or the conversation.
+  if (!failed) {
+    const line = headlineOf(answer);
+    const bad = line ? ungroundedQuotes(line, known()) : [];
+    if (bad.length) answer = answer.replace(line, stripUngrounded(line, bad));
+  }
+
+  const report = failed ? { blocks: [{ type: "markdown", text: answer }], followups: [] } : parseReport(answer, ctx.visuals);
+  const memo = [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", ctx.reviewed?.length ? `pages reviewed with screenshots: ${[...new Set(ctx.reviewed)].join(", ")}` : "", run.notes.find((n) => n.startsWith("Website under review")) || "", savedNow.length ? `saved to the account context: ${savedNow.join("; ")}` : ""].filter(Boolean).join(" | ");
+  return { memo, answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model === FALLBACK_MODEL.id ? "backup-model" : undefined, debug: debug.length ? debug : undefined, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
+}

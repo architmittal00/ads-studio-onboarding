@@ -23,7 +23,7 @@ const PII = /[\w.+-]+@[\w-]+\.[\w.]+|(?<!\d)(?:\+?\d[\d\s-]{8,}\d)(?!\d)/; // an
 export function cleanFactValue(key, raw) {
   const value = String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
   if (!FACT_KEYS[key]) return { ok: false, error: "Unknown kind of fact" };
-  if (value.length < 2) return { ok: false, error: "The value is empty" };
+  if (value.length < 1) return { ok: false, error: "The value is empty" };
   if (PII.test(value)) return { ok: false, error: "Personal details (emails, phone numbers) are not stored here: business information only" };
   if (key === "website") {
     try { const u = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`); if (!u.hostname.includes(".")) throw new Error("x"); return { ok: true, value: u.origin }; }
