@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readPage } from "./pageReader";
 import { capturePage } from "./screenshot";
 import { reviewScreens } from "./vision";
@@ -104,7 +105,9 @@ function assertAllowedUrl(ctx, url) {
 // A visual is registered on the turn and the model is told its id, so it can place it in the answer with [[v1]].
 export const addVisual = (ctx, visual, what) => {
   const id = `v${ctx.visuals.length + 1}`;
-  ctx.visuals.push({ ...visual, id });
+  const scope = callScope.getStore();
+  const tagged = scope ? { ...visual, id, refresh: { tool: scope.tool, args: scope.args, pick: { type: visual.type, n: (scope.seen[visual.type] = (scope.seen[visual.type] ?? -1) + 1) }, days: scope.days } } : { ...visual, id };
+  ctx.visuals.push(tagged);
   (ctx.listed ||= []).push({ id, what });
   return id;
 };
@@ -288,15 +291,14 @@ export const TOOL_DEFS = [
 // Tools whose charts can be re-run for another period right on the chart (no model call): the page posts the tool name and its
 // arguments back to /api/chat/widget with a new number of days.
 export const REFRESHABLE = new Set(["get_performance", "get_breakdown", "compare_periods", "get_funnel", "get_heatmap", "get_creatives"]);
+// Which tool call a chart is being built for: several calls run side by side on one turn, so each chart is tagged inside its own async
+// scope (not by diffing the shared list) and carries the recipe of the call that really made it.
+const callScope = new AsyncLocalStorage();
 export async function runTool(name, args, ctx) {
-  const before = ctx.visuals.length;
-  const out = await runToolInner(name, args, ctx);
-  if (REFRESHABLE.has(name)) {
-    const { since, until, ...keep } = args || {};
-    const seen = {};
-    for (const v of ctx.visuals.slice(before)) { const n = seen[v.type] = (seen[v.type] ?? -1) + 1; v.refresh = { tool: name, args: keep, pick: { type: v.type, n }, days: since && until ? null : Math.min(Math.max(Number(args?.last_n_days) || (name === "get_funnel" || name === "get_creatives" ? 14 : name === "get_heatmap" ? 28 : 7), 1), 90) }; }
-  }
-  return out;
+  if (!REFRESHABLE.has(name)) return runToolInner(name, args, ctx);
+  const { since, until, ...keep } = args || {};
+  const days = since && until ? null : Math.min(Math.max(Number(args?.last_n_days) || (name === "get_funnel" || name === "get_creatives" ? 14 : name === "get_heatmap" ? 28 : 7), 1), 90);
+  return callScope.run({ tool: name, args: keep, days, seen: {} }, () => runToolInner(name, args, ctx));
 }
 
 async function runToolInner(name, args, ctx) {
