@@ -191,6 +191,23 @@ export const TOOL_DEFS = [
   {
     type: "function",
     function: {
+      name: "count_items",
+      description: "HOW MANY campaigns, ad sets or ads there are: mode 'delivered' counts the items that had spend in a period (live on a day, over a week); mode 'active_now' counts the items whose status is ACTIVE right now (and gives the counts of every status). A real count of everything, not the length of a ranked list.",
+      parameters: {
+        type: "object",
+        properties: {
+          level: { type: "string", enum: ["campaign", "adset", "ad"] },
+          mode: { type: "string", enum: ["delivered", "active_now"] },
+          last_n_days: { type: "integer", description: "1-90, ending yesterday (delivered mode). Default 1." },
+          since: { type: "string" }, until: { type: "string" },
+        },
+        required: ["level", "mode"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "get_account_metrics",
       description: "The whole ad account's own numbers for a period (ROAS, cost per purchase, spend, CTR, CPM, purchases, revenue, frequency, reach, impressions, AOV, cart-to-purchase rate), each with the equal period before it. Use it for 'what was my ROAS / cost per purchase / spend ... (for the account, last week, 1-7 Dec)'.",
       parameters: {
@@ -488,6 +505,26 @@ async function runToolInner(name, args, ctx) {
     }
     return { period: pa, previous_period: accB ? pb : null, volumes: tidy(accA), previous_volumes: accB ? tidy(accB) : null, stage_rates_pct: r, previous_stage_rates_pct: prev, landing_page_views_tracked: hasLpv, leaks_ranked_worst_first: leaks, money_wasted_between_click_and_page_view: wasted, ...(splitInfo ? { split_by: split, split: splitInfo } : {}), visuals: takeListed(ctx), visual_ids: ids };
   }
+  if (name === "count_items") {
+    const level = ["campaign", "adset", "ad"].includes(a.level) ? a.level : "ad";
+    const noun = { campaign: "campaigns", adset: "ad sets", ad: "ads" }[level];
+    if (a.mode === "active_now") {
+      const res = await graphGetAllPages(`/${ctx.accountId}/${level}s`, ctx.token, { fields: "id,effective_status", limit: 500 });
+      const by = {};
+      for (const e of res.data || []) by[e.effective_status] = (by[e.effective_status] || 0) + 1;
+      const total = (res.data || []).length;
+      const active = by.ACTIVE || 0;
+      const id = addVisual(ctx, { type: "kpis", title: `${noun[0].toUpperCase()}${noun.slice(1)} in the account right now`, labels: ["now", ""], items: [{ label: `Active ${noun}`, value: fmt("num", active), prev: "–", delta_pct: null, good: null }, { label: `All ${noun} (any status)`, value: fmt("num", total), prev: "–", delta_pct: null, good: null }] }, `Counts of ${noun} by status`);
+      return { mode: "active_now", level, active, total_in_account: total, by_status: by, visuals: takeListed(ctx), visual_ids: [id] };
+    }
+    const period = periodOf({ last_n_days: a.last_n_days || 1, since: a.since, until: a.until }, ctx.today, "a");
+    const rows = await insightRows(ctx, level, period, { keys: ["spend", "impressions"], allStatuses: true });
+    const live = rows.filter((r) => (Number(r.spend) || 0) > 0 || (Number(r.impressions) || 0) > 0);
+    const spend = live.reduce((t, r) => t + (Number(r.spend) || 0), 0);
+    const same = period.since === period.until;
+    const id = addVisual(ctx, { type: "kpis", title: `${noun[0].toUpperCase()}${noun.slice(1)} that delivered, ${same ? period.since : `${period.since} to ${period.until}`}`, labels: [same ? period.since : `${period.since} to ${period.until}`, ""], items: [{ label: `${noun[0].toUpperCase()}${noun.slice(1)} with delivery`, value: fmt("num", live.length), prev: "–", delta_pct: null, good: null }, { label: "Spend", value: fmt("money", spend, ctx.currency), prev: "–", delta_pct: null, good: null }] }, `Count of ${noun} that delivered in the period`);
+    return { mode: "delivered", level, period, delivered: live.length, spend: round(spend), definition: "an item counts when it had spend or impressions in the period", visuals: takeListed(ctx), visual_ids: [id] };
+  }
   if (name === "get_account_metrics") {
     const asked = (Array.isArray(a.metrics) ? a.metrics : []).map((m) => metricById(m)).filter(Boolean).slice(0, 4);
     if (!asked.length) throw new Error("No metric to report");
@@ -515,8 +552,9 @@ async function runToolInner(name, args, ctx) {
     const scopeLevel = a.adset_id ? "adset" : a.campaign_id ? "campaign" : null;
     // no scope: the whole account. Campaigns are few; ad sets and ads are read as the 300 biggest spenders, and the answer says how much of the spend that covers.
     const wide = !scopeLevel && level !== "campaign";
+    const WIDE_CAP = 300;
     const [raws, scopeRows] = await Promise.all([
-      insightRows(ctx, level, period, { keys: ROW_KEYS, campaignIds: id(a.campaign_id), adsetIds: id(a.adset_id), allStatuses: !!scopeLevel, topBySpend: wide ? 300 : 0 }),
+      insightRows(ctx, level, period, { keys: ROW_KEYS, campaignIds: id(a.campaign_id), adsetIds: id(a.adset_id), allStatuses: !!scopeLevel, topBySpend: wide ? WIDE_CAP : 0 }),
       scopeLevel ? insightRows(ctx, scopeLevel, period, { keys: ["spend", "add_to_cart", "purchases"], campaignIds: id(a.campaign_id), adsetIds: id(a.adset_id), allStatuses: true }).catch(() => []) : wide ? insightRows(ctx, "account", period, { keys: ["spend", "add_to_cart", "purchases"] }).catch(() => []) : Promise.resolve([]),
     ]);
     const scopeTotals = scopeRows.length ? totalsOf(scopeRows, ["spend", "add_to_cart", "purchases"]) : null;
@@ -533,7 +571,7 @@ async function runToolInner(name, args, ctx) {
     const colLabel = { add_to_cart: "Add to cart", purchases: "Purchases", cart_to_purchase: "Cart → purchase", cost_per_purchase: "Cost / purchase", spend: "Spend", roas: "ROAS", ctr: "CTR", cpm: "CPM", frequency: "Frequency", impressions: "Impressions", reach: "People reached", revenue: "Revenue" };
     const cols = contextColumns(def.id);
     ids.push(addVisual(ctx, dataTable("Detail", [{ key: "name", label: "Name" }, ...cols.map((c) => ({ key: c, label: colLabel[c] || c, align: "right" })), ...(def.id === "cart_to_purchase" ? [{ key: "missing", label: "Purchases missing", align: "right" }] : [])], rs.ranked.map((r) => ({ name: r.name, ...Object.fromEntries(cols.map((c) => { const v = valueOf(c, r.base); const k = metricById(c)?.kind || "num"; return [c, v === null ? "-" : fmt(k, v, cur)]; })), ...(def.id === "cart_to_purchase" ? { missing: String(r.missing_purchases) } : {}) })), `${period.since} to ${period.until}`), `Table of the ranked ${level}s with the numbers behind the ranking`));
-    return { period, level, scope: { campaign_id: a.campaign_id || null, adset_id: a.adset_id || null }, metric: def.id, order, baseline: rs.baseline, floor: rs.floor, rows_in_scope: rs.rows_in_scope, left_out_small: rs.left_out_small, scope_totals: scopeTotals ? { spend: scopeTotals.spend, add_to_cart: scopeTotals.add_to_cart, purchases: scopeTotals.purchases } : null, listed_items_cover_pct_of_scope_spend: coveragePct, ranked: rs.ranked.map((r) => ({ id: String(r.id), name: r.name, parent: r.parent, value: r.value, vs_baseline_pct: r.vs_baseline_pct, ...(r.gap_pp !== undefined ? { gap_pp: r.gap_pp, missing_purchases: r.missing_purchases } : {}), carts: r.base.add_to_cart, purchases: r.base.purchases, spend: r.base.spend, cost_per_purchase: r.base.cost_per_purchase, roas: r.base.roas })), visuals: takeListed(ctx), visual_ids: ids };
+    return { period, level, scope: { campaign_id: a.campaign_id || null, adset_id: a.adset_id || null }, metric: def.id, order, baseline: rs.baseline, floor: rs.floor, rows_in_scope: rs.rows_in_scope, left_out_small: rs.left_out_small, scope_totals: scopeTotals ? { spend: scopeTotals.spend, add_to_cart: scopeTotals.add_to_cart, purchases: scopeTotals.purchases } : null, listed_items_cover_pct_of_scope_spend: coveragePct, list_is_capped_not_a_total: wide && raws.length >= WIDE_CAP ? WIDE_CAP : null, ranked: rs.ranked.map((r) => ({ id: String(r.id), name: r.name, parent: r.parent, value: r.value, vs_baseline_pct: r.vs_baseline_pct, ...(r.gap_pp !== undefined ? { gap_pp: r.gap_pp, missing_purchases: r.missing_purchases } : {}), carts: r.base.add_to_cart, purchases: r.base.purchases, spend: r.base.spend, cost_per_purchase: r.base.cost_per_purchase, roas: r.base.roas })), visuals: takeListed(ctx), visual_ids: ids };
   }
   if (name === "get_cart_leak") {
     const period = periodOf({ last_n_days: a.last_n_days || 14, since: a.since, until: a.until }, ctx.today, "a");
@@ -814,7 +852,7 @@ async function runToolInner(name, args, ctx) {
   if (name === "get_landing_pages") {
     const period = periodOf({ last_n_days: a.last_n_days || 30 }, ctx.today, "a");
     const adRows = await insightRows(ctx, "ad", period, { keys: ["spend", "purchases", "revenue"], topBySpend: 200 });
-    const rows = adRows.map((raw) => { const m = deriveRowMetrics(raw, ["spend", "purchases", "revenue"], []); return { id: raw.ad_id, spend: Number(m.spend) || 0, purchases: Number(m.purchases) || 0, revenue: Number(m.revenue) || 0 }; }).sort((x, y) => y.spend - x.spend).slice(0, 120);
+    const rows = adRows.map((raw) => { const m = deriveRowMetrics(raw, ["spend", "purchases", "revenue"], []); return { id: raw.ad_id, spend: Number(m.spend) || 0, purchases: Number(m.purchases) || 0, revenue: Number(m.revenue) || 0 }; }).sort((x, y) => y.spend - x.spend).slice(0, 200);
     let details = {};
     try { details = await fetchAdDetails(rows.map((r) => r.id), ctx.token); } catch { /* landing pages stay unresolved */ }
     let postUrls = {};
@@ -834,7 +872,9 @@ async function runToolInner(name, args, ctx) {
     }
     const orderBy = ["spend", "ads", "purchases", "roas"].includes(a.order_by) ? a.order_by : "spend";
     const keyOf = (g) => (orderBy === "roas" ? (g.spend >= 0.02 * tracedSpend && g.spend > 0 ? g.revenue / g.spend : -1) : g[orderBy]);
-    const pages = [...byUrl.values()].sort((x, y) => keyOf(y) - keyOf(x) || y.spend - x.spend).slice(0, Math.min(Math.max(Number(a.top_n) || 8, 1), 15)).map((g) => ({ ...g, spend: round(g.spend), revenue: round(g.revenue), roas: g.spend > 0 ? round(g.revenue / g.spend) : null, share_of_traced_spend_pct: tracedSpend > 0 ? round((g.spend / tracedSpend) * 100) : null }));
+    const allPages = [...byUrl.values()];
+    const topN = Math.min(Math.max(Number(a.top_n) || 8, 1), 15);
+    const pages = [...byUrl.values()].sort((x, y) => keyOf(y) - keyOf(x) || y.spend - x.spend).slice(0, topN).map((g) => ({ ...g, spend: round(g.spend), revenue: round(g.revenue), roas: g.spend > 0 ? round(g.revenue / g.spend) : null, share_of_traced_spend_pct: tracedSpend > 0 ? round((g.spend / tracedSpend) * 100) : null }));
     ctx.found = pages.slice(0, 4).map((g) => `${g.url} (spend ${g.spend}, ROAS ${g.roas})`);
     for (const g of pages) { const h = hostOf(g.url); if (h) (ctx.allowedHosts ||= new Set()).add(h); }
     if (!pages.length) return { period, pages: [], note: "No landing page could be resolved from the ads (catalog or boosted-post ads, or none ran). Ask the person for their website address.", visuals: [], visual_ids: [] };
@@ -842,7 +882,10 @@ async function runToolInner(name, args, ctx) {
     const id = addVisual(ctx, dataTable(`Pages the ads send traffic to, ${period.since} to ${period.until}`, [{ key: "page", label: "Page" }, { key: "ads", label: "Ads", align: "right" }, { key: "spend", label: "Spend", align: "right" }, { key: "purchases", label: "Purchases", align: "right" }, { key: "roas", label: "ROAS", align: "right" }], pages.map((g) => ({ page: g.url.replace(/^https?:\/\//, "").slice(0, 70), ads: String(g.ads), spend: fmt("money", g.spend, cur), purchases: fmt("num", g.purchases), roas: fmt("x", g.roas) }))), "Table of the pages the ads send traffic to, with spend and ROAS");
     const orderLabel = { spend: "spend", ads: "number of ads", purchases: "purchases", roas: "ROAS" }[orderBy];
     const barId = addVisual(ctx, barList(`Pages ranked by ${orderLabel}, ${period.since} to ${period.until}`, pages.slice(0, 10).map((g) => ({ label: g.label || g.url.replace(/^https?:\/\//, ""), value: Number(orderBy === "ads" ? g.ads : orderBy === "purchases" ? g.purchases : orderBy === "roas" ? g.roas : g.spend) || 0, text: orderBy === "ads" ? `${g.ads} ads` : orderBy === "purchases" ? fmt("num", g.purchases) : orderBy === "roas" ? fmt("x", g.roas) : fmt("money", g.spend, cur) })), { note: `${Math.round(totalSpend > 0 ? (tracedSpend / totalSpend) * 100 : 0)}% of the ads' spend could be traced to a page.` }), `Ranking of the pages by ${orderLabel}`);
-    return { period, order_by: orderBy, pages, coverage: { ads_read: rows.length, catalog_ads_without_a_single_page: catalogAds, ads_whose_page_could_not_be_resolved: unresolvedAds, spend_traced_to_a_page_pct: totalSpend > 0 ? Math.round((tracedSpend / totalSpend) * 100) : null }, visuals: takeListed(ctx), visual_ids: [barId, id] };
+    const shownAds = pages.reduce((t, g) => t + g.ads, 0);
+    const tracedAds = allPages.reduce((t, g) => t + g.ads, 0);
+    const otherPages = allPages.length - pages.length;
+    return { period, order_by: orderBy, pages, coverage: { ads_read: rows.length, ads_read_is_capped_at: rows.length >= 200 ? 200 : null, ads_on_the_pages_shown: shownAds, ads_on_other_pages_not_shown: tracedAds - shownAds, other_pages_not_shown: otherPages, catalog_ads_without_a_single_page: catalogAds, ads_whose_page_could_not_be_resolved: unresolvedAds, spend_traced_to_a_page_pct: totalSpend > 0 ? Math.round((tracedSpend / totalSpend) * 100) : null }, visuals: takeListed(ctx), visual_ids: [barId, id] };
   }
   if (name === "read_landing_page") { assertAllowedUrl(ctx, a.url); return readPage(a.url); }
   if (name === "review_page_visually") {

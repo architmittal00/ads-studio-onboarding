@@ -14,8 +14,9 @@ import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
 import { bindFacts } from "./facts";
+import { buildProvenance } from "./provenance";
 import { skillMatches } from "./matchers";
-import { accountScalarFrame, landingFrameFromText, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { accountScalarFrame, metaQuestion, countFrameFromText, landingFrameFromText, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -73,7 +74,7 @@ async function saveStated({ u, message, ctx, accountFacts, email, accountId }) {
 }
 
 export async function runChatTurn(params) {
-  const { token, accountId, email, threadId, accountFacts = [], history = [], pending = null, lastEntities = null, lastFrame = null, message, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
+  const { token, accountId, email, threadId, accountFacts = [], history = [], pending = null, lastEntities = null, lastFrame = null, lastProvenance = null, message, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
   const started = Date.now();
   const stopCheck = () => { if (shouldStop()) throw new Cancelled(); };
   // The live activity log: every step that really runs is announced with what it does, and finished with how long it took.
@@ -95,13 +96,15 @@ export async function runChatTurn(params) {
   if (u.offTopic && !ON_TOPIC.test(message)) return reply(REFUSAL, { refused: true });
   u.intent = routeOverride(message, u.intent); // a safety net over the model's classification: delivery-only questions are delivery questions
   // "these five ad sets" with nothing remembered to point at: ask which ones, never guess.
-  if (history.length && !lastEntities?.items?.length && strongRefersBack(message) && !["site_audit", "explain_concept", "save_context", "take_action"].includes(u.intent)) {
+  if (history.length && !lastEntities?.items?.length && strongRefersBack(message) && !["site_audit", "explain_concept", "explain_previous", "save_context", "take_action"].includes(u.intent)) {
     return reply("I do not have a list from my previous answer to match that to. Tell me which ad sets, campaigns or ads you mean (or ask for a ranking first, for example the top 5 ad sets by spend) and I will look them up.", { intent: u.intent });
   }
   // Does this question continue the last topic or switch to another? Earlier context (items, level, metric, period, cut) is carried only into a continuation.
   const ctxShift = contextShift(message, { lastFrame, lastEntities });
+  // "What period did you consider?", "what is the gap?", "I didn't get it": a question about the PREVIOUS answer is answered from the record of how it was built, never with new data.
+  if (metaQuestion(message, !!lastProvenance && !pending?.ask)) { u.intent = "explain_previous"; u.slots = { provenance: lastProvenance }; }
   // "these five ad sets": the question points at what the last answer showed, so it is about exactly those (never a fresh ranking).
-  if (lastEntities?.items?.length && ctxShift.carry && refersBack(message) && !["site_audit", "explain_concept", "save_context", "what_if", "take_action"].includes(u.intent)) {
+  if (lastEntities?.items?.length && u.intent !== "explain_previous" && ctxShift.carry && refersBack(message) && !["site_audit", "explain_concept", "explain_previous", "save_context", "what_if", "take_action"].includes(u.intent)) {
     u.intent = "entity_followup";
     u.slots = { ...u.slots, refs: lastEntities, last_n_days: u.slots?.last_n_days || 14 };
   }
@@ -109,11 +112,14 @@ export async function runChatTurn(params) {
   const carried = inheritFrame(message, u, ctxShift.mode === "continue" ? lastFrame : ctxShift.mode === "switch" && ctxShift.shape ? shapeOnly(lastFrame) : null);
   u.slots = carried.slots;
   // "What is the account-level blended cost per purchase and ROAS for 1-7 Dec?": the account's own number(s), not a ranking of campaigns.
-  const acctFrame = !pending?.ask && !["site_audit", "explain_concept", "save_context", "take_action", "entity_followup"].includes(u.intent) ? accountScalarFrame(message, today, lastFrame) : null;
+  const acctFrame = !pending?.ask && !["site_audit", "explain_concept", "explain_previous", "save_context", "take_action", "entity_followup"].includes(u.intent) ? accountScalarFrame(message, today, lastFrame) : null;
   if (acctFrame) { u.intent = "account_metrics"; u.slots = { ...u.slots, ...acctFrame }; }
   // "Where do my ads land?": the PAGES the ads send people to (not the placements they appear in).
-  const landing = !pending?.ask && !acctFrame && !["site_audit", "explain_concept", "save_context", "take_action", "entity_followup"].includes(u.intent) ? landingFrameFromText(message, today) : null;
+  const landing = !pending?.ask && !acctFrame && !["site_audit", "explain_concept", "explain_previous", "save_context", "take_action", "entity_followup"].includes(u.intent) ? landingFrameFromText(message, today) : null;
   if (landing) { u.intent = "landing_pages"; u.slots = { ...u.slots, ...landing }; }
+  // "How many ads were live this day?": a COUNT (never the length of a capped ranking).
+  const counting = !pending?.ask && !acctFrame && !landing && !["site_audit", "explain_concept", "explain_previous", "save_context", "take_action", "entity_followup"].includes(u.intent) ? countFrameFromText(message, today, lastFrame) : null;
+  if (counting) { u.intent = "count_items"; u.slots = { ...u.slots, ...counting }; }
   act({ id: "understood", label: `Understood this as ${INTENT_LABEL[u.intent] || specFor(u.intent)?.label || "a question"}`, state: "done", ms: tUnderstand });
 
   const savedNow = await saveStated({ u, message, ctx, accountFacts, email, accountId });
@@ -130,8 +136,8 @@ export async function runChatTurn(params) {
   let qframe = null;
   const picking = pending?.ask === "which_entity" ? pending : null;
   const asked = picking ? picking.question : message;
-  const rankFrame = picking ? picking.rank || null : (!["take_action", "site_audit", "explain_concept", "save_context"].includes(u.intent) ? rankFrameFromText(message) : null);
-  const decide = picking ? !picking.rank : (u.intent !== "take_action" && !["site_audit", "explain_concept", "save_context"].includes(u.intent) && DECIDE_Q.test(message));
+  const rankFrame = picking ? picking.rank || null : (!["take_action", "site_audit", "explain_concept", "explain_previous", "save_context"].includes(u.intent) ? rankFrameFromText(message) : null);
+  const decide = picking ? !picking.rank : (u.intent !== "take_action" && !["site_audit", "explain_concept", "explain_previous", "save_context"].includes(u.intent) && DECIDE_Q.test(message));
   if (picking || rankFrame || decide) {
     const mentions = picking ? [{ text: picking.mention, level: picking.mentionLevel || null }] : rankFrame ? [rankFrame.scope] : mentionsFromText(message);
     if (mentions.length) {
@@ -150,8 +156,8 @@ export async function runChatTurn(params) {
         const pend = { intent: rankFrame ? "ranked_scope" : "entity_decision", ask: "which_entity", question: asked, mention: mentions[0].text, mentionLevel: mentions[0].level || null, rank: rankFrame || undefined, candidates: hit.candidates.slice(0, 6).map((c) => ({ level: c.level, id: c.id, name: c.name, status: c.status, adset: c.adset || null, campaign: c.campaign || null })) };
         return reply(`${hit.again ? "I could not tell which of these you mean" : `${hit.candidates.length} items carry the name "${mentions[0].text}"`}:\n\n${list}\n\nWhich one? Reply with its number, or with part of its ad set name.`, { intent: pend.intent, pending: pend, memo: `asked which of ${hit.candidates.length} items named ${mentions[0].text} the person means, to answer: ${asked}` });
       }
-      if (hit?.status === "found" && rankFrame) { u.intent = "ranked_scope"; u.slots = { ...u.slots, scope: hit.candidates[0], rank: rankFrame, last_n_days: rankFrame.last_n_days || 14 }; }
-      else if (hit?.status === "found") { u.intent = "entity_decision"; u.slots = { ...u.slots, entity: hit.candidates[0], claims: qframe.claims, last_n_days: periodFromText(asked) || 14 }; }
+      if (hit?.status === "found" && rankFrame) { u.intent = "ranked_scope"; u.slots = { ...u.slots, scope: hit.candidates[0], rank: rankFrame, last_n_days: rankFrame.last_n_days || 14, period_defaulted: !rankFrame.last_n_days }; }
+      else if (hit?.status === "found") { u.intent = "entity_decision"; u.slots = { ...u.slots, entity: hit.candidates[0], claims: qframe.claims, last_n_days: periodFromText(asked) || 14, period_defaulted: !periodFromText(asked) }; }
     }
   }
 
@@ -170,7 +176,7 @@ export async function runChatTurn(params) {
   }
 
   const wf = WORKFLOWS[u.intent];
-  const run = { results: [], ledger: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, gaps: [], notes: [...(carried.inherited.length ? [`Carried over from the previous question because this one did not state its own: ${carried.inherited.join(", ")}. Say so in one short line so the person can correct it.`] : []), ...(ctxShift.mode === "switch" ? [`This question moves to a different scope than the previous answer (${ctxShift.switched.join(", ")}). Do not reuse the earlier items or their numbers.`] : [])], facts: accountFacts, slots: u.slots, events: u.events };
+  const run = { results: [], ledger: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, defaults: [], gaps: [], notes: [...(carried.inherited.length ? [`Carried over from the previous question because this one did not state its own: ${carried.inherited.join(", ")}. Say so in one short line so the person can correct it.`] : []), ...(ctxShift.mode === "switch" ? [`This question moves to a different scope than the previous answer (${ctxShift.switched.join(", ")}). Do not reuse the earlier items or their numbers.`] : [])], facts: accountFacts, slots: u.slots, events: u.events };
   const emit = () => stopCheck();
   mark = Date.now();
   const res = await wf.run(run, { emit });
@@ -312,5 +318,5 @@ export async function runChatTurn(params) {
   // What this answer was built from, kept for replay (lib/chat/replay.js): never sent to the browser.
   const dropViz = (d) => { if (!d || typeof d !== "object" || Array.isArray(d)) return d; const { visuals, ...rest } = d; void visuals; return rest; };
   const capture = failed ? null : { v: 1, question: message, today, account: meta.name, currency: meta.currency, intent: u.intent, slots: u.slots, results: run.results.map((r) => ({ name: r.name, args: r.args, data: dropViz(r.data) })), visuals: ctx.visuals, items: run.items, gaps: run.gaps, notes: run.notes, computed: run.computed, ledger: run.ledger, answer, verdict: gistOut?.verdict || null, widgets: (gistOut?.items || []).map((v) => ({ type: v.type, title: v.title || "" })), checks, qframe, context: ctxShift, route: skillMatches(message, today, lastFrame).map((m) => m.id) };
-  return { capture, memo, entities, frame: u.intent === "entity_followup" ? undefined : frameOf(u), answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
+  return { provenance: u.intent === "explain_previous" ? lastProvenance : failed ? null : buildProvenance({ question: message, intent: u.intent, slots: u.slots, results: run.results, gaps: run.gaps, facts: run.facts, notes: run.notes, defaults: run.defaults }), capture, memo, entities, frame: u.intent === "entity_followup" ? undefined : frameOf(u), answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
 }

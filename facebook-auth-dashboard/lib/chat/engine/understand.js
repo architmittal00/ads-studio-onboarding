@@ -1,7 +1,7 @@
 import { Cancelled, chatJson } from "../llm";
 import { CHAT_MODEL } from "../models";
 import { FACT_KEY_IDS } from "../accountContext";
-import { lookupFromText, metricsAsked, routeOverride } from "./guards";
+import { datesFromText, lookupFromText, metricsAsked, periodFromText, routeOverride } from "./guards";
 import { BREAKDOWN_METRICS, LOOKUP_METRICS, metricById, TREND_METRICS, WHY_METRICS } from "../metrics";
 
 // Step 1 of a turn: what does the person want, and what are the exact inputs? One small, closed-form classification (open-weight model)
@@ -136,10 +136,14 @@ export async function understand({ message, today, tail = "", pending = null, si
     const proposed = INTENTS[out.intent] ? out.intent : "explore";
     const intent = routeOverride(message, proposed); // the model's classification, then the code-level safety net
     const rerouted = intent !== proposed;
+    const rawSlots = intent === "performance_lookup" ? fixLookupOrder(message, fixLookupMetric(message, cleanSlots(intent, rerouted ? lookupFromText(message, cleanSlots("explore", out.slots)) : out.slots))) : cleanSlots(intent, out.slots);
+    // The model's period is trusted only when the question states one in its own words ("3 NOV" was once read as "last 1 day").
+    const statedPeriod = periodFromText(message, today) !== null || !!datesFromText(message, today);
+    const slots = rawSlots.last_n_days && !statedPeriod ? { ...rawSlots, last_n_days: null } : rawSlots;
     return {
       offTopic: out.off_topic === true,
       intent,
-      slots: intent === "performance_lookup" ? fixLookupOrder(message, fixLookupMetric(message, cleanSlots(intent, rerouted ? lookupFromText(message, cleanSlots("explore", out.slots)) : out.slots))) : cleanSlots(intent, out.slots),
+      slots,
       events: (Array.isArray(out.events) ? out.events : []).map((e) => ({ date: isoDate(e?.date), text: String(e?.text || "").slice(0, 120) })).filter((e) => e.date && e.text).slice(0, 6),
       facts: (Array.isArray(out.facts) ? out.facts : []).slice(0, 6),
     };

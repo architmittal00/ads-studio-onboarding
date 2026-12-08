@@ -6,7 +6,7 @@ import { RANK_METRICS, canonicalMetric, metricById, ASK_PATTERNS, BREAKDOWN_METR
 
 // ── questions about WHEN or BY WHOM something happened (launched, created, paused, edited) need dates and events, not performance numbers ──
 export const EVENT_Q = /\b(when|what date|launch(ed|es|ing)?|created?|set up|started|paused?|turned (it )?(off|on)|switched (it )?(off|on)|edited|changed|who (made|did|changed|paused|edited|created|launched|turned))\b/i;
-const EVENT_EXEMPT = new Set(["site_audit", "explain_concept", "what_if", "lifecycle", "delivery_check", "why_changed", "save_context", "entity_decision", "entity_followup", "ranked_scope", "account_metrics", "landing_pages"]);
+const EVENT_EXEMPT = new Set(["site_audit", "explain_concept", "what_if", "lifecycle", "delivery_check", "why_changed", "save_context", "entity_decision", "entity_followup", "ranked_scope", "account_metrics", "landing_pages", "count_items"]);
 /** Entities (ad sets, campaigns, ads) created inside a window of dates, newest first. Each needs `created` as YYYY-MM-DD. */
 export function createdIn(items, since, until) {
   return items.filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(String(e.created || "")) && (!since || e.created >= since) && (!until || e.created <= until)).sort((a, b) => String(b.created).localeCompare(String(a.created)));
@@ -60,7 +60,7 @@ const CONTINUES = /^\s*(and|also|what about|how about|same|now|then|ok(ay)?|comp
 const PERIOD_NAMED = /\b(last|past|previous|this|next)\s+(\d+\s+)?(day|week|month|year)s?\b|\b\d+\s*(day|week|month)s?\b|\b(today|yesterday|since|after|before|between|until|till)\b|\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b|\bq[1-4]\b/i;
 const LEVEL_NAMED = /\b(campaigns?|ad ?sets?|ads)\b/i;
 const DIMENSION_NAMED = /\b(device|iphone|android|ipad|desktop|mobile|age|gender|placement|region|country|state)s?\b/i;
-const FRAME_INTENTS = new Set(["delivery_check", "lifecycle", "why_changed", "account_health", "funnel_diagnosis", "performance_lookup", "breakdown_analysis", "segment_trend", "creative_review", "budget_advice", "explore", "account_metrics", "ranked_scope", "entity_decision"]);
+const FRAME_INTENTS = new Set(["delivery_check", "lifecycle", "why_changed", "account_health", "funnel_diagnosis", "performance_lookup", "breakdown_analysis", "segment_trend", "creative_review", "budget_advice", "explore", "account_metrics", "ranked_scope", "entity_decision", "landing_pages", "count_items"]);
 const METRIC_OK = { why_changed: WHY_METRICS, performance_lookup: LOOKUP_METRICS, breakdown_analysis: BREAKDOWN_METRICS, segment_trend: TREND_METRICS };
 const toKey = (m) => (m === "cpa" ? "cost_per_purchase" : m);
 /** What this answer was about, remembered for the next question: its intent and the period, metric, level and cut it used. null when it was not a data answer. */
@@ -332,6 +332,37 @@ export function landingFrameFromText(question, today) {
   const orderBy = /\b(most ads|number of ads|how many ads|most of my ads|majority of (my )?ads|most campaigns)\b/i.test(q) ? "ads" : /\b(roas|return on|best (return|converting)|convert(s|ing)? (best|most))\b/i.test(q) ? "roas" : /\b(purchases?|sales|orders)\b/i.test(q) ? "purchases" : "spend";
   const d = datesFromText(q, today);
   return { orderBy, since: d?.since || null, until: d?.until || null, last_n_days: d ? null : periodFromText(q, today) };
+}
+
+// ── "How many ads were live on 8 Dec?" / "How many campaigns are active?": a COUNT of items, never the length of a ranked list ──
+/**
+ * -> { level, mode: "delivered" | "active_now", since, until, last_n_days } | null.
+ * delivered: items that had spend in the period (past tense, a date or a period); active_now: items whose status is ACTIVE at this moment.
+ */
+export function countFrameFromText(question, today, lastFrame = null) {
+  const q = String(question || "");
+  if (!/\bhow many\b|\bnumber of\b|\bcount of\b/i.test(q)) return null;
+  if (/\b(launch(ed)?|created?|started|paused|turned off|edited|changed|purchases?|orders?|clicks?|impressions?|leads?)\b/i.test(q)) return null;
+  const level = /\bad ?sets?\b/i.test(q) ? "adset" : /\bcampaigns?\b/i.test(q) ? "campaign" : /\b(ads|creatives?)\b/i.test(q) ? "ad" : null;
+  if (!level) return null;
+  if (!/\b(live|active|running|delivering|delivered|ran|spending|spent|had (spend|delivery|impressions)|are there|were there|do i have|have i got|in total|total|on)\b/i.test(q)) return null;
+  const d = datesFromText(q, today);
+  const words = d ? null : periodFromText(q, today);
+  const carry = !d && !words && /\b(this|that|the same) (day|date|week|period)\b/i.test(q) ? lastFrame?.slots : null;
+  const past = /\b(were|was|had|ran|did)\b/i.test(q) || !!d || !!words || !!carry || /\byesterday\b/i.test(q);
+  return { level, mode: past ? "delivered" : "active_now", since: d?.since || carry?.since || null, until: d?.until || carry?.until || null, last_n_days: d ? null : words || (carry && !carry.since ? carry.last_n_days || null : null) };
+}
+
+// ── a question ABOUT the previous answer ("what period did you consider?", "what is the gap?", "I didn't get it") ──
+const META_RE = /\b(what|which)\b[^.?!]{0,30}\b(period|date range|dates?|window|time ?frame|days)\b[^.?!]{0,40}\b(did you|have you|you (used|considered|took|looked|picked|chose)|is this|was this|are you (using|showing)|was (used|considered))\b|\bwhat (is|was) the (period|date range|window|time ?frame)\b|\bhow did you (calculate|count|compute|get|arrive|measure|work (it )?out|come up)\b|\bhow (is|was|are|were) (that|this|these|those|it|they) (calculated|computed|counted|measured)\b|\bwhat('?s| is| was) the (gap|difference|discrepancy|mismatch)\b|\b(isn'?t|doesn'?t|does not|do not|don'?t|not) (even )?(add|sum|match|tally|reconcile)\b|\bsum[^.?!]{0,40}\b(isn'?t|is not|not) (even )?\d+\b|\b(can|could|would) you (please )?(?:(?:explain|clarify|simplify)\s+(?:that|this|it|again|simply|more|further|(?:the|your) (?:gap|difference|answer|result|numbers?|calculation|count|logic|method)|how you|why you|what you)|break (?:it|that|this) down)\b|\bi (didn'?t|did not|don'?t|do not|still don'?t) (get|understand|follow)\b|\bexplain (that|this|it|again|simply|simpler|in (plain|simple))\b|\bwhat do you mean\b|\bwhy (only|just) \d+\b|\bwhich (ads|campaigns|ad sets|data|items) did you (consider|use|include|look at|count)\b|\bwhat did you (consider|use|count|include)\b/i;
+/** True when the question is about how the PREVIOUS answer was built, and there is a previous answer to explain. */
+export function metaQuestion(question, hasPrevious) {
+  const q = String(question || "");
+  if (!hasPrevious || q.length > 400) return false;
+  if (!META_RE.test(q)) return false;
+  // "explain CPM" / "can you explain ROAS" is a concept question, not about the last answer
+  if (/\b(explain|clarify|simplify)\b/i.test(q) && metricsAsked(q).length && !/\b(that|this|it|again|answer|gap|difference|result)\b/i.test(q)) return false;
+  return true;
 }
 
 // ── context: does this question CONTINUE the last topic or SWITCH to another? Earlier context is carried only into a continuation. ──

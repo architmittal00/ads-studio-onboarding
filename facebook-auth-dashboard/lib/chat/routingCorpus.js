@@ -559,7 +559,7 @@ export const ROUTING_CORPUS = [
  },
  {
   "q": "How many ads do I have?",
-  "expect": null,
+  "expect": "count_items",
   "note": "probe counter-example"
  },
  {
@@ -569,7 +569,7 @@ export const ROUTING_CORPUS = [
  },
  {
   "q": "how many campaigns are active",
-  "expect": null,
+  "expect": "count_items",
   "note": "probe counter-example"
  },
  {
@@ -726,6 +726,186 @@ export const ROUTING_CORPUS = [
   "q": "Should I change my bid strategy?",
   "expect": null,
   "note": "probe counter-example"
+ },
+ {
+  "q": "how many total ads were live this day?",
+  "expect": "count_items",
+  "note": "reported"
+ },
+ {
+  "q": "How many ads were live on 8 Dec?",
+  "expect": "count_items",
+  "note": "reported"
+ },
+ {
+  "q": "How many ad sets ran last week?",
+  "expect": "count_items",
+  "note": "reported"
+ },
+ {
+  "q": "How many ads do I have running right now?",
+  "expect": "count_items",
+  "note": "reported"
+ },
+ {
+  "q": "How many ads are live?",
+  "expect": "count_items",
+  "note": "reported"
+ },
+ {
+  "q": "how many campaigns spent money yesterday",
+  "expect": "count_items",
+  "note": "reported"
+ },
+ {
+  "q": "What is the number of active ad sets?",
+  "expect": "count_items",
+  "note": "reported"
+ },
+ {
+  "q": "how many creatives were running last month",
+  "expect": "count_items",
+  "note": "reported"
+ },
+ {
+  "q": "Which ads were live on 8 Dec?",
+  "expect": null,
+  "note": "counter-example: not a count of items"
+ },
+ {
+  "q": "How many purchases did I get yesterday?",
+  "expect": "account_metrics",
+  "note": "counter-example: not a count of items"
+ },
+ {
+  "q": "How many ads did I launch last week?",
+  "expect": null,
+  "note": "counter-example: not a count of items"
+ },
+ {
+  "q": "how many ads should I run?",
+  "expect": null,
+  "note": "counter-example: not a count of items"
+ },
+ {
+  "q": "How many orders did the Interest ABO campaign get?",
+  "expect": null,
+  "note": "counter-example: not a count of items"
+ },
+ {
+  "q": "How many clicks did my ads get?",
+  "expect": null,
+  "note": "counter-example: not a count of items"
+ },
+ {
+  "q": "How do I count conversions?",
+  "expect": null,
+  "note": "counter-example: not a count of items"
+ },
+ {
+  "q": "what is the period you have considered here?",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "soo in the calculation where i asked you to calculate where does my most ads land on? sum of ads you showed isn't even 100. What is the gap then?",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "can you explain i didn't get it",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "how did you calculate that?",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "why only 120 ads?",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "which ads did you consider?",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "what do you mean?",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "I don't understand",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "explain that again simply",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "what is the gap?",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "the total doesn't add up",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "what date range did you use?",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "how was that counted?",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "can you break that down",
+  "expect": "explain_previous",
+  "note": "reported"
+ },
+ {
+  "q": "What does ROAS mean?",
+  "expect": null,
+  "note": "counter-example: a concept, not the last answer"
+ },
+ {
+  "q": "explain CPM",
+  "expect": null,
+  "note": "counter-example: a concept, not the last answer"
+ },
+ {
+  "q": "Explain blended cost per purchase",
+  "expect": null,
+  "note": "counter-example: a concept, not the last answer"
+ },
+ {
+  "q": "What is a good frequency?",
+  "expect": null,
+  "note": "counter-example: a concept, not the last answer"
+ },
+ {
+  "q": "Can you explain how Meta's auction works?",
+  "expect": null,
+  "note": "counter-example: a concept, not the last answer"
+ },
+ {
+  "q": "how do I calculate ROAS?",
+  "expect": null,
+  "note": "counter-example: a concept, not the last answer"
+ },
+ {
+  "q": "what period is best for judging a campaign?",
+  "expect": null,
+  "note": "counter-example: a concept, not the last answer"
  }
 ];
 

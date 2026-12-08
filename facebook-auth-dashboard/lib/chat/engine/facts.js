@@ -18,7 +18,7 @@ export function factsForRanking(r, currency) {
   if (!r) return c.list;
   const def = metricById(r.metric) || { label: r.metric, kind: "num" };
   c.add(`whole-scope ${def.label} (the baseline)`, r.baseline !== null && r.baseline !== undefined ? fmt(def.kind, r.baseline, currency) : null);
-  c.add("items in the scope", r.rows_in_scope);
+  c.add(r.list_is_capped_not_a_total ? `items listed (the list is capped at ${r.list_is_capped_not_a_total}: this is NOT the total number)` : "items in the scope", r.rows_in_scope);
   c.add("items left out for low volume", r.left_out_small);
   r.ranked.slice(0, 5).forEach((x, i) => {
     const n = `#${i + 1} ${x.name}`;
@@ -61,7 +61,9 @@ export function bindFacts(text, facts) {
   const byId = new Map(facts.map((f) => [f.id, f.text]));
   const used = new Set(); const unknown = [];
   const out = String(text || "").replace(/[{[]\s*(F\d+)\s*[}\]]/g, (m, id) => { if (byId.has(id)) { used.add(id); return byId.get(id); } unknown.push(id); return ""; });
-  return { text: out.replace(/ {2,}/g, " ").replace(/ +([.,;:])/g, "$1"), used: [...used], unknown };
+  // the writer sometimes types a figure and also its fact id: "₹55,61,074 (₹55,61,074)", "22 ads (22)" -> one
+  const once = out.replace(/(\S+) \(\1\)/g, "$1").replace(/(\S+) (ads?|purchases?|items?|pages?) \(\1\)/g, "$1 $2");
+  return { text: once.replace(/ {2,}/g, " ").replace(/ +([.,;:])/g, "$1"), used: [...used], unknown };
 }
 
 /** Facts of the account's own numbers for a period (the get_account_metrics result). */
@@ -82,7 +84,9 @@ export function factsForAccount(r, currency) {
 export function factsForLanding(r, currency) {
   const c = collector();
   if (!r) return c.list;
-  c.add("ads read (the biggest spenders)", r.coverage?.ads_read);
+  c.add(`ads read (the biggest spenders${r.coverage?.ads_read_is_capped_at ? `, capped at ${r.coverage.ads_read_is_capped_at}: the account has more ads than this` : ""})`, r.coverage?.ads_read);
+  c.add("ads on the pages shown", r.coverage?.ads_on_the_pages_shown);
+  c.add(`ads on ${r.coverage?.other_pages_not_shown || 0} other pages not shown`, r.coverage?.ads_on_other_pages_not_shown);
   c.add("share of the ads' spend that could be traced to a page", r.coverage?.spend_traced_to_a_page_pct !== null && r.coverage?.spend_traced_to_a_page_pct !== undefined ? `${r.coverage.spend_traced_to_a_page_pct}%` : null);
   c.add("catalog ads (they have no single page)", r.coverage?.catalog_ads_without_a_single_page);
   c.add("ads whose page could not be found", r.coverage?.ads_whose_page_could_not_be_resolved);
@@ -95,5 +99,21 @@ export function factsForLanding(r, currency) {
     c.add(`${n}: purchases`, fmt("num", g.purchases));
     c.add(`${n}: ROAS`, g.roas ? fmt("x", g.roas) : null);
   });
+  return c.list;
+}
+
+/** Facts of a count (the count_items result). */
+export function factsForCount(r) {
+  const c = collector();
+  if (!r) return c.list;
+  const noun = { campaign: "campaigns", adset: "ad sets", ad: "ads" }[r.level] || "items";
+  if (r.mode === "delivered") {
+    c.add(`${noun} that delivered, ${r.period.since === r.period.until ? r.period.since : `${r.period.since} to ${r.period.until}`} (had spend or impressions)`, fmt("num", r.delivered));
+    c.add("their spend", r.spend ? fmt("money", r.spend, "INR") : null);
+  } else {
+    c.add(`active ${noun} right now`, fmt("num", r.active));
+    c.add(`all ${noun} in the account, any status`, fmt("num", r.total_in_account));
+    for (const [k, v] of Object.entries(r.by_status || {})) c.add(`${noun} with status ${k.toLowerCase().replace(/_/g, " ")}`, fmt("num", v));
+  }
   return c.list;
 }

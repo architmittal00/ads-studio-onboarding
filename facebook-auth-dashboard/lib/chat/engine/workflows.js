@@ -1,7 +1,7 @@
 import { addVisual, hostOf, runTool } from "../tools";
 import { GRID_METRICS, RANK_METRICS } from "../metrics";
 import { specFor } from "../skillspec";
-import { factsForAccount, factsForDecision, factsForLanding, factsForRanking } from "./facts";
+import { factsForAccount, factsForCount, factsForDecision, factsForLanding, factsForRanking } from "./facts";
 import { DECISION_RULES, decideEntity, premiseCheck } from "./analyzers";
 import { dataTable, fmt } from "../visuals";
 import { fatigueMeters, scorecard, whatIfSlider } from "../widgets";
@@ -28,6 +28,13 @@ function period(slots, dflt) {
   }
   const n = slots.last_n_days || dflt;
   return { cmp: { last_n_days: n }, wide: { last_n_days: Math.min(n * 2, 90) }, days: n };
+}
+
+/** A period nobody named is a default: record it (the next question "what period did you use?" reads it) and tell the writer to say so. */
+function defaultPeriod(run, days, stated) {
+  if (stated) return;
+  run.defaults.push(`the last ${days} days (no period was named)`);
+  run.notes.push(`No period was named, so the last ${days} days were used (a default). Say so in one short line and offer to change it.`);
 }
 
 /** Run one tool for the writer. `quiet` runs on a throw-away visual list so supporting data never adds a chart to the answer. */
@@ -193,6 +200,7 @@ async function entityFollowup(run, { emit }) {
 async function entityDecision(run, { emit }) {
   const e = run.slots.entity;
   const n = run.slots.last_n_days || 14;
+  defaultPeriod(run, n, !run.slots.period_defaulted);
   const yest = addDays(run.ctx.today, -1);
   const now = { since: addDays(yest, -(n - 1)), until: yest };
   const before = { since: addDays(now.since, -n), until: addDays(now.since, -1) };
@@ -221,6 +229,7 @@ async function entityDecision(run, { emit }) {
 async function rankedScope(run, { emit }) {
   const { scope, rank } = run.slots;
   const n = run.slots.last_n_days || 14;
+  defaultPeriod(run, n, !run.slots.period_defaulted);
   const args = { level: rank.level, metric: rank.metric, order: rank.order, top_n: rank.top_n || 8, last_n_days: n, ...(scope.level === "campaign" ? { campaign_id: scope.id } : { adset_id: scope.id }) };
   const r = await call(run, `${{ ad: "Ads", adset: "Ad sets", campaign: "Campaigns" }[rank.level]} inside ${scope.name}, ranked by ${rank.metric.replace(/_/g, " ")}`, "rank_entities", args);
   emit(0); emit(1);
@@ -237,6 +246,7 @@ async function rankedScope(run, { emit }) {
 async function accountMetrics(run, { emit }) {
   const s = run.slots;
   const args = { metrics: s.metrics, ...(s.since ? { since: s.since, until: s.until } : { last_n_days: s.last_n_days || 7 }) };
+  defaultPeriod(run, s.last_n_days || 7, !!(s.since || s.last_n_days));
   const r = await call(run, "The account's numbers for the period", "get_account_metrics", args);
   emit(0); emit(1);
   if (r) {
@@ -250,18 +260,47 @@ async function accountMetrics(run, { emit }) {
 // ── the pages the ads send traffic to (skill: landing pages) ───────────────────────────────────────────────────────────────────
 async function landingPages(run, { emit }) {
   const s = run.slots;
+  defaultPeriod(run, s.last_n_days || 30, !!(s.since || s.last_n_days));
   const r = await call(run, "The pages your ads send traffic to", "get_landing_pages", { top_n: 10, order_by: s.orderBy || "spend", ...periodArgsDays(s, 30) });
   emit(0); emit(1);
   if (r) {
     run.computed.landing = { period: r.period, ranked_by: r.order_by, pages: (r.pages || []).slice(0, 10).map((g) => ({ url: g.url, label: g.label, ads: g.ads, spend: g.spend, share_of_traced_spend_pct: g.share_of_traced_spend_pct, purchases: g.purchases, roas: g.roas })), coverage: r.coverage };
     run.facts = factsForLanding(r, run.ctx.currency);
+    if (r.coverage?.ads_read_is_capped_at) run.gaps.push(`Only the ${r.coverage.ads_read_is_capped_at} biggest-spending ads were read, so "most ads" is among those, not among every ad in the account.`);
     if (r.coverage && r.coverage.spend_traced_to_a_page_pct !== null && r.coverage.spend_traced_to_a_page_pct < 90) run.gaps.push(`Only ${r.coverage.spend_traced_to_a_page_pct}% of the ads' spend could be traced to a page (catalog ads and some posts have no single landing page), so this describes that part.`);
   }
-  run.notes.push("The question is about the PAGES (web addresses) the ads send people to, not the placements (Instagram Reels, Feed...) they appear in. Do not discuss placements. If the pages found are few, say how many ads each takes.");
+  run.notes.push("The question is about the PAGES (web addresses) the ads send people to, not the placements (Instagram Reels, Feed...) they appear in. Do not discuss placements. If the pages found are few, say how many ads each takes. Reconcile the counts in one line: ads on the pages shown + ads on other pages not shown + catalog ads + ads whose page could not be found = ads read (use the facts), so the person can see why the shown counts do not add up to every ad.");
   emit(2);
 }
 // the landing-page tool reads a window in days (it has no date arguments): dates carried or written become the number of days they span, ending yesterday
 function periodArgsDays(s, dflt) { return { last_n_days: s.last_n_days || dflt }; }
+
+// ── a COUNT of campaigns / ad sets / ads (skill: count items) ─────────────────────────────────────────────────────────────────
+async function countItems(run, { emit }) {
+  const s = run.slots;
+  const args = { level: s.level, mode: s.mode, ...(s.mode === "delivered" ? (s.since && s.until ? { since: s.since, until: s.until } : { last_n_days: s.last_n_days || 1 }) : {}) };
+  if (s.mode === "delivered") defaultPeriod(run, s.last_n_days || 1, !!(s.since || s.last_n_days));
+  const r = await call(run, s.mode === "delivered" ? "Counting the items that delivered" : "Counting the items by status", "count_items", args);
+  emit(0); emit(1);
+  if (r) {
+    run.computed.count = r;
+    run.facts = factsForCount({ ...r, spend: r.spend });
+    run.notes.push(r.mode === "delivered" ? "A COUNT, not a ranking: say how many had delivery in the period (an item counts when it had spend or impressions), nothing about the top items. If the person did not name a period, say which one was used." : "A COUNT, not a ranking: say how many are active right now and, in one line, how many exist in total by status.");
+  }
+  emit(2);
+}
+
+// ── a question about the previous answer (skill: explain previous) ──────────────────────────────────────────────────────────────
+async function explainPrevious(run, { emit }) {
+  const pv = run.slots.provenance;
+  emit(0);
+  if (!pv) { run.gaps.push("There is no record of how the previous answer was built."); emit(1); return; }
+  run.items.push({ label: "The record of the previous answer", data: null });
+  run.computed.previous_answer = { question_it_answered: pv.question, kind_of_answer: pv.intent, period_covered: pv.periods, defaults: pv.defaults, data_steps: pv.tools, limits: pv.limits, scope: pv.scope };
+  run.facts = (pv.facts || []).map((f, i) => ({ id: `F${i + 1}`, label: f.label, text: f.text }));
+  run.notes.push(`The person asks about HOW the previous answer was built: ${run.question}. Answer that, from computed.previous_answer and the facts. No new data.`);
+  emit(1);
+}
 
 // ── when / by whom was something launched or changed ────────────────────────────────────────
 async function lifecycle(run, { emit }) {
@@ -397,6 +436,7 @@ async function funnel(run, { emit }) {
 async function lookup(run, { emit }) {
   const s = run.slots;
   const plain = !s.breakdown || s.breakdown === "none";
+  defaultPeriod(run, s.last_n_days || 7, !!(s.since || s.last_n_days));
   if (plain && RANK_METRICS.includes(s.metric)) {
     // A plain ranking is a result set: ranked in code against the whole account's own figure, small items left out and counted, chart and table drawn from it.
     const bottom = s.order === "bottom";
@@ -404,6 +444,7 @@ async function lookup(run, { emit }) {
     if (r) {
       run.facts = factsForRanking(r, run.ctx.currency);
       run.computed.ranking = { level: r.level, metric: r.metric, order: r.order, baseline_for_whole_account: r.baseline, volume_rule: r.floor, items_listed: r.rows_in_scope, items_left_out_for_low_volume: r.left_out_small, period: r.period, listed_items_cover_pct_of_account_spend: r.listed_items_cover_pct_of_scope_spend };
+      if (r.list_is_capped_not_a_total) run.gaps.push(`The list is capped at the ${r.list_is_capped_not_a_total} biggest-spending ${r.level}s: ${r.list_is_capped_not_a_total} is NOT the total number of ${r.level}s in the account.`);
       if (r.listed_items_cover_pct_of_scope_spend !== null && r.listed_items_cover_pct_of_scope_spend !== undefined && r.listed_items_cover_pct_of_scope_spend < 90) run.gaps.push(`The ${r.level}s listed (the 300 biggest spenders) cover ${r.listed_items_cover_pct_of_scope_spend}% of the account's spend in this period, so the ranking describes that part.`);
     }
     if ((s.top_n || 1) < 5) run.notes.push(`The person asked for the top ${s.top_n || 1}: answer with that one first, the others are context.`);
@@ -611,6 +652,8 @@ async function explain(run, { emit }) { emit(0); run.noData = true; }
 export const WORKFLOWS = {
   site_audit: { plan: ["Find the website to review", "Screenshot the page on phone and desktop", "Review it like a conversion specialist", "Check how its traffic behaves", "Write the audit"], run: siteAudit },
   ranked_scope: { plan: specFor("ranked_scope").plan, run: rankedScope },
+  explain_previous: { plan: specFor("explain_previous").plan, run: explainPrevious },
+  count_items: { plan: specFor("count_items").plan, run: countItems },
   landing_pages: { plan: specFor("landing_pages").plan, run: landingPages },
   account_metrics: { plan: specFor("account_metrics").plan, run: accountMetrics },
   entity_decision: { plan: specFor("entity_decision").plan, run: entityDecision },
