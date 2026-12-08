@@ -1,4 +1,5 @@
 import { hostOf, runTool } from "../tools";
+import { describe } from "./describe";
 
 // Step 2 of a turn: a CODED workflow per intent. The fixed list of data steps runs in code (in parallel where it can); the model never
 // chooses tools here. Each workflow returns an evidence bundle for the writer, or { ask } when a required input is missing.
@@ -22,10 +23,14 @@ function period(slots, dflt) {
 /** Run one tool for the writer. `quiet` runs on a throw-away visual list so supporting data never adds a chart to the answer. */
 async function call(run, label, name, args, { quiet = false } = {}) {
   const t0 = Date.now();
+  const id = `a${++run.seq}`;
+  const actionText = describe(name, args);
+  run.act?.({ id, label: actionText, state: "running" });
   const ctx = quiet ? { ...run.ctx, visuals: [], listed: [] } : run.ctx;
   let data = null; let error;
   try { data = await runTool(name, args, ctx); } catch (e) { error = String(e?.message || e).slice(0, 220); }
   run.trace.push({ tool: name, args, ms: Date.now() - t0, error });
+  run.act?.({ id, label: actionText, state: error ? "error" : "done", ms: Date.now() - t0 });
   if (error) { run.gaps.push(`${label}: ${error}`); return null; }
   const { visuals, visual_ids: visualIds, ...rest } = data || {};
   if (name === "get_landing_pages" && Array.isArray(rest.pages) && rest.pages.length) run.ctx.found = rest.pages.slice(0, 4).map((g) => `${g.url} (spend ${g.spend}, ROAS ${g.roas})`);
@@ -34,6 +39,9 @@ async function call(run, label, name, args, { quiet = false } = {}) {
   run.items.push({ label, tool: name, data: text.length > MAX_ITEM_CHARS ? `${text.slice(0, MAX_ITEM_CHARS)}…[cut]` : text, charts: quiet ? [] : visuals || [] });
   return rest;
 }
+
+/** A step that happens in code (a calculation, a ranking): shown too, so the log is the whole truth. */
+const local = (run, label) => run.act?.({ id: `l${++run.seq}`, label, state: "done", ms: 0 });
 
 const top = (list, n) => [...list].slice(0, n);
 
@@ -98,6 +106,8 @@ async function whyChanged(run, { emit }) {
     run.computed.top_driver = driver ? { driver, points: drivers[driver], all: drivers, total_roas_change_pct: cmp.roas_change_total_pct } : null;
   }
   // Drill where the biggest driver lives (decided in code from the numbers, never by a model).
+  const DRIVER_NAME = { aov: "order value", conv: "click-to-purchase rate", ctr: "click-through", reach: "cost of reach (CPM)" };
+  local(run, driver ? `The biggest driver is ${DRIVER_NAME[driver]}: looking where it comes from` : "No single driver stands out: looking at ad sets");
   const drill = [];
   if (driver === "reach" || driver === "ctr") {
     drill.push(call(run, "By placement", "compare_periods", { level: "campaign", breakdown: "platform_placement", ...p.cmp, top_n: 8 }));
@@ -126,6 +136,7 @@ async function accountHealth(run, { emit }) {
   // Waste and winners are computed here, with the product's own thresholds: judged against the account average, with a data gate.
   const rows = perf?.rows || []; const t = perf?.totals || {};
   const avg = num(t.roas); const spend = num(t.spend); const avgCpa = num(t.cost_per_purchase);
+  local(run, "Finding what to scale and what to stop (against the account average)");
   if (rows.length && avg > 0 && spend > 0) {
     const meaningful = rows.filter((r) => num(r.spend) >= 0.01 * spend);
     run.computed.account_average_roas = avg;
@@ -170,6 +181,7 @@ async function creative(run, { emit }) {
     call(run, "Best ads by ROAS", "get_performance", { level: "ad", ...a, sort_by: "roas", top_n: 12 }),
   ]);
   emit(0); emit(1);
+  local(run, "Flagging fatigue (frequency, CTR and CPM, at least two signals)");
   const movers = cmp?.biggest_movers || [];
   const total = movers.reduce((s, m) => s + num(m.spend_a), 0);
   run.computed.fatigue_flags = movers.map((m) => {
@@ -190,6 +202,7 @@ async function budget(run, { emit }) {
     call(run, "Budgets and status", "list_entities", { level: "campaign", only_active: true }),
   ]);
   emit(0); emit(1);
+  local(run, "Applying the scaling rules to each campaign");
   const rows = camp?.rows || []; const t = camp?.totals || {};
   const avg = num(t.roas); const avgCpa = num(t.cost_per_purchase); const spend = num(t.spend);
   if (rows.length && avg > 0) {
@@ -213,11 +226,49 @@ async function breakdownAnalysis(run, { emit }) {
   emit(0);
   const results = await Promise.all(dims.map((d) => call(run, `Cut by ${d}`, "get_breakdown", { dimension: d, compare: run.slots.compare !== false, ...a })));
   emit(1); emit(2);
+  local(run, "Finding whether the change sits in one segment or is spread");
   results.forEach((r, i) => {
     if (r?.summary) run.computed[`${dims[i]}_summary`] = r.summary;
   });
   if (dims.length > 1) run.notes.push(`These are separate cuts (${dims.join(" and ")}): the account data here does not give a combined ${dims.join(" x ")} table, so do not claim anything about their combination.`);
   run.notes.push("Small segments are excluded from every ranking (listed only as a count). Rates are computed from clicks and impressions, never averaged.");
+}
+
+// ── what-if: move budget between segments ───────────────────────────────────────────────────────────────────────────────────────
+const slug = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+async function whatIf(run, { emit }) {
+  const s = run.slots;
+  const dim = s.dimension || "device";
+  const list = ["device", "age", "gender", "placement", "region", "country"];
+  let segments = [];
+  if (list.includes(dim)) {
+    const r = await call(run, "Segments, current period", "get_breakdown", { dimension: dim, last_n_days: s.last_n_days || 14, compare: false });
+    segments = (r?.segments || []).map((x) => ({ name: x.segment, spend: num(x.spend), roas: num(x.roas), purchases: num(x.purchases), cpa: num(x.cost_per_purchase) }));
+  } else {
+    const r = await call(run, "Campaigns, current period", "get_performance", { level: dim === "adset" ? "adset" : "campaign", last_n_days: s.last_n_days || 14, sort_by: "spend", top_n: 25 });
+    segments = (r?.rows || []).map((x) => ({ name: x.name, spend: num(x.spend), roas: num(x.roas), purchases: num(x.purchases), cpa: num(x.cost_per_purchase) }));
+  }
+  emit(0);
+  const find = (q) => { const k = slug(q); return k ? segments.find((x) => slug(x.name) === k) || segments.find((x) => slug(x.name).includes(k) || k.includes(slug(x.name))) : null; };
+  const from = find(s.from); const to = find(s.to);
+  if (!from || !to || from === to) {
+    return { ask: { slot: "scenario", question: `Which two ${dim === "adset" ? "ad sets" : dim === "campaign" ? "campaigns" : dim + " segments"} should I move budget between, and by how much? These are available: ${segments.slice(0, 8).map((x) => x.name).join(", ") || "none found"}.` } };
+  }
+  const pct = s.shift_pct && s.shift_pct > 0 ? Math.min(s.shift_pct, 100) : null;
+  const moved = s.amount && s.amount > 0 ? Math.min(s.amount, from.spend) : pct ? (from.spend * pct) / 100 : null;
+  if (!moved) return { ask: { slot: "scenario", question: `How much should I move from ${from.name} to ${to.name}: a percentage of its budget or an amount?` } };
+  local(run, `Calculating the effect of moving the budget from ${from.name} to ${to.name}`);
+  const lost = moved * from.roas;
+  const retained = [1, 0.75, 0.5].map((k) => ({ target_roas_retained_pct: Math.round(k * 100), revenue_gained: Math.round(moved * to.roas * k), net_revenue_change: Math.round(moved * to.roas * k - lost) }));
+  run.computed.scenario = {
+    period_days: s.last_n_days || 14, moved_spend: Math.round(moved), moved_as_pct_of_source: Math.round((moved / (from.spend || 1)) * 100),
+    from: { name: from.name, spend: Math.round(from.spend), roas: from.roas, cost_per_purchase: from.cpa }, to: { name: to.name, spend: Math.round(to.spend), roas: to.roas, cost_per_purchase: to.cpa },
+    revenue_lost_at_source: Math.round(lost), if_target_keeps_current_roas: retained[0], if_target_roas_falls_25pct: retained[1], if_target_roas_falls_50pct: retained[2],
+    purchases_lost_at_source: from.cpa ? Math.round(moved / from.cpa) : null, purchases_gained_at_target_current_cpa: to.cpa ? Math.round(moved / to.cpa) : null,
+  };
+  run.notes.push("This is a straight calculation on last period's averages, not a forecast: it assumes the target segment keeps its current ROAS at the higher spend. In practice returns usually fall as spend rises (audience saturation, a different auction), so present the 'keeps its ROAS' case as the upper bound and the lower cases as the realistic range. Say that a small step (10-20%) tested for several days is how to find out.");
+  run.notes.push("All figures in the scenario object are computed from the numbers above; quote them exactly and do the arithmetic yourself only if asked.");
+  emit(1);
 }
 
 async function explain(run, { emit }) { emit(0); run.noData = true; }
@@ -231,5 +282,6 @@ export const WORKFLOWS = {
   breakdown_analysis: { plan: ["Cut the metric by the segments asked for", "Compare with the previous period", "Find where the change is concentrated", "Write the answer"], run: breakdownAnalysis },
   creative_review: { plan: ["Compare ads now vs before", "Find the best performers", "Flag fatigue", "Write the review"], run: creative },
   budget_advice: { plan: ["Pull campaign and ad set performance", "Compare with the previous period", "Check budgets and status", "Apply the scaling rules", "Write the advice"], run: budget },
+  what_if: { run: whatIf },
   explain_concept: { plan: ["Write the explanation"], run: explain },
 };

@@ -14,6 +14,8 @@ import { write } from "./writer";
 // A turn, end to end:  understand → (coded workflow → one narrow write → checks)  |  ask for a missing input  |  explore (the old free agent).
 // The model is only ever asked a narrow question: classify this message / write this answer from this evidence / does it answer the question.
 
+const INTENT_LABEL = { site_audit: "a website audit", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
+
 const DEFAULT_FOLLOWUPS = {
   site_audit: ["Which of these changes should I test first?", "How does the cart page compare?", "What is my mobile checkout rate?"],
   why_changed: ["Which campaigns drove this the most?", "What should I do about it first?", "When exactly did it start?"],
@@ -56,9 +58,11 @@ async function saveStated({ u, message, ctx, accountFacts, email, accountId }) {
 }
 
 export async function runChatTurn(params) {
-  const { token, accountId, email, threadId, accountFacts = [], history = [], pending = null, message, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, signal, shouldStop = () => false } = params;
+  const { token, accountId, email, threadId, accountFacts = [], history = [], pending = null, message, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
   const started = Date.now();
   const stopCheck = () => { if (shouldStop()) throw new Cancelled(); };
+  // The live activity log: every step that really runs is announced with what it does, and finished with how long it took.
+  const act = (e) => { onAction(e); if (e.state === "running") onStatus(`${e.label}…`); };
   const meta = await accountMeta(accountId, token);
   const today = todayIn(meta.timezone);
   const allowedHosts = new Set([...history.filter((h) => h.role === "user").map((h) => h.content), message].flatMap(urlsIn).map(hostOf).filter(Boolean));
@@ -74,6 +78,7 @@ export async function runChatTurn(params) {
   stopCheck();
   const tUnderstand = Date.now() - mark;
   if (u.offTopic && !ON_TOPIC.test(message)) return reply(REFUSAL, { refused: true });
+  act({ id: "understood", label: `Understood this as ${INTENT_LABEL[u.intent] || "a question"}`, state: "done", ms: tUnderstand });
 
   const savedNow = await saveStated({ u, message, ctx, accountFacts, email, accountId });
 
@@ -91,10 +96,8 @@ export async function runChatTurn(params) {
   }
 
   const wf = WORKFLOWS[u.intent];
-  onPlan(wf.plan, [u.intent]);
-  const run = { ctx, trace: [], items: [], computed: {}, gaps: [], notes: [], facts: accountFacts, slots: u.slots, events: u.events };
-  const emit = (i) => { onStep(Math.min(i + 1, wf.plan.length - 1)); onStatus(wf.plan[Math.min(i + 1, wf.plan.length - 1)] + "…"); stopCheck(); };
-  onStatus(wf.plan[0] + "…");
+  const run = { act, seq: 0, ctx, trace: [], items: [], computed: {}, gaps: [], notes: [], facts: accountFacts, slots: u.slots, events: u.events };
+  const emit = () => stopCheck();
   mark = Date.now();
   const res = await wf.run(run, { emit });
   const tWorkflow = Date.now() - mark;
@@ -105,13 +108,15 @@ export async function runChatTurn(params) {
     return reply(res.ask.question, { intent: u.intent, pending: pend, trace: run.trace, memo: [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", `asked the person for ${res.ask.slot} to continue ${u.intent}${res.ask.suggestion ? ` (suggested ${res.ask.suggestion})` : ""}`].filter(Boolean).join(" | ") });
   }
 
-  onStatus("Writing up the answer…");
+  act({ id: "write", label: "Writing the answer from what was found", state: "running" });
   const known = () => `${ctx.seen}\n${userText}\n${accountFacts.map((f) => f.value).join("\n")}`;
   const writeOnce = (feedback) => write({ meta, today, facts: accountFacts, question: message, intent: u.intent, slots: u.slots, run, history, signal, feedback, bill: (json, model) => bill(usage, json, model || WRITER_MODEL) });
   mark = Date.now();
   let w = await writeOnce();
   const tWrite = Date.now() - mark;
+  onAction({ id: "write", label: "Wrote the answer", state: "done", ms: tWrite });
   stopCheck();
+  act({ id: "check", label: "Checking the answer against your question", state: "running" });
   mark = Date.now();
   let answer = w.text;
   let failed = false;
@@ -145,6 +150,7 @@ export async function runChatTurn(params) {
     if (bad.length) answer = answer.replace(line, stripUngrounded(line, bad));
   }
 
+  onAction({ id: "check", label: "Checked the answer", state: "done", ms: Date.now() - mark });
   const report = failed ? { blocks: [{ type: "markdown", text: answer }], followups: [] } : parseReport(answer, ctx.visuals);
   // Follow-up suggestions are part of every answer: if the writer left them out, one tiny call (or a per-intent default) supplies them.
   if (!failed && report.followups.length < 2) {
