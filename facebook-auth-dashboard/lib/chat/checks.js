@@ -1,0 +1,59 @@
+import { claimIssues, contractIssues, fitEvidence, metricsAsked, routeOverride, softenClaims } from "./engine/guards";
+import { sanitizeModules } from "./engine/plan";
+import { cleanSlots } from "./engine/understand";
+import { buildGist } from "./engine/gist";
+
+// Regression checks built from real answers that went wrong. They run in code only (no model, no Meta, no cost): GET /api/chat/eval?checks=1.
+// Every time an answer is reported as unsatisfactory, add a check here that fails if the same mistake can happen again.
+const Q_DELIVERY = "Were there any ad delivery or frequency changes after 23 Nov?";
+const bag = (o) => JSON.stringify(o);
+
+const compare = (extra = {}) => ({ name: "compare_periods", args: { level: "campaign" }, data: { period_a: { since: "2026-12-01", until: "2026-12-07" }, period_b: { since: "2026-11-24", until: "2026-11-30" }, account_a: { roas: 2, cost_per_purchase: 500, spend: 1000, frequency: 3.5, impressions: 9000, cpm: 120 }, account_b: { roas: 3, cost_per_purchase: 400, spend: 900, frequency: 3.3, impressions: 8000, cpm: 110 }, account_pct_change_a_vs_b: { roas: -33, cost_per_purchase: 25, spend: 11, frequency: 6, impressions: 12, cpm: 9 }, ...extra } });
+const fakeRun = (question, intent, slots = {}) => ({ question, slots, results: [compare()], items: [], gaps: [], computed: {}, ledger: [], intent });
+
+export const CHECKS = [
+  // ── the delivery question that was answered with ROAS and a false "only 8 Dec" claim ──
+  { name: "delivery question names frequency and impressions", run: () => { const a = metricsAsked(Q_DELIVERY); return a.includes("frequency") && a.includes("impressions") ? null : `got ${bag(a)}`; } },
+  { name: "delivery question is never routed to the ROAS workflow", run: () => (routeOverride(Q_DELIVERY, "why_changed") === "delivery_check" && routeOverride(Q_DELIVERY, "explore") === "delivery_check" ? null : "not rerouted") },
+  { name: "a ROAS question is not rerouted", run: () => (routeOverride("Why did my ROAS drop after 23 Nov?", "why_changed") === "why_changed" ? null : "wrongly rerouted") },
+  { name: "headline ROAS for a frequency question is flagged", run: () => (contractIssues({ question: Q_DELIVERY, slots: { since: "2026-12-01" }, stat: { label: "ROAS" }, results: [compare()] }).some((i) => i.type === "metric") ? null : "not flagged") },
+  { name: "headline Frequency for a frequency question passes", run: () => (contractIssues({ question: Q_DELIVERY, slots: { since: "2026-12-01" }, stat: { label: "Frequency" }, results: [compare()] }).length === 0 ? null : "flagged wrongly") },
+  { name: "a period that does not match the named date is flagged", run: () => (contractIssues({ question: Q_DELIVERY, slots: { since: "2026-11-23" }, stat: { label: "Frequency" }, results: [compare()] }).some((i) => i.type === "period") ? null : "not flagged") },
+  { name: "the headline card follows the asked metric (cost per purchase)", run: () => { const g = buildGist({ intent: "why_changed", headline: "x", run: fakeRun("Why did my cost per purchase go up last week?", "why_changed"), visuals: [], account: "A", currency: "INR" }); return g.verdict.stat?.label === "Cost per purchase" ? null : `card shows ${g.verdict.stat?.label}`; } },
+  { name: "a ROAS question keeps ROAS on the card", run: () => { const g = buildGist({ intent: "why_changed", headline: "x", run: fakeRun("Why did my ROAS drop?", "why_changed"), visuals: [], account: "A", currency: "INR" }); return g.verdict.stat?.label === "ROAS" ? null : `card shows ${g.verdict.stat?.label}`; } },
+
+  // ── claims of absence need coverage ──
+  { name: "'only records events on 8 Dec' with a cut list is flagged", run: () => (claimIssues("The change history only records events on 8 Dec, so nothing structural on 23 Nov can be confirmed.", [{ tool: "get_changes", cut: true, listed: 60, total: 523, since: "2026-11-08", until: "2026-12-07" }]).length ? null : "not flagged") },
+  { name: "'no change was reported for 23 Nov' outside the window is flagged", run: () => (claimIssues("No change was reported for 23 Nov.", [{ tool: "get_changes", cut: false, since: "2026-11-24", until: "2026-12-07" }]).length ? null : "not flagged") },
+  { name: "'no change was reported' with no change history read is flagged", run: () => (claimIssues("No budget change was recorded in the account.", []).length ? null : "not flagged") },
+  { name: "a fully read window may say nothing changed", run: () => (claimIssues("No budget change was recorded on 23 Nov.", [{ tool: "get_changes", cut: false, since: "2026-11-08", until: "2026-12-07" }]).length === 0 ? null : "flagged wrongly") },
+  { name: "an honest hedge is not flagged", run: () => (claimIssues("I cannot confirm any change on 23 Nov because the list was cut.", [{ tool: "get_changes", cut: true, listed: 60, total: 523, since: "2026-11-08", until: "2026-12-07" }]).length === 0 ? null : "flagged wrongly") },
+  { name: "a flagged sentence is softened", run: () => { const i = claimIssues("The change history only records events on 8 Dec.", [{ tool: "get_changes", cut: true, listed: 60, total: 523, since: "a", until: "b" }]); return softenClaims("The change history only records events on 8 Dec.", i).includes("cannot rule that out") ? null : "not softened"; } },
+
+  // ── evidence is shortened without losing its ends (the writer once saw only the earliest edits) ──
+  { name: "long evidence keeps the first and the last items", run: () => {
+    const events = Array.from({ length: 160 }, (_, i) => ({ date: `2026-11-${String(1 + (i % 28)).padStart(2, "0")}`, who: "Anant Verma", what: "Ad set budget updated", on: `Ad set number ${i} with a long name to take up room`, n: i }));
+    const { text, compacted } = fitEvidence({ edit_groups: events, coverage: { cut: true } }, 6500);
+    const back = JSON.parse(text);
+    const arr = back.edit_groups;
+    if (text.length > 6500 * 1.15) return `still ${text.length} characters`;
+    if (!compacted.length) return "nothing shortened";
+    if (arr[0].n !== 0 || arr[arr.length - 1].n !== 159) return "an end was lost";
+    return null;
+  } },
+  { name: "short evidence is left alone", run: () => { const { text, compacted } = fitEvidence({ a: [1, 2, 3] }, 6500); return compacted.length === 0 && text === '{"a":[1,2,3]}' ? null : "changed"; } },
+
+  // ── a lookup by frequency used to rank by spend ──
+  { name: "a frequency lookup keeps its metric", run: () => (cleanSlots("performance_lookup", { level: "campaign", metric: "frequency" }).metric === "frequency" ? null : "metric lost") },
+  { name: "planner modules are limited to the closed set", run: () => { const m = sanitizeModules([{ module: "compare", level: "adset", focus: "delivery" }, { module: "drop_database" }, { module: "daily", metrics: ["frequency", "evil"] }]); return m.length === 2 && m[0].focus === "delivery" && bag(m[1].metrics) === '["frequency"]' ? null : bag(m); } },
+];
+
+export function runChecks() {
+  const failures = [];
+  for (const c of CHECKS) {
+    let problem = null;
+    try { problem = c.run(); } catch (e) { problem = `threw: ${String(e?.message || e).slice(0, 160)}`; }
+    if (problem) failures.push({ check: c.name, problem });
+  }
+  return { passed: CHECKS.length - failures.length, total: CHECKS.length, failures };
+}

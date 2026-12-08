@@ -5,6 +5,7 @@ import { detectBreak } from "../visuals";
 import { Cancelled } from "../llm";
 import { describe } from "./describe";
 import { planQueries } from "./plan";
+import { coverageOf, fitEvidence } from "./guards";
 
 // Step 2 of a turn: a CODED workflow per intent. The fixed list of data steps runs in code (in parallel where it can); the model never
 // chooses tools here. Each workflow returns an evidence bundle for the writer, or { ask } when a required input is missing.
@@ -40,9 +41,12 @@ async function call(run, label, name, args, { quiet = false } = {}) {
   if (error) { run.gaps.push(`${label}: ${error}`); return null; }
   const { visuals, visual_ids: visualIds, ...rest } = data || {};
   if (name === "get_landing_pages" && Array.isArray(rest.pages) && rest.pages.length) run.ctx.found = rest.pages.slice(0, 4).map((g) => `${g.url} (spend ${g.spend}, ROAS ${g.roas})`);
-  const text = JSON.stringify(rest);
-  run.ctx.seen += text;
-  run.items.push({ label, tool: name, data: text.length > MAX_ITEM_CHARS ? `${text.slice(0, MAX_ITEM_CHARS)}…[cut]` : text, charts: quiet ? [] : visuals || [] });
+  // Everything this step found counts as "seen" (names the writer may quote); what goes to the writer is shortened by dropping the middle of
+  // long lists, never by cutting the text off, and the ledger records what the step covered so claims can be checked against it.
+  run.ctx.seen += JSON.stringify(rest);
+  const fit = fitEvidence(rest, MAX_ITEM_CHARS);
+  (run.ledger ||= []).push({ ...coverageOf(label, name, args, rest), compacted: fit.compacted.length > 0 });
+  run.items.push({ label, tool: name, data: fit.text, charts: quiet ? [] : visuals || [] });
   return rest;
 }
 
@@ -377,6 +381,23 @@ async function whatIf(run, { emit }) {
   emit(1);
 }
 
+/** One planner module as the data step it stands for (the same building blocks the fixed workflows use). */
+async function moduleCall(run, m) {
+  const yest = addDays(run.ctx.today, -1);
+  const t = m.time || {};
+  if (m.module === "compare") return call(run, "Periods side by side", "compare_periods", { level: m.level, ...t, top_n: 10, ...(m.focus === "delivery" ? { focus: "delivery" } : {}) });
+  if (m.module === "daily") return call(run, "The account day by day", "get_performance", { level: "account", daily: true, ...t, ...(m.metrics?.length ? { daily_metrics: m.metrics } : {}) });
+  if (m.module === "changes") {
+    const win = t.since ? { since: t.since, until: t.until } : { since: addDays(yest, -((t.last_n_days || 30) - 1)), until: yest };
+    const r = await call(run, "Edits made in the account", "get_changes", { ...win, limit: 60 });
+    noteChanges(run, r);
+    return r;
+  }
+  if (m.module === "creatives") return call(run, "Your ads with their pictures", "get_creatives", { ...t, sort_by: "spend", top_n: 8 });
+  if (m.module === "heatmap") return call(run, "A grid of the metric", "get_heatmap", { kind: m.kind, metric: m.metric, ...t });
+  return null;
+}
+
 // ── anything else about the account's numbers: a planner writes validated queries, code runs them ───────────────────────────────
 async function analyze(run, { emit }) {
   run.act?.({ id: "plan", label: "Working out which data answers this", state: "running" });
@@ -390,7 +411,7 @@ async function analyze(run, { emit }) {
     run.gaps.push(plan.unsupported);
     run.notes.push("Part of the question needs data that is not available here (see gaps). Say plainly what cannot be answered and why, answer what the available data does show, and do not guess at the rest.");
   }
-  if (!plan.queries.length) {
+  if (!plan.queries.length && !(plan.modules || []).length) {
     if (plan.unsupported) return {};
     return { fallback: true };
   }
@@ -407,6 +428,7 @@ async function analyze(run, { emit }) {
     ...plan.queries.map((q, i) => call(run, `Query ${i + 1}`, "query_insights", q)),
     ...(hq ? [call(run, "Day by hour grid", "get_heatmap", { kind: "hour_weekday", ...gridFor(hq) })] : []),
     ...(aq ? [call(run, "Age by gender grid", "get_heatmap", { kind: "age_gender", ...gridFor(aq) })] : []),
+    ...(plan.modules || []).filter((m) => !(m.module === "heatmap" && ((m.kind === "hour_weekday" && hq) || (m.kind === "age_gender" && aq)))).map((m) => moduleCall(run, m)),
   ]);
   emit(1);
   run.notes.push("Say which level, filters, period and time step each result covers. Ratios in the results are recomputed from sums. Results with notes (rows left out, groups capped) must be mentioned if they affect the answer.");

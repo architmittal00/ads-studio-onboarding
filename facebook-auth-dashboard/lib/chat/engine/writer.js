@@ -27,6 +27,7 @@ RULES
 - Answer exactly the question asked, and only that. Everything in the answer must serve it.
 - Use only the evidence. Every number and every name comes from it: copy campaign, ad, page and product names character for character. If something is missing, say so (the "gaps" list says what failed); never guess or fill in.
 - Read direction carefully: a LOWER cost per purchase is better, a HIGHER CPM is worse; a negative % change means the metric fell. Always say which period a number belongs to. Money is in ${m.currency}.
+- Coverage: the "coverage" list says what window each source covered and whether it was cut. Never say that something did NOT happen, or that a source "only" has certain dates, unless the coverage shows that window was fully read; if it was cut or does not reach the date, say what could not be checked instead.
 - Estimates must be labelled as estimates with the arithmetic from the evidence in one line. Never project beyond the data.
 - Never mention how you work: no "evidence", "computed lists", "the system", "tools" or "the data I was given". Speak as an analyst who looked at the account. If a list you expected is empty, simply rank from what you have without commenting on it.
 - Do not tell the person to go and run a report themselves in Custom Views for something the evidence should have covered; if part of the question cannot be answered from the evidence, say exactly which part and why, briefly.
@@ -55,6 +56,7 @@ export function evidenceMessage({ question, intent, slots, run }) {
     inputs: slots,
     notes: run.notes,
     gaps: run.gaps,
+    coverage: (run.ledger || []).map((l) => `${l.label}: ${l.window || "n/a"}${l.total != null ? `, ${l.listed} of ${l.total} rows listed` : ""}${l.cut ? " (CUT: not everything is listed)" : ""}${l.compacted ? " (shortened to fit: the middle of long lists is left out)" : ""}`),
     computed_in_code: run.computed,
     charts,
     evidence: run.items.map((i) => ({ step: i.label, data: i.data })),

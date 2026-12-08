@@ -6,11 +6,18 @@ import { DIMENSIONS, INCREMENTS, LEVELS, METRIC_HELP, validateSpec } from "../qu
 // Code checks every spec against what Meta can do; a bad spec gets ONE retry with the exact errors. The model chooses WHAT to ask for;
 // code decides whether it is allowed, fetches it, and sums it.
 const PROMPT = (today) => `You turn a marketer's question about their Meta ads account into data queries. Today is ${today}. Reply with ONE JSON object and nothing else:
-{"queries": [ ... up to 4 query objects ... ], "ask": null, "unsupported": null}
+{"queries": [ ... up to 4 query objects ... ], "modules": [], "ask": null, "unsupported": null}
 
 A query object:
 {"level": "${LEVELS.join("|")}", "metrics": [from the list], "breakdown": "${Object.keys(DIMENSIONS).join("|")}", "time": {"last_n_days": 14, "since": "YYYY-MM-DD", "until": "YYYY-MM-DD", "increment": "${INCREMENTS.join("|")}"}, "compare_previous": false, "filter": {"campaign_name_contains": "", "adset_name_contains": "", "ad_name_contains": ""}, "sort_by": "metric", "order": "desc|asc", "top_n": 12, "min_impressions": 0}
 Use only the fields you need. "time" uses EITHER last_n_days OR since+until.
+
+Modules (OPTIONAL extras, up to 3, ONLY when the question needs something a query cannot give; most questions need only queries):
+{"module":"compare","level":"campaign|adset|ad","focus":"delivery|results","time":{"last_n_days":14,"since":"YYYY-MM-DD","until":"YYYY-MM-DD"}}  this period against the equal one before, side by side with the biggest movers (focus delivery = impressions, reach, frequency, CPM; results = ROAS and cost per purchase)
+{"module":"daily","metrics":[up to 4 of impressions|frequency|cpm|spend|roas|purchases|ctr],"time":{...}}  the account day by day, with a marker at the day it shifted
+{"module":"changes","time":{"since":"YYYY-MM-DD","until":"YYYY-MM-DD"}}  the edits people made in the account (budgets, bids, targeting, status) in a window of up to 60 days
+{"module":"creatives","time":{...}}  the top ads with their pictures and numbers
+{"module":"heatmap","kind":"hour_weekday|age_gender|weekday_week","metric":"purchases|roas|ctr|cpm|cost_per_purchase|spend","time":{...}}  a grid
 
 Metrics (key: meaning):
 ${Object.entries(METRIC_HELP).map(([k, v]) => `${k}: ${v}`).join("; ")}
@@ -29,9 +36,32 @@ Examples:
 Q: CTR by age group week by week last month -> {"queries":[{"level":"account","metrics":["ctr"],"breakdown":"age","time":{"last_n_days":30,"increment":"week"}}],"ask":null,"unsupported":null}
 Q: which ads with Khushi in the name have the best AOV in the last 14 days -> {"queries":[{"level":"ad","metrics":["aov","purchases","spend"],"time":{"last_n_days":14},"filter":{"ad_name_contains":"Khushi"},"sort_by":"aov","min_impressions":2000}],"ask":null,"unsupported":null}
 Q: how did spend and ROAS change for each campaign versus the previous 14 days -> {"queries":[{"level":"campaign","metrics":["spend","roas"],"time":{"last_n_days":14},"compare_previous":true,"sort_by":"spend"}],"ask":null,"unsupported":null}
+Q: did my ROAS or frequency change after the budget edits on 10 Nov, and who made them -> {"queries":[],"modules":[{"module":"compare","level":"campaign","focus":"results","time":{"since":"2026-11-10","until":"2026-12-07"}},{"module":"changes","time":{"since":"2026-11-03","until":"2026-12-07"}}],"ask":null,"unsupported":null}
 Q: what is my profit margin per order -> {"queries":[],"ask":null,"unsupported":"Margins and order costs come from your store, not from Meta ads data, so I cannot see them."}`;
 
-/** -> { queries: [spec], ask, unsupported, errors } (specs are validated and normalised) */
+const dateOk = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ""));
+const timeOf = (t, dflt) => {
+  const x = t && typeof t === "object" ? t : {};
+  if (dateOk(x.since) && dateOk(x.until) && x.since <= x.until) return { since: x.since, until: x.until };
+  return { last_n_days: Math.min(Math.max(Math.round(Number(x.last_n_days)) || dflt, 3), 90) };
+};
+const DAILY_OK = ["impressions", "frequency", "cpm", "spend", "roas", "purchases", "ctr"];
+const HEAT_OK = ["purchases", "roas", "ctr", "cpm", "cost_per_purchase", "spend"];
+/** The planner's optional modules, cleaned to a closed set with safe values (anything else is dropped). */
+export function sanitizeModules(list) {
+  const out = [];
+  for (const m of Array.isArray(list) ? list.slice(0, 3) : []) {
+    const kind = m?.module;
+    if (kind === "compare") out.push({ module: "compare", level: ["campaign", "adset", "ad"].includes(m.level) ? m.level : "campaign", focus: m.focus === "delivery" ? "delivery" : "results", time: timeOf(m.time, 14) });
+    else if (kind === "daily") out.push({ module: "daily", metrics: [...new Set((Array.isArray(m.metrics) ? m.metrics : []).filter((k) => DAILY_OK.includes(k)))].slice(0, 4), time: timeOf(m.time, 30) });
+    else if (kind === "changes") out.push({ module: "changes", time: timeOf(m.time, 30) });
+    else if (kind === "creatives") out.push({ module: "creatives", time: timeOf(m.time, 14) });
+    else if (kind === "heatmap") out.push({ module: "heatmap", kind: ["hour_weekday", "age_gender", "weekday_week"].includes(m.kind) ? m.kind : "hour_weekday", metric: HEAT_OK.includes(m.metric) ? m.metric : "purchases", time: timeOf(m.time, 28) });
+  }
+  return out;
+}
+
+/** -> { queries: [spec], modules, ask, unsupported, errors } (specs are validated and normalised) */
 export async function planQueries({ question, today, tail = "", signal, bill }) {
   const messages = [{ role: "system", content: PROMPT(today) }, { role: "user", content: `${tail ? `Recent conversation (context only):\n${tail.slice(0, 900)}\n\n` : ""}Question: ${String(question).slice(0, 1200)}` }];
   const attempt = async (msgs) => {
@@ -53,5 +83,5 @@ export async function planQueries({ question, today, tail = "", signal, bill }) 
       ({ good, errors } = check(out));
     } catch (e) { if (e instanceof Cancelled) throw e; }
   }
-  return { queries: good, ask: typeof out.ask === "string" && out.ask.trim() ? out.ask.trim().slice(0, 300) : null, unsupported: typeof out.unsupported === "string" && out.unsupported.trim() ? out.unsupported.trim().slice(0, 300) : null, errors };
+  return { queries: good, modules: sanitizeModules(out.modules), ask: typeof out.ask === "string" && out.ask.trim() ? out.ask.trim().slice(0, 300) : null, unsupported: typeof out.unsupported === "string" && out.unsupported.trim() ? out.unsupported.trim().slice(0, 300) : null, errors };
 }

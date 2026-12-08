@@ -4,6 +4,7 @@ import { EVAL_CASES, PLAN_CASES } from "@/lib/chat/evalSet";
 import { planQueries } from "@/lib/chat/engine/plan";
 import { understand } from "@/lib/chat/engine/understand";
 import { ON_TOPIC } from "@/lib/chat/router";
+import { runChecks } from "@/lib/chat/checks";
 
 // GET -> runs the understanding step over the fixed question set and reports what it got wrong. Owner only (CHAT_EVAL_EMAILS, default
 // the project owner). No workflows run and no account data is read: it costs a fraction of a cent.
@@ -12,6 +13,8 @@ export default async function handler(req, res) {
   const email = String(session?.googleEmail || "").toLowerCase();
   const allowed = (process.env.CHAT_EVAL_EMAILS || "archit.mittal@pickrr.com").split(",").map((x) => x.trim().toLowerCase());
   if (!email || !allowed.includes(email)) return res.status(403).json({ error: "Not allowed" });
+  // ?checks=1: the regression checks built from real failed answers (code only: no model, no Meta, free)
+  if (req.query.checks) return res.status(200).json(runChecks());
   if (!process.env.OPENROUTER_API_KEY) return res.status(503).json({ error: "OPENROUTER_API_KEY is not set" });
   const today = new Date().toISOString().slice(0, 10);
   if (req.query.planner) {
@@ -31,6 +34,7 @@ export default async function handler(req, res) {
           for (const [k, v] of Object.entries(want.filter || {})) if (!String(q.filter[k] || "").toLowerCase().includes(v)) problems.push(`filter ${k} missing`);
         }
       }
+      for (const m of c.expectModules || []) if (!(plan.modules || []).some((x) => x.module === m)) problems.push(`module ${m} missing`);
       out.push({ q: c.q.slice(0, 80), problems, queries: plan.queries.length });
     }
     const failures = out.filter((r) => r.problems.length);
