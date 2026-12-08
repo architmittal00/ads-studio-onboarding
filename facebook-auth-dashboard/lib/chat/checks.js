@@ -8,7 +8,7 @@ import { rankRows, valueOf } from "./resultset";
 import { ADD_TO_CART_TYPES, pickAnyActionValue } from "../insightsMetrics";
 import { bindFacts, factsForRanking, factsForDecision } from "./engine/facts";
 import { pickVisuals, visualMetrics } from "./engine/gist";
-import { CART_LEAK_Q, unboundNumbers, rankFrameFromText, stripMarkdownTables, removeDraftTalk, DECIDE_Q, claimsFromText, mentionsFromText, draftTalk, nameHas, rankCartCohorts, EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
+import { CART_LEAK_Q, periodFromText, unboundNumbers, rankFrameFromText, stripMarkdownTables, removeDraftTalk, DECIDE_Q, claimsFromText, mentionsFromText, draftTalk, nameHas, rankCartCohorts, EVENT_Q, claimIssues, contractIssues, createdIn, entitiesFromResults, entityColumns, fitEvidence, frameOf, inheritFrame, lookupFromText, matchEntities, metricsAsked, scenarioMove, refersBack, routeOverride, softenClaims, strongRefersBack, takeCount } from "./engine/guards";
 import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric } from "./engine/understand";
 import { buildGist } from "./engine/gist";
@@ -191,6 +191,9 @@ export const CHECKS = [
   // ── "Which ads inside the Interest ABO campaign have the worst cart-to-purchase rate?": 99 add to carts in the ads against 2,015 on the campaign ──
   { name: "add to carts use the preferred action type, whatever order Meta lists them in", run: () => { const entries = [{ action_type: "add_to_cart", value: "9" }, { action_type: "offsite_conversion.fb_pixel_add_to_cart", value: "9" }, { action_type: "omni_add_to_cart", value: "40" }]; return pickAnyActionValue(entries, ADD_TO_CART_TYPES) === 40 ? null : pickAnyActionValue(entries, ADD_TO_CART_TYPES); } },
   { name: "the next type is used when the preferred one is missing", run: () => (pickAnyActionValue([{ action_type: "offsite_conversion.fb_pixel_add_to_cart", value: "7" }], ADD_TO_CART_TYPES) === 7 && pickAnyActionValue([], ADD_TO_CART_TYPES) === 0 && pickAnyActionValue(null, ADD_TO_CART_TYPES) === 0 ? null : "wrong") },
+  // ── "Which ads inside the Interest ABO 3 NOV campaign...": the model read the period as 1 day (99 carts) ──
+  { name: "a period is read only from the question's own words", run: () => (periodFromText("worst ads in the last 7 days") === 7 && periodFromText("over the past two weeks") === 14 && periodFromText("last month") === 30 && periodFromText("last week") === 7 && periodFromText("Which ads inside the Interest ABO 3 NOV campaign have the worst rate?") === null && periodFromText("created 3 Nov") === null ? null : "wrong") },
+  { name: "a scoped ranking takes its period from the words, never from a slot", run: () => (rankFrameFromText("Which ads inside the Interest ABO 3 NOV campaign have the worst cart-to-purchase rate?")?.last_n_days === null && rankFrameFromText("Which ads inside the LAL CBO campaign have the worst cart-to-purchase rate in the last 30 days?")?.last_n_days === 30 ? null : "wrong") },
 ];
 
 /** Golden answers (recorded real runs): each is replayed through today's display code. A knownFailing case must still fail; when it passes, the flag is stale. */

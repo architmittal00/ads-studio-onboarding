@@ -13,7 +13,7 @@ import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
 import { bindFacts } from "./facts";
-import { unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -142,8 +142,8 @@ export async function runChatTurn(params) {
         const pend = { intent: rankFrame ? "ranked_scope" : "entity_decision", ask: "which_entity", question: asked, mention: mentions[0].text, mentionLevel: mentions[0].level || null, rank: rankFrame || undefined, candidates: hit.candidates.slice(0, 6).map((c) => ({ level: c.level, id: c.id, name: c.name, status: c.status, adset: c.adset || null, campaign: c.campaign || null })) };
         return reply(`${hit.again ? "I could not tell which of these you mean" : `${hit.candidates.length} items carry the name "${mentions[0].text}"`}:\n\n${list}\n\nWhich one? Reply with its number, or with part of its ad set name.`, { intent: pend.intent, pending: pend, memo: `asked which of ${hit.candidates.length} items named ${mentions[0].text} the person means, to answer: ${asked}` });
       }
-      if (hit?.status === "found" && rankFrame) { u.intent = "ranked_scope"; u.slots = { ...u.slots, scope: hit.candidates[0], rank: rankFrame, last_n_days: rankFrame.last_n_days || u.slots?.last_n_days || 14 }; }
-      else if (hit?.status === "found") { u.intent = "entity_decision"; u.slots = { ...u.slots, entity: hit.candidates[0], claims: qframe.claims, last_n_days: u.slots?.last_n_days || 14 }; }
+      if (hit?.status === "found" && rankFrame) { u.intent = "ranked_scope"; u.slots = { ...u.slots, scope: hit.candidates[0], rank: rankFrame, last_n_days: rankFrame.last_n_days || 14 }; }
+      else if (hit?.status === "found") { u.intent = "entity_decision"; u.slots = { ...u.slots, entity: hit.candidates[0], claims: qframe.claims, last_n_days: periodFromText(asked) || 14 }; }
     }
   }
 
