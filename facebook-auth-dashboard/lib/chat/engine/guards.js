@@ -160,6 +160,19 @@ export function claimsFromText(question) {
   return out;
 }
 
+// ── the period a question STATES in its own words (the model's slot is not trusted for the data skills: "3 NOV" once became "1 day") ──
+const WORD_NUM = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, ten: 10, fourteen: 14, thirty: 30 };
+/** Days a question names ("last 7 days", "past two weeks", "last week", "last month", "yesterday"), or null. */
+export function periodFromText(question) {
+  const q = String(question || "");
+  const m = q.match(/\b(?:last|past|previous)\s+(\d+|a|one|two|three|four|five|six|seven|ten|fourteen|thirty)\s+(day|week|month)s?\b/i);
+  if (m) { const n = /^\d+$/.test(m[1]) ? Number(m[1]) : WORD_NUM[m[1].toLowerCase()]; return Math.min(n * { day: 1, week: 7, month: 30 }[m[2].toLowerCase()], 90); }
+  if (/\b(?:last|past|previous) week\b/i.test(q)) return 7;
+  if (/\b(?:last|past|previous) month\b/i.test(q)) return 30;
+  if (/\byesterday\b/i.test(q)) return 1;
+  return null;
+}
+
 // ── a ranking inside a named scope ("Which creatives inside the LAL CBO 21 October campaign have the worst cart-to-purchase rate?") ──
 const RANK_WORD = /\b(worst|best|top|highest|lowest|biggest|largest|most|least|bottom|rank(ed|ing)?|weakest|strongest)\b/i;
 const LEVEL_PARENT = { ad: ["campaign", "adset"], adset: ["campaign"] };
@@ -183,7 +196,7 @@ export function rankFrameFromText(question) {
   const dir = def.dir === 0 ? (worst ? -1 : 1) : (worst ? -def.dir : def.dir); // 1 = highest value first
   const n = q.match(/\b(?:top|best|worst|bottom|lowest|highest)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i);
   const days = q.match(/\b(?:last|past)\s+(\d+)\s+days?\b/i);
-  return { level, metric, order: dir === 1 ? "desc" : "asc", top_n: n ? (NUM_WORDS[n[1].toLowerCase()] || Number(n[1])) : null, last_n_days: days ? Number(days[1]) : null, scope };
+  return { level, metric, order: dir === 1 ? "desc" : "asc", top_n: n ? (NUM_WORDS[n[1].toLowerCase()] || Number(n[1])) : null, last_n_days: periodFromText(q), scope };
 }
 
 /** Markdown tables in a written answer: the tables and charts come from the data, so a hand-typed one is removed (it can be mis-sorted or mis-labelled). */
