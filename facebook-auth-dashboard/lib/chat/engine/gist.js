@@ -14,6 +14,7 @@ const short = (s, n = 30) => (String(s).length > n ? `${String(s).slice(0, n - 1
 const PICKS = {
   entity_followup: ["table"],
   entity_decision: ["trend"],
+  ranked_scope: ["bars", "table"],
   lifecycle: ["table", "table"],
   delivery_check: ["kpis", "trend", "movers", "table"],
   why_changed: ["waterfall", "trend", "movers"],
@@ -48,7 +49,15 @@ function statFor(intent, run, cur) {
   const one = (name) => res(name)[0];
   const small = [];
   let main = null;
-  if (intent === "entity_decision") {
+  if (intent === "ranked_scope") {
+    const r = one("rank_entities");
+    const top = r?.ranked?.[0];
+    if (top) {
+      const k = r.metric;
+      main = { label: short(top.name, 34), value: fmt(FMT[k] || "num", top.value, cur), delta: top.vs_baseline_pct, good: STAT_SPEC[k]?.dir === -1 ? top.vs_baseline_pct < 0 : STAT_SPEC[k]?.dir === 1 || k === "cart_to_purchase" ? top.vs_baseline_pct > 0 : null, sub: `${r.order === "asc" ? "lowest" : "highest"} ${LABEL[k] || k}${r.baseline !== null && r.baseline !== undefined ? `, whole scope ${fmt(FMT[k] || "num", r.baseline, cur)}` : ""}` };
+      small.push({ label: "Ranked", value: `${r.ranked.length} of ${r.rows_in_scope}`, delta: null, good: null });
+    }
+  } else if (intent === "entity_decision") {
     const d = run.computed.decision;
     if (d?.now) {
       const k = (d.claims_checked?.[0]?.metric) || "frequency";

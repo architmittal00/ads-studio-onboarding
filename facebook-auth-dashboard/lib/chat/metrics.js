@@ -19,7 +19,7 @@ export const METRICS = [
   { id: "spend", label: "Spend", kind: "money", dir: 0, ask: /\b(ad )?spend\b|\bspent\b/i, lookup: true, breakdown: true, trend: true, grid: true, why: true, stat: true },
   { id: "purchases", label: "Purchases", kind: "num", dir: 1, ask: /\bpurchases?\b|\borders\b|\bconversions?\b/i, lookup: true, breakdown: true, trend: true, grid: true, why: true, stat: true },
   { id: "revenue", label: "Revenue", kind: "money", dir: 1, ask: /\brevenue\b|purchase value/i, lookup: true, why: true, stat: true },
-  { id: "cart_to_purchase", label: "Cart → purchase", kind: "pct", dir: 1, ask: CART_LEAK_RE, minVolume: { carts: 30 } },
+  { id: "cart_to_purchase", label: "Cart → purchase", kind: "pct", dir: 1, ask: CART_LEAK_RE, needs: ["add_to_cart", "purchases"], derive: (m) => (Number(m.add_to_cart) > 0 ? (Number(m.purchases) / Number(m.add_to_cart)) * 100 : null), rank: true },
   { id: "cvr", label: "Conversion rate", kind: "pct", dir: 1, ask: /conversion rate|\bcvr\b|click[- ]to[- ]purchase/i, why: true },
   // shown on cards and in tables but never asked for by name in a ranking
   { id: "cpc", label: "CPC", kind: "money", dir: -1 },
@@ -33,6 +33,8 @@ export const TREND_METRICS = by("trend");
 export const GRID_METRICS = by("grid");
 /** The metrics a "why did it change" question may be about (a cost-per-purchase question may also say "cpa"). */
 export const WHY_METRICS = METRICS.filter((m) => m.why).flatMap((m) => [m.id, ...(m.aliases || [])]);
+/** What a ranking of items may be by: every ranking metric, plus the derived ratios. */
+export const RANK_METRICS = METRICS.filter((m) => m.lookup || m.rank).map((m) => m.id);
 export const DELIVERY_METRICS = new Set(by("delivery"));
 export const metricById = (id) => METRICS.find((m) => m.id === id || m.aliases?.includes(id)) || null;
 /** The id a metric word stands for ("cpa" -> cost_per_purchase). */
@@ -40,6 +42,6 @@ export const canonicalMetric = (id) => metricById(id)?.id || id;
 /** What every headline card needs to show a metric: its label, format and direction. Only metrics that may be a headline number. */
 export const STAT_SPEC = Object.fromEntries(METRICS.filter((m) => m.stat).map((m) => [m.id, { label: m.label, kind: m.kind, dir: m.dir }]));
 export const FMT = Object.fromEntries(METRICS.map((m) => [m.id, m.kind]));
-export const LABEL = Object.fromEntries(METRICS.filter((m) => m.label && !["cart_to_purchase", "cvr"].includes(m.id)).map((m) => [m.id, m.label]));
+export const LABEL = Object.fromEntries(METRICS.filter((m) => m.label && m.id !== "cvr").map((m) => [m.id, m.label]));
 /** [id, regex] pairs: which words ask for which metric. */
 export const ASK_PATTERNS = METRICS.filter((m) => m.ask).map((m) => [m.id, m.ask]);

@@ -12,7 +12,7 @@ import { cleanDo, executeAction, proposeFromChat, resolveActions } from "../acti
 import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
-import { claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -20,12 +20,14 @@ import { write } from "./writer";
 // A turn, end to end:  understand → (coded workflow → one narrow write → checks)  |  ask for a missing input  |  explore (the old free agent).
 // The model is only ever asked a narrow question: classify this message / write this answer from this evidence / does it answer the question.
 
-const INTENT_LABEL = { entity_decision: "a decision about one item", take_action: "a request to change something", site_audit: "a website audit", entity_followup: "a question about what I just showed", lifecycle: "a question about launches and changes", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
+const DRAWS_OWN = new Set(["ranked_scope", "entity_decision"]);
+const INTENT_LABEL = { ranked_scope: "a ranking inside one campaign or ad set", entity_decision: "a decision about one item", take_action: "a request to change something", site_audit: "a website audit", entity_followup: "a question about what I just showed", lifecycle: "a question about launches and changes", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
 
 const REWRITE_ON = new Set(["site_audit", "explore", "performance_lookup", "breakdown_analysis", "segment_trend", "funnel_diagnosis", "creative_review"]);
 
 const DEFAULT_FOLLOWUPS = {
   site_audit: ["Which of these changes should I test first?", "How does the cart page compare?", "What is my mobile checkout rate?"],
+  ranked_scope: ["What do the worst ones have in common?", "Which of these should I pause or fix first?", "How does this compare with the previous period?"],
   entity_decision: ["What should I test instead?", "How are the other ads in its ad set doing?", "What is the trend over the last 30 days?"],
   entity_followup: ["How are they performing now?", "Which of them should I scale?", "When were they launched?"],
   lifecycle: ["Who made those changes?", "Did performance change after the newest launch?", "Which of the new ones are working?"],
@@ -114,12 +116,15 @@ export async function runChatTurn(params) {
     return reply(text, { intent: u.intent, memo: savedNow.length ? `saved to the account context: ${savedNow.join("; ")}` : undefined });
   }
 
-  // A decision about one named item ("Should I pause X given its frequency is rising?"): find it at ANY level; ask when it is not found or not unique; never answer about another item.
+  // A question about ONE named item or scope ("Should I pause X?", "Which creatives inside the Y campaign have the worst cart-to-purchase rate?"): find it at ANY level;
+  // ask when it is not found or not unique; never answer about another item. A reply to "which one?" continues the original question.
   let qframe = null;
   const picking = pending?.ask === "which_entity" ? pending : null;
-  const decideText = picking ? picking.question : message;
-  if (picking || (u.intent !== "take_action" && !["site_audit", "explain_concept", "save_context"].includes(u.intent) && DECIDE_Q.test(message))) {
-    const mentions = picking ? [{ text: picking.mention, level: null }] : mentionsFromText(message);
+  const asked = picking ? picking.question : message;
+  const rankFrame = picking ? picking.rank || null : (!["take_action", "site_audit", "explain_concept", "save_context"].includes(u.intent) ? rankFrameFromText(message) : null);
+  const decide = picking ? !picking.rank : (u.intent !== "take_action" && !["site_audit", "explain_concept", "save_context"].includes(u.intent) && DECIDE_Q.test(message));
+  if (picking || rankFrame || decide) {
+    const mentions = picking ? [{ text: picking.mention, level: picking.mentionLevel || null }] : rankFrame ? [rankFrame.scope] : mentionsFromText(message);
     if (mentions.length) {
       const lvl = { campaign: "campaign", adset: "ad set", ad: "ad" };
       let hit = null;
@@ -127,16 +132,17 @@ export async function runChatTurn(params) {
       else {
         hit = await resolveEntity(ctx, mentions[0].text, mentions[0].level).catch(() => null);
         // "Should I pause X" when several items carry X's name: the ones already paused cannot be paused, so they are not what is meant.
-        if (hit?.status === "ambiguous" && PAUSE_Q.test(message)) { const live = hit.candidates.filter((c) => !/PAUSED|ARCHIVED|DELETED/.test(String(c.status))); if (live.length === 1) hit = { status: "found", candidates: live }; else if (live.length > 1) hit = { status: "ambiguous", candidates: live }; }
+        if (hit?.status === "ambiguous" && !rankFrame && PAUSE_Q.test(message)) { const live = hit.candidates.filter((c) => !/PAUSED|ARCHIVED|DELETED/.test(String(c.status))); if (live.length === 1) hit = { status: "found", candidates: live }; else if (live.length > 1) hit = { status: "ambiguous", candidates: live }; }
       }
-      qframe = { task: "decide", mention: mentions[0], status: hit?.status || "error", candidates: (hit?.candidates || []).map((c) => ({ level: c.level, id: c.id, name: c.name })), claims: claimsFromText(decideText) };
-      if (hit?.status === "none") return { ...reply(`I could not find a campaign, ad set or ad called "${mentions[0].text}" in this ad account, so I will not guess which one you mean. Check the name, or paste more of it.`, { intent: "entity_decision" }), capture: null };
+      qframe = { task: rankFrame ? "rank" : "decide", mention: mentions[0], status: hit?.status || "error", candidates: (hit?.candidates || []).map((c) => ({ level: c.level, id: c.id, name: c.name })), claims: rankFrame ? [] : claimsFromText(asked), rank: rankFrame || undefined };
+      if (hit?.status === "none") return { ...reply(`I could not find a campaign, ad set or ad called "${mentions[0].text}" in this ad account, so I will not guess which one you mean. Check the name, or paste more of it.`, { intent: rankFrame ? "ranked_scope" : "entity_decision" }), capture: null };
       if (hit?.status === "ambiguous") {
         const list = hit.candidates.map((c, i) => `${i + 1}. ${c.name} (${lvl[c.level]}${c.adset ? `, in the ad set "${c.adset}"` : ""}${c.campaign ? `, campaign "${c.campaign}"` : ""}, ${String(c.status || "").toLowerCase().replace(/_/g, " ")})`).join("\n");
-        const pend = { intent: "entity_decision", ask: "which_entity", question: decideText, mention: mentions[0].text, candidates: hit.candidates.slice(0, 6).map((c) => ({ level: c.level, id: c.id, name: c.name, status: c.status, adset: c.adset || null, campaign: c.campaign || null })) };
-        return reply(`${hit.again ? "I could not tell which of these you mean" : `${hit.candidates.length} items carry the name "${mentions[0].text}"`}:\n\n${list}\n\nWhich one? Reply with its number, or with part of its ad set name.`, { intent: "entity_decision", pending: pend, memo: `asked which of ${hit.candidates.length} items named ${mentions[0].text} the person means, to answer: ${decideText}` });
+        const pend = { intent: rankFrame ? "ranked_scope" : "entity_decision", ask: "which_entity", question: asked, mention: mentions[0].text, mentionLevel: mentions[0].level || null, rank: rankFrame || undefined, candidates: hit.candidates.slice(0, 6).map((c) => ({ level: c.level, id: c.id, name: c.name, status: c.status, adset: c.adset || null, campaign: c.campaign || null })) };
+        return reply(`${hit.again ? "I could not tell which of these you mean" : `${hit.candidates.length} items carry the name "${mentions[0].text}"`}:\n\n${list}\n\nWhich one? Reply with its number, or with part of its ad set name.`, { intent: pend.intent, pending: pend, memo: `asked which of ${hit.candidates.length} items named ${mentions[0].text} the person means, to answer: ${asked}` });
       }
-      if (hit?.status === "found") { u.intent = "entity_decision"; u.slots = { ...u.slots, entity: hit.candidates[0], claims: qframe.claims, last_n_days: u.slots?.last_n_days || 14 }; }
+      if (hit?.status === "found" && rankFrame) { u.intent = "ranked_scope"; u.slots = { ...u.slots, scope: hit.candidates[0], rank: rankFrame, last_n_days: rankFrame.last_n_days || u.slots?.last_n_days || 14 }; }
+      else if (hit?.status === "found") { u.intent = "entity_decision"; u.slots = { ...u.slots, entity: hit.candidates[0], claims: qframe.claims, last_n_days: u.slots?.last_n_days || 14 }; }
     }
   }
 
@@ -225,6 +231,17 @@ export async function runChatTurn(params) {
   if (!answer) {
     failed = true;
     answer = "I couldn't put a complete answer together. Please try again or ask it a little differently.";
+  }
+
+  // Every figure in the prose should come from the evidence: recorded (not acted on yet) so the rate of made-up or re-computed numbers can be measured.
+  if (!failed && DRAWS_OWN.has(u.intent)) { const ub = unboundNumbers(answer, [run.results.map((r) => r.data), run.computed]); if (ub.length >= 2) checks.push({ check: "unbound_numbers", reason: ub.join(", ") }); }
+  // Tables and charts come from the data: for the skills that draw their own, a hand-typed table is removed (it can be sorted or labelled wrongly).
+  if (!failed && DRAWS_OWN.has(u.intent)) answer = stripMarkdownTables(answer);
+  // Thinking aloud in the answer ("Wait, I need to correct...") is never shown: one rewrite asking for the final answer only, then the paragraph is cut.
+  if (!failed && draftTalk(answer)) {
+    checks.push({ check: "draft_talk", reason: draftTalk(answer) });
+    try { const w4 = await writeOnce("it contains a sentence that corrects itself (\"Wait...\", \"let me re-rank\"). Write the final answer only: no corrections and no drafts in the text."); if (w4.text && !draftTalk(w4.text)) answer = w4.text; } catch (e) { if (e instanceof Cancelled) throw e; }
+    if (draftTalk(answer)) answer = removeDraftTalk(answer) || answer;
   }
 
   // Check 2: names quoted in the opening line must exist in the evidence or the conversation.
