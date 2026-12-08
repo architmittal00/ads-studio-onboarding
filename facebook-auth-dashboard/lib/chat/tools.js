@@ -337,6 +337,7 @@ export async function runTool(name, args, ctx) {
     if (a.key === "website" && !ctx.allowedHosts?.has(hostOf(c.value))) throw new Error("Not saved: that address was not given by the person.");
     const fact = await saveFact(ctx.accountId, ctx.email, { key: a.key, value: c.value, eventDate: a.event_date });
     if (a.key === "website") (ctx.allowedHosts ||= new Set()).add(hostOf(c.value));
+    (ctx.savedFacts ||= []).push(`${a.key}: ${fact.value}`);
     return { saved: true, key: a.key, value: fact.value, note: "Shared with everyone who uses this ad account." };
   }
   if (name === "get_landing_pages") {
@@ -358,6 +359,7 @@ export async function runTool(name, args, ctx) {
       const g = byUrl.get(clean); g.ads += 1; g.spend += r.spend; g.purchases += r.purchases; g.revenue += r.revenue;
     }
     const pages = [...byUrl.values()].sort((x, y) => y.spend - x.spend).slice(0, Math.min(Math.max(Number(a.top_n) || 8, 1), 15)).map((g) => ({ ...g, spend: round(g.spend), revenue: round(g.revenue), roas: g.spend > 0 ? round(g.revenue / g.spend) : null }));
+    ctx.found = pages.slice(0, 4).map((g) => `${g.url} (spend ${g.spend}, ROAS ${g.roas})`);
     for (const g of pages) { const h = hostOf(g.url); if (h) (ctx.allowedHosts ||= new Set()).add(h); }
     if (!pages.length) return { period, pages: [], note: "No landing page could be resolved from the ads (catalog or boosted-post ads, or none ran). Ask the person for their website address.", visuals: [], visual_ids: [] };
     const cur = ctx.currency;
@@ -367,13 +369,14 @@ export async function runTool(name, args, ctx) {
   if (name === "read_landing_page") { assertAllowedUrl(ctx, a.url); return readPage(a.url); }
   if (name === "review_page_visually") {
     assertAllowedUrl(ctx, a.url);
+    (ctx.reviewed ||= []).push(String(a.url));
     if ((ctx.pagesReviewed = (ctx.pagesReviewed || 0) + 1) > 2) throw new Error("At most two pages can be reviewed in one answer");
     const shots = await capturePage(a.url);
     if (!shots.length) throw new Error("The page could not be opened in a browser (it may block automated visits or be down)");
     const ids = await Promise.all(shots.map((s) => saveImage(ctx.email, ctx.threadId, s.mime, s.buffer)));
     let review = null; let reviewError = "";
     try { review = await reviewScreens({ shots, url: a.url, context: ctx.cro || "", bill: ctx.bill }); } catch (e) { reviewError = String(e.message || e).slice(0, 160); }
-    const visual = { type: "screenshots", title: `Page review: ${String(a.url).replace(/^https?:\/\//, "").slice(0, 70)}`, url: a.url, shots: shots.map((s, i) => ({ device: s.device, imageId: ids[i], width: s.width, height: s.height, truncated: s.truncated })), findings: review?.findings || [], note: review ? undefined : "The visual review was unavailable; the screenshots are still shown." };
+    const visual = { type: "screenshots", title: `Page review: ${String(a.url).replace(/^https?:\/\//, "").slice(0, 70)}`, url: a.url, shots: shots.map((s, i) => ({ device: s.device, imageId: ids[i], width: s.width, height: s.height, truncated: s.truncated })), findings: review?.findings || [], note: review ? undefined : `The visual review was unavailable${reviewError ? ` (${reviewError.slice(0, 160)})` : ""}; the screenshots are still shown.` };
     const vid = addVisual(ctx, visual, "Phone and desktop screenshots of the page with the specialist's numbered findings");
     let text = null;
     try { const t = await readPage(a.url); text = { title: t.title, headings: t.headings?.slice(0, 10), buttons: t.buttons_and_links_text?.slice(0, 12), prices_seen: t.prices_seen, signals_present_in_text: t.signals_present_in_text }; } catch { /* the screenshots are the main evidence */ }
