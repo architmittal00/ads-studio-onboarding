@@ -98,8 +98,8 @@ async function siteAudit(run, { emit }) {
 function noteChanges(run, ch) {
   const c = ch?.coverage;
   if (!c) return;
-  run.computed.change_log_coverage = { window: `${c.since} to ${c.until}`, edits_by_people: c.edits_by_people, edits_per_day: c.edits_per_day, automatic_meta_events_not_listed: c.automatic_meta_events_not_listed, list_was_cut: c.cut };
-  if (c.cut) run.gaps.push(`The change log had ${c.edits_by_people} edits in this window and only the latest ${c.listed} are listed.`);
+  run.computed.change_log_coverage = { window: `${c.since} to ${c.until}`, edits_by_people: c.edits_by_people, edits_by_kind: c.edits_by_kind, edits_per_day: c.edits_per_day, automatic_meta_events_not_listed: c.automatic_meta_events_not_listed, list_was_cut: c.cut };
+  if (c.cut) run.gaps.push(`The change log had ${c.edits_by_people} edits in this window and only the latest ${c.listed} are listed (budget, bid, targeting and campaign edits first, then the ones nearest the date asked about).`);
   run.notes.push(`Change log: covers ${c.since} to ${c.until}. ${c.edits_by_people} edits by people (per day: ${JSON.stringify(c.edits_per_day)}) and ${c.automatic_meta_events_not_listed} automatic Meta events (ads delivered, review results) that are not edits and are not listed. Say a change did NOT happen only if its date lies inside this window and no edit appears for it.`);
 }
 
@@ -163,15 +163,26 @@ async function deliveryCheck(run, { emit }) {
   const [campaigns, , daily, changes] = await Promise.all([
     call(run, "Delivery by campaign, now vs before", "compare_periods", { level: "campaign", ...cmp, top_n: 10, focus: "delivery" }),
     call(run, "Delivery by ad set, now vs before", "compare_periods", { level: "adset", ...cmp, top_n: 8, focus: "delivery" }, { quiet: true }),
-    call(run, "Impressions and frequency day by day", "get_performance", { level: "account", daily: true, ...wide, until: wideEnd, daily_metrics: ["impressions", "frequency", "cpm", "spend"], mark_dates: marks }),
-    call(run, "Edits made in the account", "get_changes", { since: wide.since, until: wideEnd, limit: 60 }),
+    call(run, "Impressions and frequency day by day", "get_performance", { level: "account", daily: true, ...wide, until: wideEnd, daily_metrics: ["impressions", "frequency", "cpm", "spend"], mark_dates: marks, ...(since && s.since ? { mark_break: false } : {}) }),
+    call(run, "Edits made in the account", "get_changes", { since: wide.since, until: wideEnd, limit: 60, ...(s.since ? { focus_date: s.since } : {}) }),
   ]);
   emit(0); emit(1); emit(2);
   noteChanges(run, changes);
   local(run, "Finding the day delivery and frequency shifted");
   const series = daily?.daily || [];
-  const brkOf = (k) => { const b = detectBreak(series.map((x) => Number(x[k]))); return b ? { date: series[b.index]?.date, change_pct: b.effectPct } : null; };
-  run.computed.shift_days = { impressions: brkOf("impressions"), frequency_daily: brkOf("frequency"), cpm: brkOf("cpm"), spend: brkOf("spend") };
+  const mean = (xs) => (xs.length ? xs.reduce((t, x) => t + x, 0) / xs.length : null);
+  if (since && series.length) {
+    // The question names a date: compare the daily level before it with the daily level from it, and find the first day it stepped up and stayed up.
+    const before = series.filter((x) => x.date < since); const after = series.filter((x) => x.date >= since);
+    const keys = { impressions: 1.2, spend: 1.2, cpm: 1.1, frequency: 1.1 };
+    run.computed.daily_level_before_vs_from_named_date = { named_date: since, days_before: before.length, days_from: after.length, ...Object.fromEntries(Object.keys(keys).map((k) => { const b = mean(before.map((x) => Number(x[k])).filter(Number.isFinite)); const f = mean(after.map((x) => Number(x[k])).filter(Number.isFinite)); return [k, { per_day_before: b === null ? null : Math.round(b * 100) / 100, per_day_from: f === null ? null : Math.round(f * 100) / 100, change_pct: b ? Math.round(((f - b) / b) * 1000) / 10 : null }]; })) };
+    run.computed.first_day_stepped_up_and_stayed = Object.fromEntries(Object.entries(keys).map(([k, mult]) => { const b = mean(before.map((x) => Number(x[k])).filter(Number.isFinite)); if (!b) return [k, null]; const i = after.findIndex((_, j) => { const w = after.slice(j, j + 3).map((x) => Number(x[k])).filter(Number.isFinite); return w.length >= 2 && mean(w) >= mult * b; }); return [k, i >= 0 ? after[i].date : "no step up of that size"]; }));
+    run.notes.push(`Daily series: the level before ${since} (average per day over ${before.length} days) against the level from it; "first_day_stepped_up_and_stayed" is the first day from ${since} whose next three days average at least 20% above the earlier level (10% for CPM and frequency).`);
+  } else {
+    const brkOf = (k) => { const b = detectBreak(series.map((x) => Number(x[k]))); return b ? { from_date: series[b.index]?.date, average_level_change_pct: b.effectPct } : null; };
+    run.computed.level_shift_days = { impressions: brkOf("impressions"), frequency_daily: brkOf("frequency"), cpm: brkOf("cpm"), spend: brkOf("spend") };
+    run.notes.push("level_shift_days: the day each daily series changed LEVEL, with the change in its average level from that day: not a one-day jump.");
+  }
   const c = campaigns;
   if (c?.account_a) run.computed.account_delivery = { now: { impressions: c.account_a.impressions, reach: c.account_a.reach, frequency: c.account_a.frequency, cpm: c.account_a.cpm, spend: c.account_a.spend }, before: { impressions: c.account_b.impressions, reach: c.account_b.reach, frequency: c.account_b.frequency, cpm: c.account_b.cpm, spend: c.account_b.spend }, pct_change: { impressions: c.account_pct_change_a_vs_b.impressions, reach: c.account_pct_change_a_vs_b.reach, frequency: c.account_pct_change_a_vs_b.frequency, cpm: c.account_pct_change_a_vs_b.cpm, spend: c.account_pct_change_a_vs_b.spend } };
   run.notes.push("Learning-phase and delivery-status history are not available here: delivery is judged from impressions, people reached, frequency, CPM and spend. Frequency at account level is impressions per person over the whole period; the daily series shows each day's own frequency.");
