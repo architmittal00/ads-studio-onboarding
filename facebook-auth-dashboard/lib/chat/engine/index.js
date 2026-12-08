@@ -12,6 +12,7 @@ import { cleanDo, executeAction, proposeFromChat, resolveActions } from "../acti
 import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
+import { bindFacts } from "./facts";
 import { unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
@@ -233,8 +234,19 @@ export async function runChatTurn(params) {
     answer = "I couldn't put a complete answer together. Please try again or ask it a little differently.";
   }
 
-  // Every figure in the prose should come from the evidence: recorded (not acted on yet) so the rate of made-up or re-computed numbers can be measured.
-  if (!failed && DRAWS_OWN.has(u.intent)) { const ub = unboundNumbers(answer, [run.results.map((r) => r.data), run.computed]); if (ub.length >= 2) checks.push({ check: "unbound_numbers", reason: ub.join(", ") }); }
+  // Figures: {F#} placeholders become the exact values from the data. A figure typed by hand that matches nothing in the evidence gets one rewrite; what still does not match is recorded.
+  if (!failed && run.facts?.length) {
+    const bound = bindFacts(answer, run.facts);
+    answer = bound.text;
+    const evidence = () => [run.results.map((r) => r.data), run.computed, run.facts.map((f) => f.text)];
+    let ub = unboundNumbers(answer, evidence());
+    if (ub.length >= 3) {
+      try { const w5 = await writeOnce(`these figures are not in the data: ${ub.join(", ")}. Quote figures only as the {F#} ids from facts_you_may_quote and do not type any figure yourself.`); if (w5.text) { const b2 = bindFacts(w5.text, run.facts); if (unboundNumbers(b2.text, evidence()).length < ub.length) answer = b2.text; } } catch (e) { if (e instanceof Cancelled) throw e; }
+      ub = unboundNumbers(answer, evidence());
+    }
+    if (ub.length >= 2) checks.push({ check: "unbound_numbers", reason: ub.join(", ") });
+    if (bound.unknown.length) checks.push({ check: "unknown_fact_ids", reason: bound.unknown.join(", ") });
+  }
   // Tables and charts come from the data: for the skills that draw their own, a hand-typed table is removed (it can be sorted or labelled wrongly).
   if (!failed && DRAWS_OWN.has(u.intent)) answer = stripMarkdownTables(answer);
   // Thinking aloud in the answer ("Wait, I need to correct...") is never shown: one rewrite asking for the final answer only, then the paragraph is cut.
