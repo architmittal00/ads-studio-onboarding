@@ -6,6 +6,7 @@ import { FACT_KEY_IDS } from "../accountContext";
 // instead of letting a model improvise a whole investigation. The intent picks a coded workflow (workflows.js).
 export const INTENTS = {
   site_audit: "audit / review / improve the WEBSITE, the store, a landing, collection or product page, the cart or checkout PAGE, or a question about an element of the site (trust badges, reviews, shipping or COD info on the page, size guide, popups, the buy button)",
+  delivery_check: "whether DELIVERY changed: impressions, reach, frequency (how often people see the ads), audience saturation, spend scaled up or down, ads not delivering or limited, since or after a date or over a period. A question about whether delivery or frequency changed, NOT why ROAS or CPA moved (that is why_changed) and NOT which single ads are fatigued (creative_review)",
   why_changed: "why a metric changed or dropped or rose (ROAS, CPA, sales, spend, CTR, CPM, conversion), root cause",
   account_health: "how is the AD ACCOUNT doing overall, audit/review the ad account, what is working and not",
   funnel_diagnosis: "where people drop off between click and purchase, funnel, add-to-cart vs checkout vs purchase, device differences",
@@ -32,6 +33,7 @@ Off topic: set "off_topic": true ONLY if the message is clearly unrelated to mar
 
 Slots to fill (only what the message states; otherwise null or omit; never invent). "last_n_days" only when the message names a period ("last 7 days", "this month"); "current", "now", "latest" or "today" are NOT a period: leave it out.
 - site_audit: {"url": address of the page or site if the message gives one}
+- delivery_check: {"since": "YYYY-MM-DD" (the date the person says to look from, e.g. "after 23 Nov" means that date), "until": "YYYY-MM-DD" (only if an end date is named), "last_n_days": integer}
 - why_changed: {"metric": one of ${METRICS.join("|")}, "last_n_days": integer, "since": "YYYY-MM-DD", "until": "YYYY-MM-DD"} (since/until only when the message names dates)
 - account_health, funnel_diagnosis, creative_review: {"last_n_days": integer}
 - breakdown_analysis: {"metric": "ctr|cpm|roas|spend|purchases|cost_per_purchase", "dimensions": up to two of device|age|gender|placement|region|country, "last_n_days": integer, "since": "YYYY-MM-DD", "until": "YYYY-MM-DD", "compare": true when the message is about a change, lift, drop or difference over time}
@@ -58,6 +60,7 @@ export function cleanSlots(intent, raw = {}) {
   const days = clampInt(s.last_n_days, 1, 90);
   const base = { last_n_days: days };
   if (intent === "site_audit") return { url: typeof s.url === "string" && s.url.trim() ? s.url.trim().slice(0, 300) : null };
+  if (intent === "delivery_check") return { ...base, since: isoDate(s.since), until: isoDate(s.until) };
   if (intent === "why_changed") return { metric: oneOf(String(s.metric || "").toLowerCase(), METRICS) || "roas", ...base, since: isoDate(s.since), until: isoDate(s.until) };
   if (intent === "performance_lookup") return { level: oneOf(s.level, ["campaign", "adset", "ad"]) || "campaign", metric: oneOf(s.metric, ["spend", "roas", "purchases", "cost_per_purchase", "ctr", "cpm", "revenue"]) || "spend", order: s.order === "bottom" ? "bottom" : "top", top_n: clampInt(s.top_n, 1, 15) || 5, ...base, breakdown: oneOf(s.breakdown, ["none", "platform_placement", "age_gender", "region", "impression_device"]) || "none" };
   if (intent === "breakdown_analysis") {
