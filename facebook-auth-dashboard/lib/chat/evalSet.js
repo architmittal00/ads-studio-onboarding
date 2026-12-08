@@ -39,6 +39,11 @@ export const EVAL_CASES = [
   { q: "break down purchases by region for the last 30 days", intent: "breakdown_analysis", slots: { last_n_days: 30 } },
   { q: "which placement has the best CTR?", intent: "breakdown_analysis" },
   { q: "is the ROAS drop only on mobile?", intent: "breakdown_analysis" },
+  // trends over time (these were answered with 'there is no trend, only one period is available')
+  { q: "What's the ROAS trend for iPhone over the last 30 days?", intent: "segment_trend", slots: { last_n_days: 30 } },
+  { q: "what is the AOV trend of iPhone versus Android", intent: "segment_trend" },
+  { q: "how has my CPM changed week by week this month", intent: "segment_trend" },
+  { q: "is mobile ROAS improving?", intent: "segment_trend" },
   // scenario calculations (this once ran the generic budget workflow and showed steps unrelated to the question)
   { q: "If I moved 10% of android_smartphone budget to iphone, what would revenue do at the current ROAS?", intent: "what_if", slots: { shift_pct: 10 } },
   { q: "what if I shift 20000 from my retargeting campaign to prospecting", intent: "what_if", slots: { amount: 20000 } },

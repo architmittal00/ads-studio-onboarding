@@ -268,3 +268,12 @@
 .actNow { color: var(--t1); font-weight: 600; }
 .actErr { color: var(--amber); }
 .actSpin { width: 11px; height: 11px; border-radius: 50%; border: 2px solid rgba(var(--purple-rgb), 0.3); border-top-color: var(--purple); animation: railSpin 0.8s linear infinite; box-sizing: border-box; flex-shrink: 0; }
+
+/* several segments on one trend chart */
+.multiPath { fill: none; stroke-width: 2.2; stroke-linejoin: round; }
+.lc0 { stroke: var(--purple); } .lc1 { stroke: var(--blue); } .lc2 { stroke: var(--amber); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--t2); }
+.legendItem { display: inline-flex; align-items: center; gap: 6px; }
+.legendItem b { color: var(--t1); font-variant-numeric: tabular-nums; }
+.swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.sw0 { background: var(--purple); } .sw1 { background: var(--blue); } .sw2 { background: var(--amber); }

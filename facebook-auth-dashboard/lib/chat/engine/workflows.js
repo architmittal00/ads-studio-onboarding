@@ -234,6 +234,28 @@ async function breakdownAnalysis(run, { emit }) {
   run.notes.push("Small segments are excluded from every ranking (listed only as a count). Rates are computed from clicks and impressions, never averaged.");
 }
 
+// ── trend of a metric over time, for segments or the whole account ────────────────────────────────────────────────────────────────
+async function segmentTrend(run, { emit }) {
+  const s = run.slots;
+  const days = s.last_n_days || 30;
+  emit(0);
+  if (!s.dimension || s.dimension === "none") {
+    await Promise.all([
+      call(run, "Account day by day", "get_performance", { level: "account", daily: true, last_n_days: days }),
+      call(run, "Account, this period vs the one before", "compare_periods", { level: "campaign", last_n_days: Math.min(days, 45), top_n: 5 }),
+    ]);
+  } else {
+    await Promise.all([
+      call(run, "The metrics over time, by segment", "get_segment_trend", { dimension: s.dimension, segments: s.segments, last_n_days: days, bucket: s.bucket || undefined }),
+      call(run, "The same segments, this period vs the one before", "get_breakdown", { dimension: s.dimension, compare: true, last_n_days: days }, { quiet: true }),
+    ]);
+  }
+  local(run, "Reading the direction of each line (first full week to last)");
+  if (s.metrics?.length) run.notes.push(`The person asked about: ${s.metrics.join(", ")}. Lead with those; the other metrics are context.`);
+  run.notes.push("Describe direction from the weekly points (first full block to last block, with the numbers) and say whether it is steady or jumpy. Weekly blocks with few purchases are noisy: say so rather than over-read them. AOV is revenue divided by purchases and comes straight from the data.");
+  emit(1);
+}
+
 // ── what-if: move budget between segments ───────────────────────────────────────────────────────────────────────────────────────
 const slug = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 async function whatIf(run, { emit }) {
@@ -284,6 +306,7 @@ export const WORKFLOWS = {
   breakdown_analysis: { plan: ["Cut the metric by the segments asked for", "Compare with the previous period", "Find where the change is concentrated", "Write the answer"], run: breakdownAnalysis },
   creative_review: { plan: ["Compare ads now vs before", "Find the best performers", "Flag fatigue", "Write the review"], run: creative },
   budget_advice: { plan: ["Pull campaign and ad set performance", "Compare with the previous period", "Check budgets and status", "Apply the scaling rules", "Write the advice"], run: budget },
+  segment_trend: { run: segmentTrend },
   what_if: { run: whatIf },
   explain_concept: { plan: ["Write the explanation"], run: explain },
 };
