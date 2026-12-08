@@ -43,6 +43,7 @@ export const EVAL_CASES = [
   { q: "Which 3 campaigns spent the most in the last 7 days?", intent: "performance_lookup", slots: { level: "campaign", top_n: 3, last_n_days: 7 } },
   { q: "Which 3 ad sets have the best ROAS in the last 14 days?", intent: "performance_lookup", slots: { level: "adset", metric: "roas", last_n_days: 14 } },
   { q: "what is my top ad by purchases this month", intent: "performance_lookup", slots: { level: "ad", metric: "purchases" } },
+  { q: "Show me my top 5 ad sets by spend in the last 14 days", intent: "performance_lookup", slots: { level: "adset", top_n: 5, last_n_days: 14 } },
   { q: "Which ad set drove the most reach?", intent: "performance_lookup", slots: { level: "adset", metric: "reach" } },
   { q: "which campaign has the highest frequency right now", intent: "performance_lookup", slots: { metric: "frequency" } },
   { q: "worst performing campaigns last 30 days by ROAS", intent: "performance_lookup", slots: { level: "campaign", order: "bottom" } },

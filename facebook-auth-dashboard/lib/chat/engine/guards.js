@@ -13,6 +13,8 @@ export function createdIn(items, since, until) {
 // ── follow-ups that point at what the last answer showed ("which campaigns are these five ad sets in?") ──
 export const REFERS_BACK = /\b(these|those|them|the same (ones?|five|three|four|ad sets?|campaigns?|ads?)|the (above|previous|top (\d+|five|three|four|ten))|each of (them|these|those)|(first|second|third|top|last) one|that (ad set|campaign|ad)|this (ad set|campaign|ad))\b/i;
 const NOT_ENTITY = /\b(these|those)\s+(numbers|figures|metrics|results|stats|statistics|data|terms|words|things|changes|days|weeks)\b/i;
+/** An unmistakable pointer at the last answer's list ("these five ad sets", "the first one"): with no list to point at, ask instead of guessing. */
+export const strongRefersBack = (q) => /\b(these|those|the same)\s+(\w+\s+)?(ad ?sets?|campaigns?|ads|ones)\b|\bthe (first|second|third|top) one\b/i.test(String(q || ""));
 /** Does the question point at what the last answer listed? ("these numbers" does not.) */
 export const refersBack = (q) => REFERS_BACK.test(String(q || "")) && !NOT_ENTITY.test(String(q || ""));
 const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
@@ -69,8 +71,22 @@ export function metricsAsked(question) {
   return ASK.map(([k, re]) => [k, q.search(re)]).filter(([, i]) => i >= 0).sort((a, b) => a[1] - b[1]).map(([k]) => k);
 }
 
-/** A safety net on top of the model's classification: a question only about delivery or frequency is a delivery question. */
+// ── a plain ranking ("top 5 ad sets by spend") is a lookup, whatever the model called it ──
+const RANKING_Q = /\b(top|best|worst|highest|lowest|biggest|largest|most|least)\s+(\d+\s+|five\s+|three\s+|ten\s+)?(\w+\s+){0,2}(campaigns?|ad ?sets?|ads)\b|\b(campaigns?|ad ?sets?|ads)\b[^.?!]{0,30}\b(ranked|sorted|ordered)?\s*by\s+(spend|roas|purchases|ctr|cpm|reach|frequency|impressions|revenue|cost per purchase)\b/i;
+const NOT_PLAIN_RANKING = /\bin the name\b|\bnamed\b|\bcontaining\b|\bweek by week\b|\bday by day\b|\bover time\b|\btrend\b|\bcompare|\bvs\b|\bversus\b|\b(by|per|across|each)\s+(age|gender|device|placement|region|country|hour|day|week|month)\b/i;
+/** The slots of a ranking question, read from its words: level, metric, how many, which end, the period. */
+export function lookupFromText(question, base = {}) {
+  const q = String(question || "");
+  const level = /\bad ?sets?\b/i.test(q) ? "adset" : /\bads\b|\bad\b/i.test(q) ? "ad" : "campaign";
+  const asked = metricsAsked(q).filter((k) => ["spend", "roas", "purchases", "cost_per_purchase", "ctr", "cpm", "revenue", "frequency", "impressions", "reach"].includes(k));
+  const n = q.match(/\b(top|best|worst|highest|lowest|biggest|largest)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i);
+  const days = q.match(/\b(?:last|past)\s+(\d+)\s+days?\b/i);
+  return { ...base, level, metric: asked[0] || base.metric || "spend", order: /\b(worst|lowest|least|bottom)\b/i.test(q) ? "bottom" : "top", top_n: n ? (NUM_WORDS[n[2].toLowerCase()] || Number(n[2])) : base.top_n, last_n_days: days ? Number(days[1]) : base.last_n_days };
+}
+
+/** A safety net on top of the model's classification: a question only about delivery or frequency is a delivery question; a plain ranking is a lookup. */
 export function routeOverride(question, intent) {
+  if (intent === "explore" && RANKING_Q.test(question) && !NOT_PLAIN_RANKING.test(question)) return "performance_lookup";
   const asked = metricsAsked(question);
   if (!asked.length || !asked.every((k) => DELIVERY_FAMILY.has(k))) return intent;
   if (!["why_changed", "account_health", "explore", "segment_trend"].includes(intent)) return intent;
