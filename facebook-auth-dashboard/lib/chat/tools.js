@@ -473,7 +473,8 @@ async function runToolInner(name, args, ctx) {
     const raws = await insightRows(ctx, level, period, { keys: ROW_KEYS, campaignIds: id(a.campaign_id), adsetIds: id(a.adset_id) });
     const rows = raws.map((raw) => ({ id: raw[ID_FIELD[level]], name: raw[NAME_FIELD[level]] || raw[ID_FIELD[level]], parent: (level === "ad" ? raw.adset_name : raw.campaign_name) || null, base: deriveRowMetrics(raw, ROW_KEYS, []) })).filter((r) => r.id && Number(r.base.spend) > 0);
     const rs = rankRows(rows, { metric: def.id, order, topN: Number(a.top_n) || 8 });
-    if (!rs.ranked.length) throw new Error("Nothing in this scope has enough volume to rank");
+    if (!rows.length) throw new Error(`No ${{ campaign: "campaigns", adset: "ad sets", ad: "ads" }[level]} with spend inside this scope in ${period.since} to ${period.until} (Meta returned ${raws.length} rows)`);
+    if (!rs.ranked.length) throw new Error(`Nothing in this scope has enough volume to rank: ${rows.length} ${level}s had spend, ${rs.rows_in_scope} in scope, rule: ${rs.floor || "none"}, carts in scope ${Math.round(rows.reduce((t, r) => t + (Number(r.base.add_to_cart) || 0), 0))}`);
     const cur = ctx.currency;
     const kind = def.kind;
     const ids = [];
