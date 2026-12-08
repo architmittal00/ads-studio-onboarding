@@ -125,6 +125,6 @@ export async function understand({ message, today, tail = "", pending = null, si
   } catch (e) {
     if (e instanceof Cancelled || signal?.aborted) throw e;
     console.error("chat understand failed:", e?.message);
-    return { offTopic: false, intent: "explore", slots: {}, events: [], facts: [] };
+    return { offTopic: false, intent: "explore", slots: {}, events: [], facts: [], error: String(e?.message || e).slice(0, 200) };
   }
 }

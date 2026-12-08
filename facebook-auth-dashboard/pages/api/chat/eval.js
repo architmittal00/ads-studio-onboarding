@@ -35,7 +35,7 @@ export default async function handler(req, res) {
         }
       }
       for (const m of c.expectModules || []) if (!(plan.modules || []).some((x) => x.module === m)) problems.push(`module ${m} missing`);
-      out.push({ q: c.q.slice(0, 80), problems, queries: plan.queries.length });
+      out.push({ q: c.q.slice(0, 80), problems, queries: plan.queries.length, ...(plan.error ? { error: plan.error } : {}) });
     }
     const failures = out.filter((r) => r.problems.length);
     return res.status(200).json({ passed: out.length - failures.length, total: out.length, failures });
@@ -59,7 +59,7 @@ export default async function handler(req, res) {
         }
         if (c.fact && !(u.facts || []).some((f) => f?.key === c.fact)) problems.push(`fact ${c.fact} not extracted`);
       }
-      return { q: c.q.slice(0, 90), problems };
+      return { q: c.q.slice(0, 90), problems, ...(u.error ? { error: u.error } : {}) };
     })));
   }
   for (const r of results) if (r.problems.length) failures.push(r);
