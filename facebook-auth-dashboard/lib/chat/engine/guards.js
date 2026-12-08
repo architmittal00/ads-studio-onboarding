@@ -98,10 +98,11 @@ export function claimIssues(answer, ledger = []) {
   const changes = ledger.filter((l) => l.tool === "get_changes");
   const year = (changes[0]?.until || new Date().toISOString()).slice(0, 4);
   const issues = [];
-  for (const raw of String(answer || "").split(/(?<=[.!?])\s+|\n+/)) {
+  // The machine-readable blocks (actions, followups) are not claims about the account, and only sentences about edits or changes are judged.
+  for (const raw of String(answer || "").replace(/```[\s\S]*?```/g, " ").split(/(?<=[.!?])\s+|\n+/)) {
     const s = raw.trim();
     if (s.length < 12 || !ABSENCE.test(s) || NOT_SURE.test(s)) continue;
-    if (!/\b(chang|edit|budget|bid|pause|launch|update|activity|event|record|log|history)/i.test(s)) continue;
+    if (!/\b(chang(e|es|ed)|edit(s|ed)?|change (log|history)|edit history|activity log|recorded|logged)\b/i.test(s)) continue;
     let reason = null;
     if (!changes.length) reason = "no change history was read for this question";
     else if (changes.some((c) => c.cut)) reason = `the edit list was cut (${changes.find((c) => c.cut).listed} of ${changes.find((c) => c.cut).total} edits listed)`;

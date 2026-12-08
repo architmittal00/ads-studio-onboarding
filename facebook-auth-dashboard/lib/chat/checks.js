@@ -31,6 +31,8 @@ export const CHECKS = [
   { name: "'no change was reported' with no change history read is flagged", run: () => (claimIssues("No budget change was recorded in the account.", []).length ? null : "not flagged") },
   { name: "a fully read window may say nothing changed", run: () => (claimIssues("No budget change was recorded on 23 Nov.", [{ tool: "get_changes", cut: false, since: "2026-11-08", until: "2026-12-07" }]).length === 0 ? null : "flagged wrongly") },
   { name: "an honest hedge is not flagged", run: () => (claimIssues("I cannot confirm any change on 23 Nov because the list was cut.", [{ tool: "get_changes", cut: true, listed: 60, total: 523, since: "2026-11-08", until: "2026-12-07" }]).length === 0 ? null : "flagged wrongly") },
+  { name: "the actions block is not read as a claim", run: () => (claimIssues('Spend is steady.\n```actions\n[{"expected":"Cleaner reporting and no risk of scaling or pausing the wrong ad set, no change needed"}]\n```', []).length === 0 ? null : "flagged wrongly") },
+  { name: "'none of them crossed the threshold' is not a claim about edits", run: () => (claimIssues("The seven not listed each spent less: none of them crossed the threshold.", []).length === 0 ? null : "flagged wrongly") },
   { name: "a flagged sentence is softened", run: () => { const i = claimIssues("The change history only records events on 8 Dec.", [{ tool: "get_changes", cut: true, listed: 60, total: 523, since: "a", until: "b" }]); return softenClaims("The change history only records events on 8 Dec.", i).includes("cannot rule that out") ? null : "not softened"; } },
 
   // ── ad set names are full of pipes and broke the answer's tables ("ASC+ | Catalogue | June 26" became three cells) ──
