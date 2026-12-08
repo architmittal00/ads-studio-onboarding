@@ -205,6 +205,21 @@ async function budget(run, { emit }) {
   emit(2);
 }
 
+// ── breakdown by device / age / placement / region ────────────────────────────────────────────────────────────────────────────────
+async function breakdownAnalysis(run, { emit }) {
+  const p = period(run.slots, 14);
+  const a = p.cmp.since ? p.cmp : { last_n_days: p.days };
+  const dims = run.slots.dimensions?.length ? run.slots.dimensions : ["device"];
+  emit(0);
+  const results = await Promise.all(dims.map((d) => call(run, `Cut by ${d}`, "get_breakdown", { dimension: d, compare: run.slots.compare !== false, ...a })));
+  emit(1); emit(2);
+  results.forEach((r, i) => {
+    if (r?.summary) run.computed[`${dims[i]}_summary`] = r.summary;
+  });
+  if (dims.length > 1) run.notes.push(`These are separate cuts (${dims.join(" and ")}): the account data here does not give a combined ${dims.join(" x ")} table, so do not claim anything about their combination.`);
+  run.notes.push("Small segments are excluded from every ranking (listed only as a count). Rates are computed from clicks and impressions, never averaged.");
+}
+
 async function explain(run, { emit }) { emit(0); run.noData = true; }
 
 export const WORKFLOWS = {
@@ -213,6 +228,7 @@ export const WORKFLOWS = {
   account_health: { plan: ["Compare this period with the one before", "Rank campaigns by spend and return", "Walk the funnel", "Look for creative fatigue", "Write the review"], run: accountHealth },
   funnel_diagnosis: { plan: ["Walk the funnel now vs before, by device", "Split the funnel by campaign", "Rank the leaks", "Write the diagnosis"], run: funnel },
   performance_lookup: { plan: ["Pull the numbers asked for", "Rank them", "Write the answer"], run: lookup },
+  breakdown_analysis: { plan: ["Cut the metric by the segments asked for", "Compare with the previous period", "Find where the change is concentrated", "Write the answer"], run: breakdownAnalysis },
   creative_review: { plan: ["Compare ads now vs before", "Find the best performers", "Flag fatigue", "Write the review"], run: creative },
   budget_advice: { plan: ["Pull campaign and ad set performance", "Compare with the previous period", "Check budgets and status", "Apply the scaling rules", "Write the advice"], run: budget },
   explain_concept: { plan: ["Write the explanation"], run: explain },

@@ -57,9 +57,18 @@ const labelOf = (raw, level, group) => {
   return parts.length ? `${base} | ${parts.join(" / ")}` : base;
 };
 
+const RATE_METRICS = new Set(["ctr", "cpm", "cpc", "roas", "cost_per_purchase", "aov", "frequency"]);
+
 function topRows(raws, level, { keys, top_n = 12, sort_by = "spend", breakdown = "none" }) {
-  const derived = raws.map((raw) => ({ label: labelOf(raw, level, breakdown), date: raw.date_start, m: deriveRowMetrics(raw, keys, []) }));
+  let derived = raws.map((raw) => ({ label: labelOf(raw, level, breakdown), date: raw.date_start, m: deriveRowMetrics(raw, keys, []) }));
   const sortKey = keys.includes(sort_by) ? sort_by : "spend";
+  // A ranking by a RATE (CTR, ROAS, cost per purchase...) is meaningless on tiny rows (1 impression, 1700% CTR): require real volume.
+  if (RATE_METRICS.has(sortKey) && keys.includes("impressions")) {
+    const total = derived.reduce((t, d) => t + (Number(d.m.impressions) || 0), 0);
+    const floor = Math.max(1000, total * 0.001);
+    const kept = derived.filter((d) => (Number(d.m.impressions) || 0) >= floor && (Number(d.m.spend) || 0) > 0);
+    if (kept.length) derived = kept;
+  }
   derived.sort((a, b) => (Number(b.m[sortKey]) || 0) - (Number(a.m[sortKey]) || 0));
   return derived.slice(0, Math.min(Math.max(Number(top_n) || 12, 1), 25)).map((d) => ({ name: d.label, ...(d.date ? { date: d.date } : {}), ...roundObj(d.m) }));
 }
@@ -156,6 +165,24 @@ export const TOOL_DEFS = [
           compare: { type: "boolean", description: "Also return the previous period of equal length. Default true." },
           split_by: { type: "string", enum: ["none", "campaign", "device"], description: "Show each stage rate per campaign or per device. Default none." },
         },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_breakdown",
+      description: "One metric set cut by ONE dimension for the whole account (device, age, gender, placement, region or country), aggregated across all campaigns, with each segment's share of impressions, CTR, CPM, spend, purchases, ROAS, cost per purchase, and (optionally) the change versus the previous period and how much each segment contributed to the account's CTR change (rate effect vs mix effect). Tiny segments are reported separately, never ranked. Use for 'break down X by device / age / placement / region' and 'is the change specific to one segment'.",
+      parameters: {
+        type: "object",
+        properties: {
+          dimension: { type: "string", enum: ["device", "age", "gender", "placement", "region", "country"] },
+          last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 14." },
+          since: { type: "string", description: "YYYY-MM-DD (optional, with until)" },
+          until: { type: "string", description: "YYYY-MM-DD (optional)" },
+          compare: { type: "boolean", description: "Also the previous period of equal length. Default true." },
+        },
+        required: ["dimension"],
       },
     },
   },
@@ -319,6 +346,65 @@ export async function runTool(name, args, ctx) {
       ids.push(addVisual(ctx, dataTable(`Funnel by ${split}`, [{ key: "name", label: split === "campaign" ? "Campaign" : "Device" }, { key: "spend", label: "Spend", align: "right" }, { key: "ctr", label: "CTR", align: "right" }, { key: "clk", label: "Click → page view", align: "right" }, { key: "atc", label: "Page view → cart", align: "right" }, { key: "ic", label: "Cart → checkout", align: "right" }, { key: "pur", label: "Checkout → purchase", align: "right" }], rows.map((x) => ({ name: x.name, spend: fmt("money", x.spend, cur), ctr: fmt("pct", x.r.ctr), clk: fmt("pct", x.r.click_lpv), atc: fmt("pct", x.r.lpv_atc), ic: fmt("pct", x.r.atc_ic), pur: fmt("pct", x.r.ic_purchase) }))), `Funnel stage rates for each ${split}`));
     }
     return { period: pa, previous_period: accB ? pb : null, volumes: tidy(accA), previous_volumes: accB ? tidy(accB) : null, stage_rates_pct: r, previous_stage_rates_pct: prev, landing_page_views_tracked: hasLpv, leaks_ranked_worst_first: leaks, money_wasted_between_click_and_page_view: wasted, ...(splitInfo ? { split_by: split, split: splitInfo } : {}), visuals: takeListed(ctx), visual_ids: ids };
+  }
+  if (name === "get_breakdown") {
+    const DIMS = { device: ["impression_device", ["impression_device"]], age: ["age_gender", ["age"]], gender: ["age_gender", ["gender"]], placement: ["platform_placement", ["publisher_platform", "platform_position"]], region: ["region", ["region"]], country: ["country", ["country"]] };
+    const dim = DIMS[a.dimension] ? a.dimension : "device";
+    const [group, fields] = DIMS[dim];
+    const pa = periodOf({ ...a, last_n_days: a.last_n_days || 14 }, ctx.today, "a");
+    const pb = periodOf({ ...a, last_n_days: a.last_n_days || 14 }, ctx.today, "b");
+    const compare = a.compare !== false;
+    const cur = ctx.currency;
+    const keys = ["impressions", "clicks", "spend", "purchases", "revenue"];
+    const aggregate = async (period) => {
+      const raws = await insightRows(ctx, "account", period, { breakdown: group, keys });
+      const bySeg = new Map();
+      for (const raw of raws) {
+        const label = fields.map((f) => raw[f]).filter(Boolean).join(" / ") || "unknown";
+        const m = deriveRowMetrics(raw, keys, []);
+        const g = bySeg.get(label) || { segment: label, impressions: 0, clicks: 0, spend: 0, purchases: 0, revenue: 0 };
+        for (const k of keys) g[k] += Number(m[k]) || 0;
+        bySeg.set(label, g);
+      }
+      const rows = [...bySeg.values()];
+      const total = rows.reduce((t, r) => t + r.impressions, 0);
+      for (const r of rows) {
+        r.share = total ? r.impressions / total : 0;
+        r.ctr = r.impressions ? (r.clicks / r.impressions) * 100 : null;
+        r.cpm = r.impressions ? (r.spend / r.impressions) * 1000 : null;
+        r.roas = r.spend ? r.revenue / r.spend : null;
+        r.cpa = r.purchases ? r.spend / r.purchases : null;
+      }
+      return { rows, total };
+    };
+    const [A, B] = await Promise.all([aggregate(pa), compare ? aggregate(pb) : Promise.resolve(null)]);
+    const bMap = new Map((B?.rows || []).map((r) => [r.segment, r]));
+    // Segments below 1% of impressions (and under 1,000) are too small to read a rate from: reported, never ranked.
+    const big = A.rows.filter((r) => r.share >= 0.01 || r.impressions >= 1000).sort((x, y) => y.impressions - x.impressions);
+    const small = A.rows.filter((r) => !big.includes(r));
+    const accCtrA = A.total ? (A.rows.reduce((t, r) => t + r.clicks, 0) / A.total) * 100 : null;
+    const accCtrB = B && B.total ? (B.rows.reduce((t, r) => t + r.clicks, 0) / B.total) * 100 : null;
+    const out = big.slice(0, 12).map((r) => {
+      const p = bMap.get(r.segment);
+      const row = { segment: r.segment, impressions: Math.round(r.impressions), share_of_impressions_pct: round(r.share * 100), spend: round(r.spend), ctr_pct: round(r.ctr), cpm: round(r.cpm), purchases: round(r.purchases), roas: round(r.roas), cost_per_purchase: round(r.cpa) };
+      if (p) {
+        const shareB = p.share; const ctrA = r.ctr || 0; const ctrB = p.ctr || 0;
+        Object.assign(row, { previous_share_pct: round(shareB * 100), previous_ctr_pct: round(p.ctr), ctr_change_pp: round(ctrA - ctrB), rate_effect_pp: round(r.share * (ctrA - ctrB)), mix_effect_pp: round((r.share - shareB) * ctrB) });
+      }
+      return row;
+    });
+    let summary = null;
+    if (B) {
+      const totalAbsRate = out.reduce((t, r) => t + Math.abs(r.rate_effect_pp || 0), 0);
+      const lead = [...out].sort((x, y) => Math.abs(y.rate_effect_pp || 0) - Math.abs(x.rate_effect_pp || 0))[0];
+      summary = { account_ctr_now_pct: round(accCtrA), account_ctr_before_pct: round(accCtrB), account_ctr_change_pp: round((accCtrA || 0) - (accCtrB || 0)), biggest_rate_effect_segment: lead?.segment || null, its_share_of_all_rate_effects_pct: totalAbsRate ? Math.round((Math.abs(lead.rate_effect_pp) / totalAbsRate) * 100) : null, reading: "rate_effect = the segment's own CTR moved; mix_effect = more or fewer impressions went to the segment. A change is segment-specific only when one segment holds most of the rate effect." };
+    }
+    const label = { device: "Device", age: "Age", gender: "Gender", placement: "Placement", region: "Region", country: "Country" }[dim];
+    const ids = [];
+    ids.push(addVisual(ctx, barList(`CTR by ${label.toLowerCase()}, ${pa.since} to ${pa.until}`, out.map((r) => ({ label: r.segment, value: Number(r.ctr_pct) || 0, text: `${fmt("pct", r.ctr_pct)} · ${fmt("num", r.share_of_impressions_pct)}% of impressions` })), { note: small.length ? `${small.length} tiny segment${small.length === 1 ? "" : "s"} (under 1% of impressions) left out of the ranking.` : undefined }), `CTR by ${label.toLowerCase()}`));
+    if (B) ids.push(addVisual(ctx, { type: "bars", title: `What moved CTR (${fmt("pct", summary.account_ctr_before_pct)} → ${fmt("pct", summary.account_ctr_now_pct)}): each ${label.toLowerCase()}'s own CTR change, weighted by its share (percentage points)`, diverging: true, unit: "pp", items: out.filter((r) => r.rate_effect_pp !== undefined).map((r) => ({ label: r.segment, value: Number(r.rate_effect_pp) || 0, text: `${r.rate_effect_pp > 0 ? "+" : ""}${r.rate_effect_pp}` })), note: "Rate effect only (the segment's own CTR moving). Shifts in where impressions went are in the table as mix effect." }, `What moved CTR, by ${label.toLowerCase()}`));
+    ids.push(addVisual(ctx, dataTable(`${label} detail`, [{ key: "segment", label }, { key: "share", label: "Impressions", align: "right" }, { key: "spend", label: "Spend", align: "right" }, { key: "ctr", label: B ? "CTR now (before)" : "CTR", align: "right" }, { key: "cpm", label: "CPM", align: "right" }, { key: "pur", label: "Purchases", align: "right" }, { key: "roas", label: "ROAS", align: "right" }], out.map((r) => ({ segment: r.segment, share: `${fmt("num", r.share_of_impressions_pct)}%`, spend: fmt("money", r.spend, cur), ctr: B ? `${fmt("pct", r.ctr_pct)} (${fmt("pct", r.previous_ctr_pct)})` : fmt("pct", r.ctr_pct), cpm: fmt("money", r.cpm, cur), pur: fmt("num", r.purchases), roas: fmt("x", r.roas) }))), `${label} table`));
+    return { dimension: dim, period: pa, previous_period: B ? pb : null, segments: out, small_segments: { count: small.length, impressions: Math.round(small.reduce((t, r) => t + r.impressions, 0)) }, ...(summary ? { summary } : {}), visuals: takeListed(ctx), visual_ids: ids };
   }
   if (name === "get_changes") {
     const days = Math.min(Math.max(Number(a.last_n_days) || 7, 1), 30);

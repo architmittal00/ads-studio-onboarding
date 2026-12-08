@@ -34,6 +34,11 @@ export const EVAL_CASES = [
   { q: "Which 3 ad sets have the best ROAS in the last 14 days?", intent: "performance_lookup", slots: { level: "adset", metric: "roas", last_n_days: 14 } },
   { q: "what is my top ad by purchases this month", intent: "performance_lookup", slots: { level: "ad", metric: "purchases" } },
   { q: "worst performing campaigns last 30 days by ROAS", intent: "performance_lookup", slots: { level: "campaign", order: "bottom" } },
+  // breakdowns (a CTR-by-device-and-age question was once answered with 1-impression noise)
+  { q: "Can we get a breakdown of CTR by device and age group to see if the lift is demographic-specific?", intent: "breakdown_analysis" },
+  { q: "break down purchases by region for the last 30 days", intent: "breakdown_analysis", slots: { last_n_days: 30 } },
+  { q: "which placement has the best CTR?", intent: "breakdown_analysis" },
+  { q: "is the ROAS drop only on mobile?", intent: "breakdown_analysis" },
   // creative, budget, concepts
   { q: "Which of my ads show creative fatigue?", intent: "creative_review" },
   { q: "which creatives should I refresh or test next", intent: "creative_review" },
