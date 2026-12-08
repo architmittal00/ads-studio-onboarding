@@ -1,6 +1,7 @@
 import { neon } from "@neondatabase/serverless";
 import { randomUUID } from "crypto";
 import { LIMITS } from "./models";
+import { FACT_KEYS, MAX_FACTS, authorTag } from "./accountContext";
 
 // Chat storage: conversations, their messages, and a spend ledger. Everything is keyed by the Google email of the signed-in
 // session (never by anything the browser sends). The ledger is what the 5-hour and 7-day allowances are counted from.
@@ -66,6 +67,18 @@ async function ensureTables(sql) {
     )`;
     await sql`create unique index if not exists chat_runs_one_running on chat_runs (thread_id) where status = 'running'`;
     await sql`create index if not exists chat_runs_owner_idx on chat_runs (google_email, status)`;
+    await sql`create table if not exists chat_account_facts (
+      id bigserial primary key,
+      account_id text not null,
+      fact_key text not null,
+      value text not null,
+      event_date date,
+      added_by text not null,
+      source text not null default 'person',
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    )`;
+    await sql`create index if not exists chat_account_facts_acct_idx on chat_account_facts (account_id, fact_key)`;
     await sql`create index if not exists chat_usage_owner_idx on chat_usage (google_email, created_at desc)`;
   })();
   try { await tablesReady; } catch (err) { tablesReady = null; throw err; }
@@ -280,4 +293,42 @@ export async function runningThreadIds(email) {
   if (!sql) return [];
   const rows = await sql`select thread_id from chat_runs where google_email = ${email} and status = 'running' and updated_at > now() - interval '6 minutes'`;
   return rows.map((r) => r.thread_id);
+}
+
+// ── shared account context (see lib/chat/accountContext.js) ──
+const factRow = (r, me) => ({ id: Number(r.id), key: r.fact_key, value: r.value, eventDate: r.event_date ? String(r.event_date).slice(0, 10) : null, updatedAt: r.updated_at, mine: !!me && r.added_by === me });
+
+export async function listFacts(accountId, email) {
+  const sql = await ready();
+  if (!sql) return [];
+  const rows = await sql`select id, fact_key, value, to_char(event_date, 'YYYY-MM-DD') as event_date, added_by, updated_at from chat_account_facts where account_id = ${accountId} order by fact_key, event_date nulls last, id`;
+  const me = email ? authorTag(email) : null;
+  return rows.map((r) => factRow(r, me));
+}
+
+/** Single-valued kinds (website, category…) replace the old value; others (offers, site changes) add a line. */
+export async function saveFact(accountId, email, { key, value, eventDate, source = "person" }) {
+  const sql = await ready();
+  if (!sql) return null;
+  const me = authorTag(email);
+  const [{ n }] = await sql`select count(*)::int as n from chat_account_facts where account_id = ${accountId}`;
+  if (FACT_KEYS[key]?.single) await sql`delete from chat_account_facts where account_id = ${accountId} and fact_key = ${key}`;
+  else if (n >= MAX_FACTS) throw new Error("This account already has the maximum number of saved facts: remove some first");
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(eventDate || "")) ? eventDate : null;
+  const [r] = await sql`insert into chat_account_facts (account_id, fact_key, value, event_date, added_by, source) values (${accountId}, ${key}, ${value}, ${date}::date, ${me}, ${source}) returning id, fact_key, value, to_char(event_date, 'YYYY-MM-DD') as event_date, added_by, updated_at`;
+  return factRow(r, me);
+}
+
+export async function updateFact(accountId, email, id, value) {
+  const sql = await ready();
+  if (!sql) return null;
+  const rows = await sql`update chat_account_facts set value = ${value}, updated_at = now() where id = ${id} and account_id = ${accountId} returning id`;
+  return rows.length > 0;
+}
+
+export async function deleteFact(accountId, id) {
+  const sql = await ready();
+  if (!sql) return null;
+  const rows = await sql`delete from chat_account_facts where id = ${id} and account_id = ${accountId} returning id`;
+  return rows.length > 0;
 }

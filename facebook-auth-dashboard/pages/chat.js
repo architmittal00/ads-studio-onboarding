@@ -7,6 +7,7 @@ import Layout from "@/components/Layout";
 import AccountSelect from "@/components/AccountSelect";
 import ChatMarkdown from "@/components/chat/ChatMarkdown";
 import ReportView from "@/components/chat/ReportView";
+import AccountContext from "@/components/chat/AccountContext";
 import { useAccounts } from "@/components/AccountProvider";
 import { DRAFT_KEY, useChatRuns } from "@/components/chat/ChatRuns";
 import { ChatIcon, CheckIcon, CloseIcon, CopyIcon, PlusIcon, SendIcon, StopIcon } from "@/components/icons";
@@ -35,7 +36,7 @@ const stamp = (iso) => {
   } catch { return ""; }
 };
 const when = (iso) => { try { const d = new Date(iso); const far = d - Date.now() > 20 * 3600 * 1000; return d.toLocaleString([], far ? { weekday: "short", hour: "numeric", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
-const TOOL_LABEL = { get_funnel: "Walked the funnel", compare_periods: "Compared two periods", get_performance: "Read performance", get_changes: "Checked account changes", list_entities: "Looked up campaigns / ad sets", read_landing_page: "Read a landing page", get_landing_pages: "Found the pages your ads send traffic to" };
+const TOOL_LABEL = { get_funnel: "Walked the funnel", compare_periods: "Compared two periods", get_performance: "Read performance", get_changes: "Checked account changes", list_entities: "Looked up campaigns / ad sets", read_landing_page: "Read a landing page", get_landing_pages: "Found the pages your ads send traffic to", remember_fact: "Saved to account context" };
 
 function UsageMeter({ allowance }) {
   const [now, setNow] = useState(() => Date.now());
@@ -120,6 +121,8 @@ export default function Chat() {
   const activeRef = useRef(null);
   const instantScroll = useRef(false);
   const [loadingThread, setLoadingThread] = useState(false);
+  const [ctxOpen, setCtxOpen] = useState(false);
+  const [ctxCount, setCtxCount] = useState(null);
 
   // The answer being worked on for the conversation on screen (it keeps running when you look elsewhere).
   const run = runs[activeId || DRAFT_KEY] || null;
@@ -275,6 +278,7 @@ export default function Chat() {
         <section className={styles.chat}>
           <header className={styles.head}>
             <div className={styles.headTitle}><ChatIcon size={16} /> Ask Sentinel</div>
+            <button type="button" className={styles.ctxBtn} disabled={!selectedAccountId} onClick={() => setCtxOpen(true)} title="What Sentinel knows about this account: shared with your team">Account context{ctxCount ? <b>{ctxCount}</b> : null}</button>
             <div className={styles.headAcct}>
               <AccountSelect accounts={adAccounts} value={selectedAccountId} onChange={pickAccount} placeholder="Select an ad account…" loading={accountsLoading} />
             </div>
@@ -329,6 +333,7 @@ export default function Chat() {
           </div>
         </section>
       </div>
+      {ctxOpen && selectedAccountId && <AccountContext accountId={selectedAccountId} accountName={accountName} onClose={() => setCtxOpen(false)} onChange={setCtxCount} />}
     </Layout>
   );
 }

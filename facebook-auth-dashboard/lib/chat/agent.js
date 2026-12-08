@@ -3,6 +3,7 @@ import { CHAT_MODEL, FALLBACK_MODEL, MAX_TURN_USD } from "./models";
 import { playbooksFor } from "./skills";
 import { REFUSAL, route } from "./router";
 import { parseReport } from "./report";
+import { contextForPrompt } from "./accountContext";
 import { headlineOf, stripUngrounded, ungroundedQuotes } from "./grounding";
 
 // One chat turn: the model answers from read-only Meta tools in a capped loop on an open-weight model via OpenRouter.
@@ -23,12 +24,17 @@ Always: open with "# " and ONE sentence that answers the question directly (with
 - Two or three short follow-up questions, when natural.
 Length follows the question: lookup 30-120 words, explanation 100-250, advice or comparison 200-450, diagnosis, audit or page review 400-900.`;
 
-const system = (m, today, skillText, shape = "diagnosis", question = "") => `You are Sentinel: an autonomous ads analyst AGENT for e-commerce and D2C brands, working inside their Meta Ads account. You investigate; you do not chat. You are given tools that read the live account.
+const system = (m, today, skillText, shape = "diagnosis", question = "", facts = { text: "(nothing saved yet)", unknown: [] }) => `You are Sentinel: an autonomous ads analyst AGENT for e-commerce and D2C brands, working inside their Meta Ads account. You investigate; you do not chat. You are given tools that read the live account.
 Account: ${m.name} · currency ${m.currency} · time zone ${m.timezone} · today is ${today}.
 
 SCOPE: the person is inside their ads tool and has picked an ad account, so treat every question as being about that account or their online business and answer it. Questions like "how is my account doing" or "do a full audit" are always in scope: investigate. Never refuse or say you only cover something; an earlier step already checked scope.
 
 THE QUESTION: answer the LATEST message directly: "${String(question).replace(/\s+/g, " ").slice(0, 400)}". Everything you do and write serves that question. A follow-up gets a focused answer to that follow-up that builds on the earlier findings in this conversation; never redo the earlier analysis, re-run the same investigation or repeat the previous report unless asked to. Your opening "# " line must be a new sentence that answers THIS message; never reuse the headline of an earlier answer. Never guess a web address: only open a page the person gave you, or one returned by get_landing_pages. If the person talks about their website or a page and gave no address, call get_landing_pages to find it; if that finds nothing, ask them for the address and stop. If a specific thing is asked about (trust badges, COD, shipping, one campaign, one ad), look at that specific thing.
+
+WHAT THE TEAM ALREADY TOLD US ABOUT THIS ACCOUNT (shared by everyone who uses it; treat as context, and trust the live data where they disagree):
+${facts.text}
+${facts.unknown.length ? `Not known yet: ${facts.unknown.join(", ")}.` : ""}
+ASKING INSTEAD OF GUESSING: if you need a fact that is not in the list above, in the conversation or in the tool data (the website address, what they sell, their target ROAS or margin, a discount or site change and its date, which market), ask the person ONE short question and stop: do not guess, assume or invent it, and do not run tools to work around it. If tools can offer a candidate (get_landing_pages shows the pages the ads use), say what you found and ask them to confirm. As soon as they give you a fact, call remember_fact with their exact words so nobody is asked again. Never save personal details.
 
 HOW YOU WORK
 - Investigate before you answer. Never answer from the first number. Form hypotheses, test them with tools, rule things out, and keep going until you can explain the cause or know what the data cannot show. Call independent tools in the same round. You have at most ${MAX_STEPS - 1} tool rounds.
@@ -61,6 +67,7 @@ const statusFor = (name, a = {}) => {
   if (name === "get_changes") return "Checking what was changed in the account…";
   if (name === "get_funnel") return `Walking the conversion funnel${a.split_by && a.split_by !== "none" ? ` by ${a.split_by}` : ""}…`;
   if (name === "get_landing_pages") return "Finding the pages your ads send traffic to…";
+  if (name === "remember_fact") return "Saving that to your account context…";
   if (name === "review_page_visually") { try { return `Opening ${new URL(a.url).hostname} and taking screenshots…`; } catch { return "Taking screenshots of the page…"; } }
   if (name === "read_landing_page") { try { return `Reading ${new URL(a.url).hostname}…`; } catch { return "Reading the page…"; } }
   if (name === "list_entities") return `Looking up your ${a.level === "adset" ? "ad sets" : "campaigns"}…`;
@@ -126,14 +133,16 @@ const WRAP_UP = "Write your final answer now from the tool results above (or fro
  * history: earlier turns [{role, content}]. budgetUsd: stop calling the model once this much has been spent this turn.
  * usage: caller-owned accumulator { requests, promptTokens, completionTokens, costUsd }.
  */
-export async function runTurn({ token, accountId, email, threadId, history = [], message, budgetUsd, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, signal, shouldStop = () => false }) {
+export async function runTurn({ token, accountId, email, threadId, accountFacts = [], history = [], message, budgetUsd, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, signal, shouldStop = () => false }) {
   const started = Date.now();
   const cap = Math.min(budgetUsd ?? MAX_TURN_USD, MAX_TURN_USD);
   const meta = await accountMeta(accountId, token);
   const today = todayIn(meta.timezone);
   // Web addresses the person has given in this conversation are the only ones the agent may open (besides the account's own ad pages).
   const allowedHosts = new Set([...history.filter((h) => h.role === "user").map((h) => h.content), message].flatMap(urlsIn).map(hostOf).filter(Boolean));
-  const ctx = { allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], seen: "", bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
+  for (const f of accountFacts) if (f.key === "website") { const h = hostOf(f.value); if (h) allowedHosts.add(h); }
+  const userText = [...history.filter((h) => h.role === "user").map((h) => h.content), message].join("\n");
+  const ctx = { userText, allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], seen: "", bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
 
   // Gate + route: off-topic questions stop here; otherwise pick the skills and show the plan.
   const lastAssistant = [...history].reverse().find((h) => h.role === "assistant")?.content || "";
@@ -145,7 +154,7 @@ export async function runTurn({ token, accountId, email, threadId, history = [],
   onPlan(plan, skills.ids);
   let round = 0;
 
-  const messages = [{ role: "system", content: system(meta, today, skills.text, routed.shape, message) }, ...history, { role: "user", content: message }];
+  const messages = [{ role: "system", content: system(meta, today, skills.text, routed.shape, message, contextForPrompt(accountFacts)) }, ...history, { role: "user", content: message }];
   const trace = [];
   const debug = [];
   let answer = "";

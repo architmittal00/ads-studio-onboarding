@@ -2,7 +2,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
 import { Cancelled, runTurn } from "@/lib/chat/agent";
 import { CHAT_MODEL, FALLBACK_MODEL, MAX_TURN_USD } from "@/lib/chat/models";
-import { addMessage, chatConfigured, ensureThread, finishRun, clientMeta, getAllowance, patchRun, publicAllowance, recentTurns, recordSpend, startRun, stopWasRequested } from "@/lib/chat/chatDb";
+import { addMessage, chatConfigured, ensureThread, finishRun, clientMeta, getAllowance, listFacts, patchRun, publicAllowance, recentTurns, recordSpend, startRun, stopWasRequested } from "@/lib/chat/chatDb";
 
 // POST { threadId?, accountId, accountName?, message } -> newline-delimited JSON events, so the page can show progress while
 // the model works: {type:"thread"} · {type:"status"} · {type:"done", message, allowance} · {type:"error"}.
@@ -55,13 +55,14 @@ export default async function handler(req, res) {
   const track = (patch) => { patchRun(run.id, patch).catch(() => {}); };
   let finalStatus = "error";
   try {
-    const history = threadId ? await recentTurns(thread.id) : [];
+    const [history, accountFacts] = await Promise.all([threadId ? recentTurns(thread.id) : [], listFacts(thread.accountId, email)]);
     await addMessage(thread.id, "user", text);
     const out = await runTurn({
       token: session.accessToken,
       accountId: thread.accountId,
       email,
       threadId: thread.id,
+      accountFacts,
       history,
       message: text,
       budgetUsd: Math.min(MAX_TURN_USD, allowance.remainingUsd),
