@@ -162,7 +162,7 @@ async function entityFollowup(run, { emit }) {
   const n = run.slots.last_n_days || 14;
   const [list, perf] = await Promise.all([
     call(run, `Those ${noun}: campaign, status, budget and launch date`, "list_entities", { level, ...(ids.length ? { ids } : {}), ...(names.length ? { names } : {}) }),
-    ids.length ? call(run, `How those ${noun} performed`, "get_performance", { level, ids, last_n_days: n, sort_by: "spend", top_n: 25 }) : Promise.resolve(null),
+    ids.length ? call(run, `How those ${noun} performed`, "get_performance", { level, ids, last_n_days: n, sort_by: "spend", top_n: 25 }, { quiet: true }) : Promise.resolve(null),
   ]);
   emit(0); emit(1);
   local(run, `Matching the ${items.length} ${noun} to the ones I showed`);
