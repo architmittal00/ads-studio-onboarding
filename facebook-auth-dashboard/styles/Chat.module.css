@@ -84,11 +84,11 @@
 @media (max-width: 900px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
   .rail { display: none; }
-  .histBtn { display: inline-flex; }
 }
 .histBtn { position: relative; display: none; align-items: center; justify-content: center; width: 36px; height: 36px; flex-shrink: 0; border: 1px solid var(--border2); border-radius: 10px; background: var(--card); color: var(--t2); cursor: pointer; }
 .histBtn .unreadDot { position: absolute; top: 6px; right: 6px; }
 .railScrim { display: none; }
+@media (max-width: 900px) { .histBtn { display: inline-flex; } }
 .svgScroll { overflow-x: auto; max-width: 100%; }
 
 /* ── agent report: headline, visuals, action plan ── */
@@ -352,7 +352,9 @@
   .thread { padding-top: 11px; padding-bottom: 11px; }
   .threadDel { display: flex; padding: 8px; }
   .head { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
-  .headTitle { font-size: 15px; min-width: 0; }
+  .headTitle { display: none; }
+  .histBtn ~ .ctxBtn { margin-left: auto; }
+  .chips .chip:nth-child(n+5) { display: none; }
   .ctxBtn { padding: 8px 10px; }
   .headAcct { order: 5; flex-basis: 100%; width: 100%; max-width: 100%; }
   .scroll { padding: 14px 12px; gap: 14px; }
