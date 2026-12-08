@@ -1,7 +1,8 @@
 import { readPage } from "./pageReader";
 import { capturePage } from "./screenshot";
 import { reviewScreens } from "./vision";
-import { saveImage } from "./chatDb";
+import { saveFact, saveImage } from "./chatDb";
+import { FACT_KEYS, FACT_KEY_IDS, cleanFactValue } from "./accountContext";
 import { extractLandingPageLabel, fetchAdDetails, fetchPostLandingUrls } from "../adCreativeDetails";
 import { BENCH, STAGES, barList, dataTable, driverBridge, fmt, kpiCompare, statusOf, trend } from "./visuals";
 import { graphGet, graphGetAllPages, graphGetInsights } from "../facebookGraph";
@@ -169,6 +170,23 @@ export const TOOL_DEFS = [
   {
     type: "function",
     function: {
+      name: "remember_fact",
+      description: "Save one business fact the PERSON told you in this conversation to the account's shared context, so no teammate is asked again (website address, what they sell, main market, target ROAS, offers and pricing, shipping/COD, a change made to the site with its date, a competitor). Pass `evidence`: the person's own words, copied exactly from their message. Never save a guess, something you only inferred from data, or personal details. Call it right after the person gives the fact.",
+      parameters: {
+        type: "object",
+        properties: {
+          key: { type: "string", enum: FACT_KEY_IDS, description: FACT_KEY_IDS.map((k) => `${k} = ${FACT_KEYS[k].label}`).join("; ") },
+          value: { type: "string", description: "The fact, short and plain. For website: the address." },
+          event_date: { type: "string", description: "YYYY-MM-DD, only for site_change (when it happened)." },
+          evidence: { type: "string", description: "The person's exact words that state this fact." },
+        },
+        required: ["key", "value", "evidence"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "get_landing_pages",
       description: "The pages this account's ads actually send traffic to (the store's landing, collection and product pages), grouped by URL with spend, purchases and ROAS for the period, best spend first. Use it to find the website to review when the person asks about their website, a page, CRO or conversion and has not given a URL. Never guess a web address: take it from here.",
       parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 30." }, top_n: { type: "integer", description: "Pages to return, max 15. Default 8." } } },
@@ -309,6 +327,17 @@ export async function runTool(name, args, ctx) {
     const events = (json.data || []).slice(0, Math.min(Number(a.limit) || 40, 60)).map((e) => ({ when: String(e.event_time || "").slice(0, 16).replace("T", " "), who: e.actor_name, what: e.translated_event_type || e.event_type, on: `${e.object_type || ""} ${e.object_name || e.object_id || ""}`.trim(), detail: describeChangeDetail(typeof e.extra_data === "string" ? safeJson(e.extra_data) : e.extra_data)?.text || undefined }));
     const id = addVisual(ctx, dataTable(`Changes in the last ${days} days`, [{ key: "when", label: "When" }, { key: "who", label: "Who" }, { key: "what", label: "What" }, { key: "on", label: "On" }, { key: "detail", label: "Detail" }], events.map((e) => ({ ...e, detail: e.detail || "" })).slice(0, 25)), "Timeline table of account changes");
     return { days, total_events_in_window: (json.data || []).length, shown: events.length, events, visuals: takeListed(ctx), visual_ids: [id] };
+  }
+  if (name === "remember_fact") {
+    const c = cleanFactValue(a.key, a.value);
+    if (!c.ok) throw new Error(c.error);
+    const said = String(ctx.userText || "").toLowerCase().replace(/\s+/g, " ");
+    const quote = String(a.evidence || "").toLowerCase().replace(/\s+/g, " ").trim();
+    if (quote.length < 3 || !said.includes(quote)) throw new Error("Not saved: `evidence` must be the person's own words, copied exactly from their messages. Ask them, then save what they say.");
+    if (a.key === "website" && !ctx.allowedHosts?.has(hostOf(c.value))) throw new Error("Not saved: that address was not given by the person.");
+    const fact = await saveFact(ctx.accountId, ctx.email, { key: a.key, value: c.value, eventDate: a.event_date });
+    if (a.key === "website") (ctx.allowedHosts ||= new Set()).add(hostOf(c.value));
+    return { saved: true, key: a.key, value: fact.value, note: "Shared with everyone who uses this ad account." };
   }
   if (name === "get_landing_pages") {
     const period = periodOf({ last_n_days: a.last_n_days || 30 }, ctx.today, "a");
