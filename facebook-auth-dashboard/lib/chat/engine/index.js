@@ -18,6 +18,8 @@ import { write } from "./writer";
 
 const INTENT_LABEL = { site_audit: "a website audit", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
 
+const REWRITE_ON = new Set(["site_audit", "explore", "performance_lookup", "breakdown_analysis", "segment_trend", "funnel_diagnosis", "creative_review"]);
+
 const DEFAULT_FOLLOWUPS = {
   site_audit: ["Which of these changes should I test first?", "How does the cart page compare?", "What is my mobile checkout rate?"],
   delivery_check: ["Which campaigns have the highest frequency now?", "Did this change ROAS or cost per purchase?", "Which ads are tiring?"],
@@ -137,8 +139,12 @@ export async function runChatTurn(params) {
       const verdict = parseJson(textOf(json.choices?.[0]?.message));
       if (verdict && verdict.addresses === false) {
         checks.push({ check: "relevance", reason: String(verdict.reason || "").slice(0, 160) });
-        const w2 = await writeOnce(String(verdict.reason || "it did not address the question"));
-        if (w2.text) answer = w2.text;
+        // A rewrite doubles the time of the answer, so only the kinds of question where a wrong angle is likely get one. For comparison questions the
+        // headline card is already checked in code (the question contract), which is what the relevance check was guarding.
+        if (REWRITE_ON.has(u.intent)) {
+          const w2 = await writeOnce(String(verdict.reason || "it did not address the question"));
+          if (w2.text) answer = w2.text;
+        }
       }
     } catch (e) { if (e instanceof Cancelled) throw e; }
   }
@@ -194,5 +200,5 @@ export async function runChatTurn(params) {
     if (report.followups.length < 2) report.followups = DEFAULT_FOLLOWUPS[u.intent] || DEFAULT_FOLLOWUPS.explore;
   }
   const memo = [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", ctx.reviewed?.length ? `pages reviewed with screenshots: ${[...new Set(ctx.reviewed)].join(", ")}` : "", run.notes.find((n) => n.startsWith("Website under review")) || "", savedNow.length ? `saved to the account context: ${savedNow.join("; ")}` : ""].filter(Boolean).join(" | ");
-  return { memo, answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
+  return { memo, answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
 }
