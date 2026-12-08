@@ -8,6 +8,8 @@ import { runChecks } from "@/lib/chat/checks";
 import { getTrace, listTraces } from "@/lib/chat/traces";
 import { replayCapture } from "@/lib/chat/replay";
 import { SPECS } from "@/lib/chat/skillspec";
+import { skillMatches } from "@/lib/chat/engine/matchers";
+import { periodFromText, datesFromText } from "@/lib/chat/engine/guards";
 
 // GET -> runs the understanding step over the fixed question set and reports what it got wrong. Owner only (CHAT_EVAL_EMAILS, default
 // the project owner). No workflows run and no account data is read: it costs a fraction of a cent.
@@ -21,6 +23,8 @@ export default async function handler(req, res) {
   // ?traces=1 lists recorded answers; ?trace=<id> exports one (the capture to save as a golden fixture); ?trace=<id>&replay=1 re-runs today's display code over it
   // ?skills=1: the declarative skills (what each is for, its plan, rules and example questions) without their writer briefs
   if (req.query.skills) return res.status(200).json({ skills: SPECS.map(({ answer, ...rest }) => ({ ...rest, answer: { widgets: answer.widgets, followups: answer.followups } })) });
+  // ?route=<question>: which wording-based skills claim it, and the period it reads (no model, no Meta)
+  if (req.query.route) { const q = String(req.query.route).slice(0, 400); const today = new Date().toISOString().slice(0, 10); return res.status(200).json({ question: q, skills: skillMatches(q, today).map((m) => m.id), period_days: periodFromText(q, today), dates: datesFromText(q, today) }); }
   if (req.query.traces) return res.status(200).json({ traces: await listTraces(Math.min(Number(req.query.limit) || 40, 100)) });
   if (req.query.trace) {
     const t = await getTrace(String(req.query.trace));

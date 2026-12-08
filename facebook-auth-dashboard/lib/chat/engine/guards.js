@@ -13,7 +13,7 @@ export function createdIn(items, since, until) {
 }
 
 // ── follow-ups that point at what the last answer showed ("which campaigns are these five ad sets in?") ──
-export const REFERS_BACK = /\b(these|those|them|the same (ones?|five|three|four|ad sets?|campaigns?|ads?)|the (above|previous (answer|list|ones?|results?|campaigns?|ad ?sets?|ads)|top (\d+|five|three|four|ten))|each of (them|these|those)|(first|second|third|top|last) one|that (ad set|campaign|ad)|this (ad set|campaign|ad))\b/i;
+export const REFERS_BACK = /\b(these|those|them|they|their|the same (ones?|five|three|four|ad sets?|campaigns?|ads?)|the (above|previous (answer|list|ones?|results?|campaigns?|ad ?sets?|ads)|top (\d+|five|three|four|ten))|each of (them|these|those)|(first|second|third|top|last) one|that (ad set|campaign|ad)|this (ad set|campaign|ad))\b/i;
 const NOT_ENTITY = /\b(these|those)\s+(numbers|figures|metrics|results|stats|statistics|data|terms|words|things|changes|days|weeks)\b/i;
 /** An unmistakable pointer at the last answer's list ("these five ad sets", "the first one"): with no list to point at, ask instead of guessing. */
 export const strongRefersBack = (q) => /\b(these|those|the same)\s+(\w+\s+)?(ad ?sets?|campaigns?|ads|ones)\b|\bthe (first|second|third|top) one\b/i.test(String(q || ""));
@@ -168,10 +168,13 @@ export function claimsFromText(question) {
 // ── the period a question STATES in its own words (the model's slot is not trusted for the data skills: "3 NOV" once became "1 day") ──
 const WORD_NUM = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, ten: 10, fourteen: 14, thirty: 30 };
 /** Days a question names ("last 7 days", "past two weeks", "last week", "last month", "yesterday"), or null. */
-export function periodFromText(question) {
+export function periodFromText(question, today = null) {
   const q = String(question || "");
   const m = q.match(/\b(?:last|past|previous)\s+(\d+|a|one|two|three|four|five|six|seven|ten|fourteen|thirty)\s+(day|week|month)s?\b/i);
   if (m) { const n = /^\d+$/.test(m[1]) ? Number(m[1]) : WORD_NUM[m[1].toLowerCase()]; return Math.min(n * { day: 1, week: 7, month: 30 }[m[2].toLowerCase()], 90); }
+  if (/\b(?:last|past|previous) fortnight\b|\bpast two weeks\b/i.test(q)) return 14;
+  if (/\b(?:last|past|previous) quarter\b/i.test(q)) return 90;
+  if (today && /\bthis month\b|\bmonth (so far|to date)\b|\bmtd\b/i.test(q)) { const d = Number(String(today).slice(8, 10)) - 1; return Math.max(d, 1); }
   if (/\b(?:last|past|previous) week\b/i.test(q)) return 7;
   if (/\b(?:last|past|previous) month\b/i.test(q)) return 30;
   if (/\byesterday\b/i.test(q)) return 1;
@@ -187,7 +190,7 @@ export function datesFromText(question, today) {
   const q = String(question || "");
   const year = Number(String(today || "").slice(0, 4)) || new Date().getUTCFullYear();
   const mon = "(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*";
-  let m = q.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:-|–|—|to|until|till|through)\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s+${mon}\\.?(?:,?\\s+(\\d{4}))?`, "i"));
+  let m = q.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:-|–|—|to|until|till|through|and)\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s+${mon}\\.?(?:,?\\s+(\\d{4}))?`, "i"));
   if (m) { const mm = monthOf(m[3]); const y = Number(m[4]) || year; return valid(iso(y, mm, m[1]), iso(y, mm, m[2])); }
   m = q.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${mon}\\.?(?:,?\\s+(\\d{4}))?\\s*(?:-|–|—|to|until|till|through)\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s+${mon}\\.?(?:,?\\s+(\\d{4}))?`, "i"));
   if (m) { const y2 = Number(m[6]) || year; const y1 = Number(m[3]) || y2; return valid(iso(y1, monthOf(m[2]), m[1]), iso(y2, monthOf(m[5]), m[4])); }
@@ -197,7 +200,7 @@ const valid = (a, b) => (/^\d{4}-\d{2}-\d{2}$/.test(a) && /^\d{4}-\d{2}-\d{2}$/.
 
 export const ACCOUNT_WORDS = /\b(account[- ]level|whole account|entire account|overall|blended|in total|total|across (the|my|our) account|for (the|my|our) account|my account|the account)\b/i;
 const SCALAR_LEAD = /^\s*(what|how much|how many|show me|tell me|give me|what's|whats)\b/i;
-const NOT_SCALAR = /\b(campaigns?|ad ?sets?|ads|creatives?|top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country|hour|day|week|month)|iphone|android|ipad|desktop|mobile|trend|week by week|over time|why|should|compare|vs|versus|mean|means|meaning|explain|definition|stand for|how (do|does|to|should)|which|who|when)\b/i;
+const NOT_SCALAR = /\b(campaigns?|ad ?sets?|ads|creatives?|top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country|hour|day|week|month)|iphone|android|ipad|desktop|mobile|trend|week by week|over time|why|should|compare|vs|versus|mean|means|meaning|explain|definition|stand for|how (do|does|to|should)|which|who|when|good|bad|benchmarks?|normal|typical|healthy|industry|ideal|acceptable|target|pages?|website|site|urls?|links?)\b/i;
 /**
  * A question that wants the account's own number(s) for a period, with no ranking, cut, trend, reason or explanation in it.
  * -> { metrics: [ids], since, until, last_n_days } | null. since/until come from dates written in the question, last_n_days from its words.
@@ -205,7 +208,7 @@ const NOT_SCALAR = /\b(campaigns?|ad ?sets?|ads|creatives?|top|best|worst|rank\w
 export function accountScalarFrame(question, today, lastFrame = null) {
   const q = String(question || "");
   if (NOT_SCALAR.test(q) && !ACCOUNT_WORDS.test(q)) return null;
-  if (/\b(top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country)|iphone|android|ipad|desktop|mobile|trend|week by week|over time|why|should|mean|means|explain|definition|which|who|when)\b/i.test(q)) return null;
+  if (/\b(top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country)|iphone|android|ipad|desktop|mobile|trend|week by week|over time|why|should|mean|means|explain|definition|which|who|when|good|bad|benchmarks?|normal|typical|healthy|industry|ideal|acceptable|target|pages?|website|site|urls?|links?)\b/i.test(q)) return null;
   if (!ACCOUNT_WORDS.test(q) && !SCALAR_LEAD.test(q)) return null;
   let metrics = metricsAsked(q).filter((k) => STAT_SPEC[k] || k === "cart_to_purchase");
   // "and for the whole account?": the metric of the last question carries over
@@ -214,7 +217,7 @@ export function accountScalarFrame(question, today, lastFrame = null) {
   if (!metrics.length) return null;
   if (/\b(campaigns?|ad ?sets?|ads|creatives?)\b/i.test(q) && !ACCOUNT_WORDS.test(q)) return null;
   const d = datesFromText(q, today);
-  const words = d ? null : periodFromText(q);
+  const words = d ? null : periodFromText(q, today);
   const carry = !d && !words && continuesLast(q) ? lastFrame?.slots : null;
   return { metrics: metrics.slice(0, 4), since: d?.since || carry?.since || null, until: d?.until || carry?.until || null, last_n_days: d ? null : words || (carry && !carry.since ? carry.last_n_days || null : null) };
 }
@@ -314,7 +317,7 @@ export function periodArgs(slots, dflt = 7) {
 }
 
 // ── "Where do my ads land?": the pages (URLs) the ads send people to, not the placements they show in ──
-const LAND_RE = /\bland(s|ed|ing)?\b|\burls?\b|\blanding ?pages?\b|\bdestination (urls?|pages?)\b|\b(send|sends|sending|drive|drives|driving|take|takes|taking|lead|leads|leading) (people|traffic|visitors|clicks|users|them) to\b|\bwhich (pages?|urls?|links?) (do |does )?(my |the )?ads\b|\bwhere (do|does) (my |the )?(most |top )?(ads?|campaigns?) (go|lead|point|link|send)\b/i;
+const LAND_RE = /\bland(s|ed|ing)?\b|\burls?\b|\b(point|points|pointing|link|links|linking|linked) to\b|\bwhere (does|do) (most of )?(my |the )?(ad |ads )?traffic (go|land|end)\b|\b(collection|product|home) ?pages?\b[^.?!]{0,40}\b(ads?|spend)\b|\b(ads?|spend)\b[^.?!]{0,40}\b(collection|product|home) ?pages?\b|\bwhich (links|pages)\b[^.?!]{0,30}\bads?\b|\blanding ?pages?\b|\bdestination (urls?|pages?)\b|\b(send|sends|sending|drive|drives|driving|take|takes|taking|lead|leads|leading) (people|traffic|visitors|clicks|users|them) to\b|\bwhich (pages?|urls?|links?) (do |does )?(my |the )?ads\b|\bwhere (do|does) (my |the )?(most |top )?(ads?|campaigns?) (go|lead|point|link|send)\b/i;
 const PLACEMENT_RE = /\b(placements?|reels|stories|feed|instagram|facebook|whatsapp|audience network|threads|messenger|show up|shown|appear|served)\b/i;
 /**
  * A question about the PAGES the ads send traffic to. null for placement questions ("where do my ads show"), website audits and explanations.
@@ -324,11 +327,11 @@ export function landingFrameFromText(question, today) {
   const q = String(question || "");
   if (!LAND_RE.test(q)) return null;
   if (!/\b(ads?|campaigns?|creatives?|traffic)\b/i.test(q) && !/\blanding ?pages?\b|\burls?\b|\bdestination\b/i.test(q)) return null;
-  if (/\b(why|should|mean|means|explain|audit|review|improve|optimi[sz]e|fix|redesign)\b/i.test(q)) return null;
+  if (/\b(why|should|mean|means|explain|audit|review|improve|optimi[sz]e|fix|redesign|practices?|tips?|guide|how to|checklist|ideas?|examples? of|conversion rate|bounce|page speed|load(ing)? time|speed)\b/i.test(q)) return null;
   if (PLACEMENT_RE.test(q) && !/\blanding ?pages?\b|\burls?\b|\bdestination\b/i.test(q)) return null;
   const orderBy = /\b(most ads|number of ads|how many ads|most of my ads|majority of (my )?ads|most campaigns)\b/i.test(q) ? "ads" : /\b(roas|return on|best (return|converting)|convert(s|ing)? (best|most))\b/i.test(q) ? "roas" : /\b(purchases?|sales|orders)\b/i.test(q) ? "purchases" : "spend";
   const d = datesFromText(q, today);
-  return { orderBy, since: d?.since || null, until: d?.until || null, last_n_days: d ? null : periodFromText(q) };
+  return { orderBy, since: d?.since || null, until: d?.until || null, last_n_days: d ? null : periodFromText(q, today) };
 }
 
 // ── context: does this question CONTINUE the last topic or SWITCH to another? Earlier context is carried only into a continuation. ──
