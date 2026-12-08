@@ -62,15 +62,24 @@ async function fetchGet<T>(action: string, params: Record<string, string | undef
 // Uploads and text writing change none of the lists, so they must not throw away lists loaded ahead of time (the ad set picker).
 const KEEPS_LISTS = new Set(['upload-image', 'upload-image-raw', 'upload-video', 'upload-video-chunk', 'ai-copy', 'ai-translate', 'discard-video-file']);
 
+// The ad form carries each image's on-screen preview as a data: URL (and a video's local blob: link). Only the browser uses them; Meta gets the
+// image hash / video id. Sent to the server they can add up past Vercel's 4.5 MB request limit (413 FUNCTION_PAYLOAD_TOO_LARGE), so a launch
+// leaves them out.
+const SCREEN_ONLY = /^(data:|blob:)/;
+function withoutPreviews(body: unknown): unknown {
+  return JSON.parse(JSON.stringify(body, (_k, v) => (typeof v === 'string' && v.length > 200 && SCREEN_ONLY.test(v) ? '' : v)));
+}
+
 export async function apiPost<T>(action: string, body: unknown): Promise<T> {
   const started = Date.now();
+  const payload = action === 'launch' ? withoutPreviews(body) : body;
   try {
     const res = await fetch(`/api/launch-ad/meta/${action}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify(payload),
     });
-    return await handle<T>(res, { method: 'POST', action, input: body, started });
+    return await handle<T>(res, { method: 'POST', action, input: payload, started });
   } finally {
     if (!KEEPS_LISTS.has(action)) clearApiGetCache(); // a write may add campaigns / ad sets / audiences the lists should now show
   }
