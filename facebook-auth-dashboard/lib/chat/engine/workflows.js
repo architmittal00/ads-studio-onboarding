@@ -1,5 +1,6 @@
 import { addVisual, hostOf, runTool } from "../tools";
 import { GRID_METRICS } from "../metrics";
+import { factsForDecision, factsForRanking } from "./facts";
 import { DECISION_RULES, decideEntity, premiseCheck } from "./analyzers";
 import { dataTable, fmt } from "../visuals";
 import { fatigueMeters, scorecard, whatIfSlider } from "../widgets";
@@ -209,6 +210,7 @@ async function entityDecision(run, { emit }) {
   const decision = curRow ? decideEntity(curRow, prevRow, account) : { verdict: "not_enough_data", reasons: ["it had no delivery in the period"], volume_ok: false };
   run.computed.entity = { level: e.level, id: e.id, name: e.name, status: e.status, ...(e.campaign ? { campaign: e.campaign } : {}), ...(e.adset ? { ad_set: e.adset } : {}) };
   run.computed.decision = { ...decision, claims_checked: premiseCheck(run.slots.claims || [], curRow, prevRow, daily), period_now: now, period_before: before, now: pick(curRow), before: pick(prevRow), account: account ? { roas: account.roas, cost_per_purchase: account.cost_per_purchase, frequency: account.frequency, ctr: account.ctr } : null, rules: { min_purchases: DECISION_RULES.minPurchases, scale_step_pct: DECISION_RULES.scaleStepPct, review_after_hours: DECISION_RULES.reviewAfterHours } };
+  run.facts = factsForDecision(run.computed.decision, run.ctx.currency);
   if (!curRow) run.gaps.push(`${e.name} had no delivery in the last ${n} days.`);
   run.notes.push(`The question is about ONE item: ${e.name} (${{ campaign: "campaign", adset: "ad set", ad: "ad" }[e.level]}). Answer the decision about it first, then whether each claim the person made holds (computed.decision.claims_checked, with numbers). Do not discuss other campaigns, ad sets or ads, and do not use account-level numbers as if they were this item's.`);
   emit(3);
@@ -223,6 +225,7 @@ async function rankedScope(run, { emit }) {
   emit(0); emit(1);
   local(run, "Reading the ranking against the whole scope");
   run.computed.scope = { level: scope.level, id: scope.id, name: scope.name };
+  if (r) run.facts = factsForRanking(r, run.ctx.currency);
   if (r) run.computed.ranking = { level: rank.level, metric: rank.metric, order: rank.order, baseline_for_whole_scope: r.baseline, volume_rule: r.floor, items_in_scope: r.rows_in_scope, items_left_out_for_low_volume: r.left_out_small, period: r.period };
   run.notes.push(`The question is about the ${{ ad: "ads", adset: "ad sets", campaign: "campaigns" }[rank.level]} INSIDE ${scope.name} (a ${scope.level === "adset" ? "ad set" : scope.level}), ranked by ${rank.metric.replace(/_/g, " ")} (${rank.order === "asc" ? "lowest first" : "highest first"}). The ranked list and its numbers are in the data (ranked, with the whole-scope baseline). Do NOT write a table: the table and chart are drawn from the data. Name the first few items with their value against the baseline, say which rule left small items out, and never describe anything outside this scope.`);
   emit(2);

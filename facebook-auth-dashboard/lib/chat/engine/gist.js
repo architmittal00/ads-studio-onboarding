@@ -30,7 +30,20 @@ const PICKS = {
   explore: ["heatmap", "creatives", "kpis", "trend", "movers", "bars", "table"],
 };
 
-export function pickVisuals(intent, visuals) {
+// Supporting charts that are about OTHER metrics than the ones the question asks for are noise (a fatigue meter under a cart-to-purchase question).
+const SUPPORTING = new Set(["fatigue", "creatives", "movers", "quadrant", "kpis"]);
+/** The metrics a chart is about, read from its title, column and series labels with the same words that read a question. */
+export function visualMetrics(v) {
+  const text = [v.title, v.metric, ...(v.columns || []).map((c) => c.label), ...(v.series || []).map((x) => x.name)].filter(Boolean).join(" | ");
+  return new Set(metricsAsked(text));
+}
+function relevant(v, asked) {
+  if (!asked.length || !SUPPORTING.has(v.type) || v.must) return true;
+  const have = visualMetrics(v);
+  return !have.size || asked.some((k) => have.has(k));
+}
+
+export function pickVisuals(intent, visuals, asked = []) {
   const want = PICKS[intent] || ["kpis", "bars", "table"];
   const out = [];
   for (const type of want) {
@@ -41,7 +54,11 @@ export function pickVisuals(intent, visuals) {
     else out.push(found[0]);
   }
   for (const v of visuals) if ((v.type === "screenshots" || v.must) && !out.includes(v)) out.push(v);
-  return out.slice(0, 4);
+  const kept = out.filter((v) => relevant(v, asked));
+  if (kept.length) return kept.slice(0, 4);
+  // every picked chart was about other metrics: show a chart that IS about the metric asked, if the answer has one
+  const about = visuals.filter((v) => !SUPPORTING.has(v.type) && asked.some((k) => visualMetrics(v).has(k)));
+  return (about.length ? about : out).slice(0, 4);
 }
 
 function statFor(intent, run, cur) {
@@ -160,6 +177,6 @@ export function buildGist({ intent, headline, run, visuals, account, currency })
     run.items.length ? { icon: "check", text: `${run.items.length} source${run.items.length === 1 ? "" : "s"} checked` } : null,
     ...run.gaps.slice(0, 2).map((g) => ({ icon: "gap", text: /^Headline check:/.test(g) ? short(String(g).replace(/^Headline check:\s*/, ""), 90) : `Could not check: ${short(String(g).replace(/^[^:]*:\s*/, ""), 60)}` })),
   ].filter(Boolean);
-  const items = pickVisuals(intent, visuals);
+  const items = pickVisuals(intent, visuals, metricsAsked(run.question));
   return { verdict: { headline, stat: stats.main, small: stats.small, confidence: { level, notes: run.gaps.slice(0, 3) }, chips }, items };
 }

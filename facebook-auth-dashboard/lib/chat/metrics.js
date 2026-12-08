@@ -4,7 +4,7 @@
 // Flags: lookup (ranking by it), breakdown, trend, grid (heatmap / grid), why (a "why did it change" metric), delivery (impressions family), stat (can be a headline card number).
 
 // Carts that never became purchases: the question is about a RATE of cohorts, not the count of carts.
-export const CART_LEAK_RE = /add(s|ed|ing)?[- ]to[- ]cart[^.?!]{0,60}\b(not|without|but|never|don['’]?t|doesn['’]?t|fail(s|ed)?|no)\b[^.?!]{0,30}\b(buy\w*|bought|purchas\w*|convert\w*|check ?out)\b|cart[- ]?abandon\w*|abandon\w*[- ]carts?|\batc\b[^.?!]{0,12}\b(to|→|->|vs|versus)\b[^.?!]{0,12}\b(purchase|conversion|buy)|cart[- ]to[- ]purchase|carts?\b[^.?!]{0,25}\b(don['’]?t|do not|never|not)\b[^.?!]{0,15}\b(convert|buy|purchase)/i;
+export const CART_LEAK_RE = /add(s|ed|ing)?[- ]to[- ]cart[^.?!]{0,60}\b(not|without|but|never|don['’]?t|doesn['’]?t|fail(s|ed)?|no)\b[^.?!]{0,30}\b(buy\w*|bought|purchas\w*|convert\w*|check ?out)\b|cart[- ]?abandon\w*|abandon\w*[- ]carts?|\batc\b[^.?!]{0,12}\b(to|→|->|vs|versus)\b[^.?!]{0,12}\b(purchase|conversion|buy)|cart[- ]to[- ]purchase|cart ?(?:→|->) ?purchase|carts? (?:turn|convert)\w* (?:in)?to purchases?|carts?\b[^.?!]{0,25}\b(don['’]?t|do not|never|not)\b[^.?!]{0,15}\b(convert|buy|purchase)/i;
 
 // The ORDER matters only for ties when a question names two metrics at the same place.
 export const METRICS = [
