@@ -5,6 +5,7 @@ import { saveFact, saveImage } from "./chatDb";
 import { DIMENSIONS, INCREMENTS, LEVELS, METRIC_HELP, runQuery, validateSpec } from "./query";
 import { FACT_KEYS, FACT_KEY_IDS, cleanFactValue } from "./accountContext";
 import { extractLandingPageLabel, fetchAdDetails, fetchPostLandingUrls } from "../adCreativeDetails";
+import { WEEKDAYS, creativeGrid, heatmap, weekdayOf } from "./widgets";
 import { BENCH, STAGES, barList, dataTable, detectBreak, driverBridge, fmt, kpiCompare, movers, quadrant, segmentCards, statusOf, trend } from "./visuals";
 import { graphGet, graphGetAllPages, graphGetInsights } from "../facebookGraph";
 import { fetchActivities } from "../activityLog";
@@ -284,7 +285,21 @@ export const TOOL_DEFS = [
   },
 ];
 
+// Tools whose charts can be re-run for another period right on the chart (no model call): the page posts the tool name and its
+// arguments back to /api/chat/widget with a new number of days.
+export const REFRESHABLE = new Set(["get_performance", "get_breakdown", "compare_periods", "get_funnel", "get_heatmap", "get_creatives"]);
 export async function runTool(name, args, ctx) {
+  const before = ctx.visuals.length;
+  const out = await runToolInner(name, args, ctx);
+  if (REFRESHABLE.has(name)) {
+    const { since, until, ...keep } = args || {};
+    const seen = {};
+    for (const v of ctx.visuals.slice(before)) { const n = seen[v.type] = (seen[v.type] ?? -1) + 1; v.refresh = { tool: name, args: keep, pick: { type: v.type, n }, days: since && until ? null : Math.min(Math.max(Number(args?.last_n_days) || (name === "get_funnel" || name === "get_creatives" ? 14 : name === "get_heatmap" ? 28 : 7), 1), 90) }; }
+  }
+  return out;
+}
+
+async function runToolInner(name, args, ctx) {
   const a = args || {};
   if (name === "get_performance") {
     const level = ["account", "campaign", "adset", "ad"].includes(a.level) ? a.level : "campaign";
@@ -517,6 +532,61 @@ export async function runTool(name, args, ctx) {
     const v = validateSpec(a, ctx.today);
     if (!v.ok) throw new Error(`Invalid query: ${v.errors.join("; ")}`);
     return runQuery(v.spec, { ...ctx, addVisual: (vis, what) => addVisual(ctx, vis, what), takeListed: () => takeListed(ctx) });
+  }
+  if (name === "get_heatmap") {
+    const kind = ["hour_weekday", "age_gender", "weekday_week"].includes(a.kind) ? a.kind : "hour_weekday";
+    const metric = ["purchases", "roas", "ctr", "cpm", "cost_per_purchase", "spend"].includes(a.metric) ? a.metric : (kind === "age_gender" ? "roas" : "purchases");
+    const days = Math.min(Math.max(Number(a.last_n_days) || (kind === "age_gender" ? 14 : 28), 7), 90);
+    const period = periodOf({ last_n_days: days, since: a.since, until: a.until }, ctx.today, "a");
+    const group = kind === "age_gender" ? "age_gender" : kind === "hour_weekday" ? "hourly_advertiser_tz" : "none";
+    const raws = await insightRows(ctx, "account", period, { breakdown: group, keys: [...new Set([metric, "impressions", "spend", "revenue", "purchases"])], daily: kind !== "age_gender" });
+    const agg = (list) => { const m = aggregateRowMetrics(list.map((row) => ({ row, customEvents: [] })), [metric, "impressions"], []); return { v: Number.isFinite(Number(m[metric])) ? Number(m[metric]) : null, n: Number(m.impressions) || 0 }; };
+    const bucket = new Map();
+    let rows; let cols; let rowOf; let colOf; let rowTitle; let colTitle;
+    if (kind === "hour_weekday") {
+      rows = WEEKDAYS; cols = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, "0")); rowTitle = "Day"; colTitle = "Hour";
+      rowOf = (r) => weekdayOf(r.date_start); colOf = (r) => Number(String(r.hourly_stats_aggregated_by_advertiser_time_zone || "").slice(0, 2));
+    } else if (kind === "age_gender") {
+      const ages = [...new Set(raws.map((r) => r.age).filter(Boolean))].sort(); const genders = ["female", "male"];
+      rows = ages; cols = genders.map((g) => g[0].toUpperCase() + g.slice(1)); rowTitle = "Age"; colTitle = "Gender";
+      rowOf = (r) => ages.indexOf(r.age); colOf = (r) => genders.indexOf(String(r.gender || "").toLowerCase());
+    } else {
+      const monday = (iso) => addDays(iso, -weekdayOf(iso));
+      const starts = [...new Set(raws.map((r) => monday(r.date_start)))].sort();
+      const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      rows = WEEKDAYS; cols = starts.map((d) => `${Number(d.slice(8))} ${MON[Number(d.slice(5, 7)) - 1]}`); rowTitle = "Day"; colTitle = "Week starting";
+      rowOf = (r) => weekdayOf(r.date_start); colOf = (r) => starts.indexOf(monday(r.date_start));
+    }
+    for (const r of raws) { const ri = rowOf(r); const ci = colOf(r); if (ri < 0 || ci < 0 || ri >= rows.length || ci >= cols.length) continue; const k = `${ri}|${ci}`; (bucket.get(k) || bucket.set(k, []).get(k)).push(r); }
+    const totalImpr = raws.reduce((t, r) => t + (Number(r.impressions) || 0), 0);
+    const floor = Math.max(300, totalImpr / (rows.length * cols.length) / 8);
+    const isCount = metric === "purchases" || metric === "spend";
+    const cells = [];
+    for (const [k, list] of bucket) { const [r, c] = k.split("|").map(Number); const { v, n } = agg(list); cells.push({ r, c, v: !isCount && n < floor ? null : v, n }); }
+    const kindFmt = { purchases: "num", spend: "money", roas: "x", ctr: "pct", cpm: "money", cost_per_purchase: "money" }[metric];
+    const label = { purchases: "Purchases", spend: "Spend", roas: "ROAS", ctr: "CTR", cpm: "CPM", cost_per_purchase: "Cost per purchase" }[metric];
+    const hm = heatmap(`${label} by ${kind === "hour_weekday" ? "day and hour" : kind === "age_gender" ? "age and gender" : "weekday and week"}, ${period.since} to ${period.until}`, { rows, cols, cells, metric: label, kind: kindFmt, lowerBetter: ["cpm", "cost_per_purchase"].includes(metric), currency: ctx.currency, rowTitle, colTitle, note: isCount ? `Totals per cell over ${days} days.` : `Cells with very little volume are left blank. Rates are recomputed from sums.` });
+    if (!hm) throw new Error("Not enough data in this period to fill a grid");
+    const id = addVisual(ctx, { ...hm, must: true }, `${label} heatmap (${rowTitle} by ${colTitle})`);
+    const ranked = hm.cells.filter((c) => c.v !== null).sort((x, y) => (hm.lowerBetter ? x.v - y.v : y.v - x.v));
+    const nm = (c) => `${rows[c.r]} / ${cols[c.c]}`;
+    return { period, kind, metric, best_cells: ranked.slice(0, 3).map((c) => ({ cell: nm(c), value: c.text })), worst_cells: ranked.slice(-3).reverse().map((c) => ({ cell: nm(c), value: c.text })), visuals: takeListed(ctx), visual_ids: [id] };
+  }
+  if (name === "get_creatives") {
+    const sortKey = ["spend", "roas", "purchases"].includes(a.sort_by) ? a.sort_by : "spend";
+    const period = periodOf({ last_n_days: a.last_n_days || 14, since: a.since, until: a.until }, ctx.today, "a");
+    const raws = await insightRows(ctx, "ad", period, { keys: ROW_KEYS });
+    const ads = raws.map((raw) => ({ id: raw.ad_id, name: raw.ad_name || raw.ad_id, m: deriveRowMetrics(raw, ROW_KEYS, []) })).filter((x) => x.id && Number(x.m.spend) > 0);
+    const totalSpend = ads.reduce((t, x) => t + Number(x.m.spend), 0);
+    const totalsAll = totalsOf(raws, ROW_KEYS);
+    const pool = sortKey === "spend" ? ads : ads.filter((x) => Number(x.m.spend) >= 0.01 * totalSpend);
+    const top = pool.sort((x, y) => (Number(y.m[sortKey]) || 0) - (Number(x.m[sortKey]) || 0)).slice(0, Math.min(Math.max(Number(a.top_n) || 8, 2), 12));
+    let details = {};
+    try { details = await fetchAdDetails(top.map((x) => x.id), ctx.token); } catch { /* the grid shows names and numbers without pictures */ }
+    const grid = creativeGrid(`Your ads, by ${sortKey}, ${period.since} to ${period.until}`, top.map((x) => ({ id: x.id, name: x.name, thumb: details[x.id]?.thumbnailUrl || null, type: details[x.id]?.creativeType || "", spend: Number(x.m.spend), roas: Number(x.m.roas), ctr: Number(x.m.ctr), purchases: Number(x.m.purchases) })), { avgRoas: Number(totalsAll.roas), currency: ctx.currency, note: "Strong = ROAS 30%+ above the account average with at least 5 purchases; Weak = under half the average. Pictures are the ad's own thumbnail." });
+    if (!grid) throw new Error("Fewer than two ads with spend in this period");
+    const id = addVisual(ctx, { ...grid, must: true }, "Grid of ad creatives with spend, ROAS, CTR and purchases");
+    return { period, sort_by: sortKey, account_roas: round(Number(totalsAll.roas)), ads: top.map((x) => ({ name: x.name, kind: details[x.id]?.creativeType || null, spend: round(Number(x.m.spend)), roas: round(Number(x.m.roas)), ctr: round(Number(x.m.ctr)), purchases: round(Number(x.m.purchases)) })), pictures_found: Object.values(details).filter((d) => d?.thumbnailUrl).length, visuals: takeListed(ctx), visual_ids: [id] };
   }
   if (name === "get_changes") {
     const days = Math.min(Math.max(Number(a.last_n_days) || 7, 1), 30);

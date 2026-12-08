@@ -345,3 +345,51 @@ export async function deleteFact(accountId, id) {
   const rows = await sql`delete from chat_account_facts where id = ${id} and account_id = ${accountId} returning id`;
   return rows.length > 0;
 }
+
+// ── pinned board: widgets a person keeps (a snapshot of the chart as it was when pinned), per person and ad account ──
+let pinsReady = null;
+async function pinsSql() {
+  const sql = db();
+  if (!sql) return null;
+  pinsReady ||= sql`create table if not exists chat_pins (
+    id bigserial primary key,
+    google_email text not null,
+    account_id text not null,
+    source_key text not null,
+    title text not null,
+    visual jsonb not null,
+    created_at timestamptz not null default now(),
+    unique (google_email, account_id, source_key)
+  )`.catch((err) => { pinsReady = null; throw err; });
+  await pinsReady;
+  return sql;
+}
+const MAX_PINS = 60;
+
+export async function listPins(email, accountId) {
+  const sql = await pinsSql();
+  if (!sql) return null;
+  const rows = accountId
+    ? await sql`select id, account_id, source_key, title, visual, created_at from chat_pins where google_email = ${email} and account_id = ${accountId} order by id desc limit 100`
+    : await sql`select id, account_id, source_key, title, visual, created_at from chat_pins where google_email = ${email} order by id desc limit 100`;
+  return rows.map((r) => ({ id: String(r.id), accountId: r.account_id, key: r.source_key, title: r.title, visual: r.visual, createdAt: r.created_at }));
+}
+
+export async function addPin(email, accountId, { key, title, visual }) {
+  const sql = await pinsSql();
+  if (!sql) return null;
+  const [{ n }] = await sql`select count(*)::int as n from chat_pins where google_email = ${email}`;
+  if (n >= MAX_PINS) throw new Error(`You can pin up to ${MAX_PINS} widgets: unpin some first`);
+  const [r] = await sql`insert into chat_pins (google_email, account_id, source_key, title, visual) values (${email}, ${accountId}, ${key}, ${title}, ${JSON.stringify(visual)}::jsonb)
+    on conflict (google_email, account_id, source_key) do update set visual = excluded.visual, title = excluded.title returning id, created_at`;
+  return { id: String(r.id), accountId, key, title, visual, createdAt: r.created_at };
+}
+
+export async function removePin(email, { id, key, accountId }) {
+  const sql = await pinsSql();
+  if (!sql) return false;
+  const rows = id
+    ? await sql`delete from chat_pins where google_email = ${email} and id = ${Number(id)} returning id`
+    : await sql`delete from chat_pins where google_email = ${email} and account_id = ${accountId} and source_key = ${key} returning id`;
+  return rows.length > 0;
+}

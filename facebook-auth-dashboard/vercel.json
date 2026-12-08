@@ -87,6 +87,9 @@
     "pages/api/fb/rules/creative-pool.js": {
       "maxDuration": 120
     },
+    "pages/api/chat/widget.js": {
+      "maxDuration": 60
+    },
     "pages/api/chat/send.js": {
       "maxDuration": 240,
       "memory": 3008

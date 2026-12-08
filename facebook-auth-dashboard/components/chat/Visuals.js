@@ -1,4 +1,5 @@
-import { memo } from "react";
+import { memo, useState } from "react";
+import { Creatives, Fatigue, Heatmap, Scorecard, WhatIf } from "./MoreVisuals";
 import styles from "@/styles/Chat.module.css";
 
 // Renders the visuals the server builds from tool data (lib/chat/visuals.js). Plain SVG/HTML, tokens only, no chart library.
@@ -321,12 +322,45 @@ function Screenshots({ v }) {
   );
 }
 
-function Visual({ v, onAsk }) {
-  const body = v.type === "kpis" ? <Kpis v={v} /> : v.type === "bars" ? <Bars v={v} /> : v.type === "trend" ? <Trend v={v} /> : v.type === "funnel" ? <Funnel v={v} /> : v.type === "table" ? <Table v={v} /> : v.type === "screenshots" ? <Screenshots v={v} /> : v.type === "waterfall" ? <Waterfall v={v} /> : v.type === "quadrant" ? <Quadrant v={v} /> : v.type === "movers" ? <Movers v={v} /> : v.type === "cards" ? <Cards v={v} /> : null;
+const PERIODS = [7, 14, 30, 60];
+
+function Visual({ v: given, onAsk, onPin, pinned, accountId }) {
+  const [over, setOver] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const v = over || given;
+  async function switchTo(days) {
+    if (busy || !accountId || !given.refresh) return;
+    setBusy(true); setProblem("");
+    try {
+      const r = await fetch("/api/chat/widget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accountId, refresh: given.refresh, days }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.visual) throw new Error(j.error || "Could not refresh");
+      setOver({ ...j.visual, id: given.id });
+    } catch (e) { setProblem(String(e.message || "Could not refresh this chart")); }
+    setBusy(false);
+  }
+  const body = v.type === "kpis" ? <Kpis v={v} /> : v.type === "bars" ? <Bars v={v} /> : v.type === "trend" ? <Trend v={v} /> : v.type === "funnel" ? <Funnel v={v} /> : v.type === "table" ? <Table v={v} /> : v.type === "screenshots" ? <Screenshots v={v} /> : v.type === "waterfall" ? <Waterfall v={v} /> : v.type === "quadrant" ? <Quadrant v={v} /> : v.type === "movers" ? <Movers v={v} /> : v.type === "cards" ? <Cards v={v} /> : v.type === "heatmap" ? <Heatmap v={v} /> : v.type === "scorecard" ? <Scorecard v={v} /> : v.type === "fatigue" ? <Fatigue v={v} /> : v.type === "creatives" ? <Creatives v={v} /> : v.type === "whatif" ? <WhatIf v={v} /> : null;
   if (!body) return null;
+  const canPin = onPin && v.type !== "screenshots";
+  const canSwitch = accountId && given.refresh;
   return (
-    <figure className={styles.visual}>
-      <figcaption className={styles.visualTitle}>{v.title}{onAsk && <button type="button" className={styles.askBtn} onClick={() => onAsk(v.title)}>Ask about this</button>}{v.type === "kpis" && v.labels ? <span className={styles.visualSub}> · now = {v.labels[0]}</span> : null}</figcaption>
+    <figure className={`${styles.visual} ${busy ? styles.visualBusy : ""}`}>
+      <figcaption className={styles.visualTitle}>
+        <span className={styles.visualTitleText}>{v.title}</span>
+        {v.type === "kpis" && v.labels ? <span className={styles.visualSub}> · now = {v.labels[0]}</span> : null}
+        <span className={styles.visualActions}>
+          {onAsk && <button type="button" className={styles.askBtn} onClick={() => onAsk(v.title)}>Ask about this</button>}
+          {canPin && <button type="button" className={`${styles.askBtn} ${styles.pinBtn} ${pinned ? styles.pinOn : ""}`} aria-pressed={!!pinned} onClick={() => onPin(v)}>{pinned ? "Pinned" : "Pin"}</button>}
+        </span>
+      </figcaption>
+      {canSwitch && (
+        <div className={styles.periodRow} role="group" aria-label="Period">
+          {PERIODS.map((d) => <button key={d} type="button" disabled={busy} className={`${styles.periodChip} ${(over ? over.refresh?.days : given.refresh.days) === d ? styles.periodOn : ""}`} onClick={() => switchTo(d)}>{d}d</button>)}
+          {busy && <span className={styles.periodBusy}>Updating…</span>}
+          {problem && <span className={styles.periodErr}>{problem}</span>}
+        </div>
+      )}
       {body}
       {v.note && <p className={styles.visualNote}>{v.note}</p>}
     </figure>

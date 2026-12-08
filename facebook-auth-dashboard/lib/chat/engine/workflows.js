@@ -1,5 +1,6 @@
 import { addVisual, hostOf, runTool } from "../tools";
 import { dataTable } from "../visuals";
+import { fatigueMeters, scorecard, whatIfSlider } from "../widgets";
 import { Cancelled } from "../llm";
 import { describe } from "./describe";
 import { planQueries } from "./plan";
@@ -154,6 +155,13 @@ async function accountHealth(run, { emit }) {
     run.computed.waste_candidates = meaningful.filter((r) => (num(r.roas) <= 0.5 * avg || num(r.purchases) === 0) && num(r.spend) >= 3 * (avgCpa || 0)).map((r) => ({ name: r.name, roas: r.roas, spend: r.spend, purchases: r.purchases })).slice(0, 5);
   }
   emit(3);
+  // The scorecard and the fatigue meters are drawn from the numbers just fetched (nothing new is requested).
+  const got = (name, level) => run.results.find((r) => r.name === name && (!level || r.args.level === level))?.data;
+  const cmpC = got("compare_periods", "campaign"); const cmpAd = got("compare_periods", "ad"); const fun = got("get_funnel");
+  const meters = cmpAd?.biggest_movers ? fatigueMeters(cmpAd.biggest_movers, run.ctx.currency) : null;
+  if (meters) addVisual(run.ctx, meters, "Fatigue meters per ad");
+  const card = scorecard({ account: { roasNow: num(cmpC?.account_a?.roas), roasChangePct: cmpC?.account_pct_change_a_vs_b?.roas }, funnel: fun?.leaks_ranked_worst_first, campaigns: { rows, avgRoas: avg, spend }, ads: meters?.items?.map((i) => ({ spend: i.spend, signals: i.signals })) }, run.ctx.currency);
+  if (card) { addVisual(run.ctx, card, "Account scorecard"); run.computed.scorecard = { overall: card.overall, scores: card.items.map((i) => `${i.label} ${i.score} (${i.grade}): ${i.reason}`) }; }
 }
 
 // ── funnel ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -188,8 +196,11 @@ async function creative(run, { emit }) {
   const [cmp] = await Promise.all([
     call(run, "Ads, now vs before", "compare_periods", { level: "ad", ...p.cmp, top_n: 15 }),
     call(run, "Best ads by ROAS", "get_performance", { level: "ad", ...a, sort_by: "roas", top_n: 12 }),
+    call(run, "Your ads with their pictures", "get_creatives", { ...a, sort_by: "spend", top_n: 8 }),
   ]);
   emit(0); emit(1);
+  const meters = cmp?.biggest_movers ? fatigueMeters(cmp.biggest_movers, run.ctx.currency) : null;
+  if (meters) addVisual(run.ctx, meters, "Fatigue meters per ad");
   local(run, "Flagging fatigue (frequency, CTR and CPM, at least two signals)");
   const movers = cmp?.biggest_movers || [];
   const total = movers.reduce((s, m) => s + num(m.spend_a), 0);
@@ -234,6 +245,8 @@ async function breakdownAnalysis(run, { emit }) {
   const dims = run.slots.dimensions?.length ? run.slots.dimensions : ["device"];
   emit(0);
   const results = await Promise.all(dims.map((d) => call(run, `Cut by ${d}`, "get_breakdown", { dimension: d, compare: run.slots.compare !== false, ...a })));
+  const grid = dims.some((d) => d === "age" || d === "gender") ? await call(run, "Age by gender grid", "get_heatmap", { kind: "age_gender", metric: ["ctr", "roas", "cpm", "cost_per_purchase"].includes(run.slots.metric) ? run.slots.metric : "ctr", ...a }) : null;
+  if (grid) run.computed.age_gender_grid = { best: grid.best_cells, worst: grid.worst_cells };
   emit(1); emit(2);
   local(run, "Finding whether the change sits in one segment or is spread");
   results.forEach((r, i) => {
@@ -300,6 +313,7 @@ async function whatIf(run, { emit }) {
     purchases_lost_at_source: from.cpa ? Math.round(moved / from.cpa) : null, purchases_gained_at_target_current_cpa: to.cpa ? Math.round(moved / to.cpa) : null,
   };
   addVisual(run.ctx, dataTable(`Moving ${Math.round(moved).toLocaleString("en-IN")} from ${from.name} to ${to.name}`, [{ key: "case", label: "If the target…" }, { key: "gain", label: "Revenue gained", align: "right" }, { key: "lost", label: "Revenue lost at source", align: "right" }, { key: "net", label: "Net change", align: "right" }], retained.map((r) => ({ case: r.target_roas_retained_pct === 100 ? "keeps its current ROAS (best case)" : `loses ${100 - r.target_roas_retained_pct}% of its ROAS`, gain: Math.round(r.revenue_gained).toLocaleString("en-IN"), lost: Math.round(lost).toLocaleString("en-IN"), net: `${r.net_revenue_change >= 0 ? "+" : "−"}${Math.abs(r.net_revenue_change).toLocaleString("en-IN")}` })), "A calculation on last period's averages, not a forecast."), "Scenario table: revenue gained, lost and net under three cases");
+  addVisual(run.ctx, whatIfSlider(from, to, { days, currency: run.ctx.currency, pct: (moved / (from.spend || 1)) * 100 }), "Slider to try other amounts and other target returns");
   run.notes.push("This is a straight calculation on last period's averages, not a forecast: it assumes the target segment keeps its current ROAS at the higher spend. In practice returns usually fall as spend rises (audience saturation, a different auction), so present the 'keeps its ROAS' case as the upper bound and the lower cases as the realistic range. Say that a small step (10-20%) tested for several days is how to find out.");
   run.notes.push("All figures in the scenario object are computed from the numbers above; quote them exactly and do the arithmetic yourself only if asked.");
   emit(1);
@@ -323,7 +337,19 @@ async function analyze(run, { emit }) {
     return { fallback: true };
   }
   emit(0);
-  await Promise.all(plan.queries.map((q, i) => call(run, `Query ${i + 1}`, "query_insights", q)));
+  const GRID_METRIC = ["purchases", "roas", "ctr", "cpm", "cost_per_purchase", "spend"];
+  const gridFor = (q) => {
+    const m = (q.metrics || []).find((x) => GRID_METRIC.includes(x)) || (q.breakdown === "hour" ? "purchases" : "roas");
+    const n = Number(q.time?.last_n_days) || (q.time?.since && q.time?.until ? daysBetween(q.time.since, q.time.until) : 0);
+    return { metric: m, ...(n >= 7 ? { last_n_days: Math.min(Math.max(n, q.breakdown === "hour" ? 21 : 7), 90) } : {}) };
+  };
+  const hq = plan.queries.find((q) => q.breakdown === "hour" && (q.level || "account") === "account");
+  const aq = plan.queries.find((q) => q.breakdown === "age_gender" && (q.level || "account") === "account");
+  await Promise.all([
+    ...plan.queries.map((q, i) => call(run, `Query ${i + 1}`, "query_insights", q)),
+    ...(hq ? [call(run, "Day by hour grid", "get_heatmap", { kind: "hour_weekday", ...gridFor(hq) })] : []),
+    ...(aq ? [call(run, "Age by gender grid", "get_heatmap", { kind: "age_gender", ...gridFor(aq) })] : []),
+  ]);
   emit(1);
   run.notes.push("Say which level, filters, period and time step each result covers. Ratios in the results are recomputed from sums. Results with notes (rows left out, groups capped) must be mentioned if they affect the answer.");
 }
