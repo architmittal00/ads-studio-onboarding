@@ -57,6 +57,7 @@ export default async function handler(req, res) {
   const actionsLog = [];
   const track = (patch) => { patchRun(run.id, patch).catch(() => {}); };
   let finalStatus = "error";
+  let runClosed = false;
   try {
     const [recent, accountFacts] = await Promise.all([threadId ? recentTurns(thread.id) : { turns: [], pending: null }, listFacts(thread.accountId, email)]);
     const history = recent.turns;
@@ -91,7 +92,8 @@ export default async function handler(req, res) {
     const usedModel = out.stopped === "backup-model" ? FALLBACK_MODEL.id : CHAT_MODEL.id;
     const meta = { trace: out.trace, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, ms: out.ms, model: usedModel, stopped: out.stopped || undefined, failed: out.failed || undefined, debug: out.debug, blocks: out.blocks, followups: out.followups, skills: out.skills, refused: out.refused || undefined, memo: out.memo || undefined, intent: out.intent, pending: out.pending || undefined, entities: out.entities || undefined, frame: out.frame || undefined, provenance: out.provenance || undefined, memory: out.memory || undefined, checks: out.checks, timings: out.timings };
     // The answer is sent as soon as it is saved. The bookkeeping (the trace, the spend, the new allowance) follows: it is a few database round trips the person should not wait for.
-    const [saved] = await Promise.all([addMessage(thread.id, "assistant", out.answer, meta), userSaved.catch(() => null)]);
+    // the run is closed BEFORE the answer is sent: a follow-up typed right away must not find the conversation "still working"
+    const [saved] = await Promise.all([addMessage(thread.id, "assistant", out.answer, meta), userSaved.catch(() => null), finishRun(run.id, "done").then(() => { runClosed = true; }).catch(() => null)]);
     finalStatus = "done";
     send({ type: "done", message: { id: saved?.id, role: "assistant", content: out.answer, meta: clientMeta(meta), createdAt: saved?.createdAt }, allowance: publicAllowance(allowance) });
     try {
@@ -115,7 +117,7 @@ export default async function handler(req, res) {
     }
   } finally {
     clearInterval(watcher);
-    try { await finishRun(run.id, finalStatus); } catch { /* the run is closed as stale later */ }
+    if (!runClosed) { try { await finishRun(run.id, finalStatus); } catch { /* the run is closed as stale later */ } }
   }
   res.end();
 }

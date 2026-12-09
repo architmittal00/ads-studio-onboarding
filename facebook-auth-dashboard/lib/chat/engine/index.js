@@ -236,7 +236,8 @@ export async function runChatTurn(params) {
 
   act({ id: "write", label: "Writing the answer from what was found", state: "running" });
   const known = () => `${ctx.seen}\n${userText}\n${accountFacts.map((f) => f.value).join("\n")}`;
-  const writeOnce = (feedback) => write({ meta, today, facts: accountFacts, question: message, intent: u.intent, slots: u.slots, run, history, signal, feedback, bill: (json, model) => bill(usage, json, model || WRITER_MODEL) });
+  const rewriteOnce = (feedback) => writeOnce(feedback, 9000); // a repair gets a short fuse: a slow one costs the person more than it fixes
+  const writeOnce = (feedback, timeoutMs) => write({ meta, today, facts: accountFacts, question: message, intent: u.intent, slots: u.slots, run, history, signal, feedback, timeoutMs, bill: (json, model) => bill(usage, json, model || WRITER_MODEL) });
   mark = Date.now();
   let w = await writeOnce();
   const tWrite = Date.now() - mark;
@@ -266,7 +267,7 @@ export async function runChatTurn(params) {
         // A rewrite doubles the time of the answer, so only the kinds of question where a wrong angle is likely get one. For comparison questions the
         // headline card is already checked in code (the question contract), which is what the relevance check was guarding.
         if (REWRITE_ON.has(u.intent) && !late()) {
-          const w2 = await writeOnce(String(verdict.reason || "it did not address the question"));
+          const w2 = await writeOnce(String(verdict.reason || "it did not address the question"), 9000);
           if (w2.text) answer = w2.text;
         }
       }
@@ -278,7 +279,7 @@ export async function runChatTurn(params) {
     if (issues.length) {
       checks.push({ check: "coverage", reason: issues[0].reason });
       try {
-        const w3 = late() ? { text: null } : await writeOnce(`it says "${issues[0].sentence.slice(0, 160)}" but ${issues[0].reason}. Never say that something did not happen unless the coverage shows it was checked; say what was and was not checked.`);
+        const w3 = late() ? { text: null } : await rewriteOnce(`it says "${issues[0].sentence.slice(0, 160)}" but ${issues[0].reason}. Never say that something did not happen unless the coverage shows it was checked; say what was and was not checked.`);
         if (w3.text) { answer = w3.text; issues = claimIssues(answer, run.ledger); }
       } catch (e) { if (e instanceof Cancelled) throw e; }
       if (issues.length) answer = softenClaims(answer, issues);
@@ -296,7 +297,7 @@ export async function runChatTurn(params) {
     const evidence = () => [run.results.map((r) => r.data), run.computed, run.facts.map((f) => f.text)];
     let ub = unboundNumbers(answer, evidence());
     if (ub.length >= 3 && !late()) {
-      try { const w5 = await writeOnce(`these figures are not in the data: ${ub.join(", ")}. Quote figures only as the {F#} ids from facts_you_may_quote and do not type any figure yourself.`); if (w5.text) { const b2 = bindFacts(w5.text, run.facts); if (unboundNumbers(b2.text, evidence()).length < ub.length) answer = b2.text; } } catch (e) { if (e instanceof Cancelled) throw e; }
+      try { const w5 = await rewriteOnce(`these figures are not in the data: ${ub.join(", ")}. Quote figures only as the {F#} ids from facts_you_may_quote and do not type any figure yourself.`); if (w5.text) { const b2 = bindFacts(w5.text, run.facts); if (unboundNumbers(b2.text, evidence()).length < ub.length) answer = b2.text; } } catch (e) { if (e instanceof Cancelled) throw e; }
       ub = unboundNumbers(answer, evidence());
     }
     if (ub.length >= 2) checks.push({ check: "unbound_numbers", reason: ub.join(", ") });
@@ -309,7 +310,7 @@ export async function runChatTurn(params) {
   // Thinking aloud in the answer ("Wait, I need to correct...") is never shown: one rewrite asking for the final answer only, then the paragraph is cut.
   if (!failed && draftTalk(answer)) {
     checks.push({ check: "draft_talk", reason: draftTalk(answer) });
-    try { const w4 = late() ? { text: null } : await writeOnce("it contains a sentence that corrects itself (\"Wait...\", \"let me re-rank\"). Write the final answer only: no corrections and no drafts in the text."); if (w4.text && !draftTalk(w4.text)) answer = w4.text; } catch (e) { if (e instanceof Cancelled) throw e; }
+    try { const w4 = late() ? { text: null } : await rewriteOnce("it contains a sentence that corrects itself (\"Wait...\", \"let me re-rank\"). Write the final answer only: no corrections and no drafts in the text."); if (w4.text && !draftTalk(w4.text)) answer = w4.text; } catch (e) { if (e instanceof Cancelled) throw e; }
     if (draftTalk(answer)) answer = removeDraftTalk(answer) || answer;
   }
 
