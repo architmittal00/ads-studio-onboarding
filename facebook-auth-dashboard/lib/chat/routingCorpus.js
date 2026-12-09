@@ -1020,6 +1020,7 @@ export const CONTEXT_CORPUS = [
 
 // Periods written in a question, and the end of a ranking the words ask for.
 export const PERIOD_CORPUS = [
+  { q: "pichle 7 din ka ROAS kya tha?", days: 7 }, { q: "pichle hafte ka spend kitna tha", days: 7 },
   { q: "What was my ROAS in November?", dates: ["2026-11-01", "2026-11-30"] }, { q: "and December so far?", dates: ["2026-12-01", "2026-12-09"] }, { q: "spend in October 2025", dates: ["2025-10-01", "2025-10-31"] },
   { q: "Which ad sets were created since 10 Nov?", dates: ["2026-11-10", "2026-12-09"] }, { q: "I may pause it", days: null }, { q: "Interest_ABO_3_NOV_2026 campaign", days: null },
   { q: "over the last 7 days", days: 7 }, { q: "in the past two weeks", days: 14 }, { q: "for the last fortnight", days: 14 }, { q: "last month", days: 30 },

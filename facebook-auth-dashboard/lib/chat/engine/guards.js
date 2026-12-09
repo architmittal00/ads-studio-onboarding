@@ -153,7 +153,7 @@ export function mentionsFromText(question) {
   // "How is Interest ABO 3 NOV doing?", "tell me about X", "the CPA of X" (a name without the word campaign / ad set)
   const GENERIC = /^(?:my |the |our )?(?:account|campaigns?|ads?|ad ?sets?|business|performance|numbers|stats|it|they|by|cost|cpc|cpp|conversion|cart|click|return|aov|everything|things|spend|(?:first|second|third|fourth|fifth|top|best|worst|last|other|same|next)\b|one\b|ones\b|both|each|all|roas|cpa|ctr|cpm|that|this|them|these|those|last|this|past|week|month|today|yesterday)\b/i;
   const tail = "(?=\\s+(?:for|in|over|during|yesterday|today|last|this|past|vs|versus|against|compared)\\b|[?.!,]|$)";
-  const grab = (re) => { for (const m of q.matchAll(re)) { const raw = m[1].replace(/\b(campaign|ad ?set|adset|ad)\s*$/i, "").trim(); const lvl = (m[1].match(/\b(campaign|ad ?set|adset|ad)\s*$/i) || [])[1]; if (raw.length >= 3 && !GENERIC.test(raw)) add(raw, lvl ? lvl.toLowerCase().replace(/\s/g, "").replace("adset", "adset") : null); } };
+  const grab = (re) => { for (const m of q.matchAll(re)) { const raw = m[1].replace(/\b(campaign|ad ?set|adset|ad)\s*$/i, "").trim(); if (/^(\d{1,2}\b|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|last\b|past\b|this\b|previous\b|yesterday|today|the (last|past|previous|week|month))/i.test(raw)) continue; const lvl = (m[1].match(/\b(campaign|ad ?set|adset|ad)\s*$/i) || [])[1]; if (raw.length >= 3 && !GENERIC.test(raw)) add(raw, lvl ? lvl.toLowerCase().replace(/\s/g, "").replace("adset", "adset") : null); } };
   grab(/\bhow (?:is|are|was|were|did|has|have|'s)\s+(?:the\s+)?(.{3,80}?)\s+(?:doing|performing|going|done|perform|looking|trending)\b/gi);
   grab(new RegExp(`\\b(?:tell me about|what about|how about)\\s+(?:the\\s+)?(.{3,80}?)${tail}`, "gi"));
   grab(new RegExp(`\\b(?:cpa|roas|ctr|cpm|spend|revenue|purchases|frequency|reach|impressions|cost per purchase)\\s+(?:of|for)\\s+(?:the\\s+)?(.{3,80}?)${tail}`, "gi"));
@@ -184,6 +184,10 @@ export function periodFromText(question, today = null) {
   const q = String(question || "");
   const m = q.match(/\b(?:last|past|previous)\s+(\d+|a|one|two|three|four|five|six|seven|ten|fourteen|thirty)\s+(day|week|month)s?\b/i);
   if (m) { const n = /^\d+$/.test(m[1]) ? Number(m[1]) : WORD_NUM[m[1].toLowerCase()]; return Math.min(n * { day: 1, week: 7, month: 30 }[m[2].toLowerCase()], 90); }
+  { const h = q.match(/\bpichle\s+(\d+)\s+din\b/i); if (h) return Math.min(Number(h[1]), 90); }
+  if (/\bpichle (hafte|hafta|week)\b|\bpichhle hafte\b/i.test(q)) return 7;
+  if (/\bpichle (mahine|mahina|month)\b/i.test(q)) return 30;
+  if (/\bkal\b/i.test(q) && /\b(kya|kitna|kitne|batao|tha|hua)\b/i.test(q)) return 1;
   if (/\b(?:last|past|previous) fortnight\b|\bpast two weeks\b/i.test(q)) return 14;
   if (/\b(?:last|past|previous) quarter\b/i.test(q)) return 90;
   if (today && /\bthis month\b|\bmonth (so far|to date)\b|\bmtd\b/i.test(q)) { const d = Number(String(today).slice(8, 10)) - 1; return Math.max(d, 1); }
@@ -246,7 +250,7 @@ export function accountScalarFrame(question, today, lastFrame = null) {
   if (/\b(its|it|his|her|their|that one|this one|that (campaign|ad ?set|ad)|this (campaign|ad ?set|ad))\b/i.test(q) && !ACCOUNT_WORDS.test(q) && !/\b(is|was) it\b.*\b(account)\b/i.test(q)) return null;
   if (NOT_SCALAR.test(q) && !ACCOUNT_WORDS.test(q)) return null;
   if (/\b(top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country)|iphone|android|ipad|desktop|mobile|trend|week by week|over time|why|should|mean|means|explain|definition|which|who|when|good|bad|benchmarks?|normal|typical|healthy|industry|ideal|acceptable|target|pages?|website|site|urls?|links?)\b/i.test(q)) return null;
-  if (!ACCOUNT_WORDS.test(q) && !SCALAR_LEAD.test(q) && !(q.split(/\s+/).length <= 10 && isMetricPhrase(q))) return null;
+  if (!ACCOUNT_WORDS.test(q) && !SCALAR_LEAD.test(q) && !/\b(kya|kitna|kitne|batao|bataiye)\b/i.test(q) && !(q.split(/\s+/).length <= 10 && isMetricPhrase(q))) return null;
   let metrics = metricsAsked(q).filter((k) => STAT_SPEC[k] || k === "cart_to_purchase");
   // "and for the whole account?": the metric of the last question carries over
   const lastMetric = lastFrame?.slots?.metric ? canonicalMetric(lastFrame.slots.metric) : null;
@@ -468,7 +472,7 @@ export function isElliptical(question) {
   if (!q || words > 10) return false;
   if (/^\s*(which|who|when|why|how many|how much|should|show me|list|give me|tell me)\b/i.test(q)) return false;
   // a message that is only a period ("last 14 days?", "last 30?", "the whole week?") or only a metric ("CTR?", "frequency?") names what changes
-  if (/^\s*(?:the )?(?:whole |entire )?(?:last|past)?\s*(?:\d+\s*(?:days?|weeks?|months?)?|week|month|day)\s*\??\s*$/i.test(q) || (words <= 3 && metricsAsked(q).length && !/\b(what|why|how|which|should)\b/i.test(q))) return true;
+  if (/^\s*(?:the )?(?:whole |entire )?(?:last|past)?\s*(?:\d+\s*(?:days?|weeks?|months?)?|week|month|day)\s*\??\s*$/i.test(q) || /^\s*(?:this (?:week|month)|yesterday|today|last (?:week|month)|the (?:last|past) (?:week|month))\s*\??\s*$/i.test(q) || (words <= 3 && metricsAsked(q).length && !/\b(what|why|how|which|should)\b/i.test(q))) return true;
   return ELLIPTICAL_LEAD.test(q) || (continuesLast(q) && words <= 6);
 }
 const FRAME_PATCHABLE = new Set(["performance_lookup", "account_metrics", "count_items", "metric_trend", "breakdown_analysis", "landing_pages", "why_changed", "ranked_scope"]);
@@ -683,7 +687,7 @@ export function routeOverride(question, intent) {
   if (CART_LEAK_RE.test(String(question || "")) && ["explore", "performance_lookup", "breakdown_analysis", "segment_trend", "account_health"].includes(intent)) return "funnel_diagnosis";
   if (intent === "explore" && RANKING_Q.test(question) && !NOT_PLAIN_RANKING.test(question)) return "performance_lookup";
   // "what was launched / changed this week?", "who edited X?", "when was Y paused?": the launch and edit history, not a ranking of numbers
-  if (["explore", "performance_lookup", "account_health"].includes(intent) && !metricsAsked(question).length && LIFECYCLE_Q.test(question)) return "lifecycle";
+  if (["explore", "performance_lookup", "account_health"].includes(intent) && !metricsAsked(question).length && LIFECYCLE_Q.test(question) && !/\b(best|worst|performing|performance|top|highest|lowest|better|worse)\b/i.test(question)) return "lifecycle";
   const asked = metricsAsked(question);
   if (!asked.length || !asked.every((k) => DELIVERY_FAMILY.has(k))) return intent;
   if (!["why_changed", "account_health", "explore", "segment_trend"].includes(intent)) return intent;
