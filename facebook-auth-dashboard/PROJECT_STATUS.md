@@ -85,6 +85,12 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: latency round 1 (2026-12-09)
+- Measured live (battery #2, per-stage `timings` in every answer): a code-routed answer spends ~2.5 s in the engine but took 5-6 s for the person: ~3.5 s was the send handler's ~12 sequential database round trips. Questions the code could not route paid 3-6 s in the understanding model (Qwen3-235B) and 17-30 s when the answer was long.
+- `pages/api/chat/send.js`: the user message is saved while the answer is worked out; the answer is sent as soon as it is saved, and the trace, the spend and the new allowance follow (`{type:"allowance"}` event, handled in `components/chat/ChatRuns.js`).
+- Understanding now uses `UNDERSTAND_MODEL` (default DeepSeek V4.1 Flash, env `CHAT_UNDERSTAND_MODEL_ID`) instead of the 235B model; the writer is told to be brief (lookup 30-80 words, explanation 80-160, advice 120-250 with at most 3 actions, audit 250-450 only when asked).
+- Not verified yet: the new numbers on production; whether Flash classifies as well as Qwen (the code routes and safety nets are unchanged).
+
 ### Ask Sentinel: account reach / frequency (2026-12-09)
 - Live: "the account has no reach data" and "I can't give you a frequency figure". Reach cannot be added across rows, so the account's own single row now carries reach and frequency in `get_account_metrics` (as `rank_entities` already did).
 - Live battery #1 numbers (132 turns, before fixes 745-751 were all deployed): median 9.9 s, 90th percentile 25.6 s, 19 turns over 20 s, 3 timeouts at 110 s; 53 of 132 turns skipped the understanding model. Battery #2 (after the fixes) records per-stage timings per turn.

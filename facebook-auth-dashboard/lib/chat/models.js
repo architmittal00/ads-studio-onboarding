@@ -15,6 +15,13 @@ export const WRITER_MODEL = {
   out: Number(process.env.CHAT_WRITER_OUT_PER_M) || 0.48,
 };
 
+// Reads the question into an intent and slots (one short JSON reply). Speed matters more than depth here: the big model took 3-6 s for it. Env CHAT_UNDERSTAND_MODEL_ID overrides.
+export const UNDERSTAND_MODEL = {
+  id: process.env.CHAT_UNDERSTAND_MODEL_ID || "deepseek/deepseek-v4.1-flash",
+  in: 0.05,
+  out: 0.48,
+};
+
 // Used only when the main model comes back with no text. Override with env CHAT_FALLBACK_MODEL_ID.
 export const FALLBACK_MODEL = {
   id: process.env.CHAT_FALLBACK_MODEL_ID || "deepseek/deepseek-v4.1-flash",

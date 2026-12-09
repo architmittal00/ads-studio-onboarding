@@ -60,7 +60,7 @@ export default async function handler(req, res) {
   try {
     const [recent, accountFacts] = await Promise.all([threadId ? recentTurns(thread.id) : { turns: [], pending: null }, listFacts(thread.accountId, email)]);
     const history = recent.turns;
-    await addMessage(thread.id, "user", text);
+    const userSaved = addMessage(thread.id, "user", text); // saved while the answer is being worked out
     const out = await runChatTurn({
       token: session.accessToken,
       accountId: thread.accountId,
@@ -90,11 +90,14 @@ export default async function handler(req, res) {
     });
     const usedModel = out.stopped === "backup-model" ? FALLBACK_MODEL.id : CHAT_MODEL.id;
     const meta = { trace: out.trace, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, ms: out.ms, model: usedModel, stopped: out.stopped || undefined, failed: out.failed || undefined, debug: out.debug, blocks: out.blocks, followups: out.followups, skills: out.skills, refused: out.refused || undefined, memo: out.memo || undefined, intent: out.intent, pending: out.pending || undefined, entities: out.entities || undefined, frame: out.frame || undefined, provenance: out.provenance || undefined, memory: out.memory || undefined, checks: out.checks, timings: out.timings };
-    const saved = await addMessage(thread.id, "assistant", out.answer, meta);
-    if (out.capture) await saveTrace({ email, accountId: thread.accountId, threadId: thread.id, messageId: saved?.id, capture: out.capture });
-    await recordSpend(email, thread.id, CHAT_MODEL.id, usage);
+    // The answer is sent as soon as it is saved. The bookkeeping (the trace, the spend, the new allowance) follows: it is a few database round trips the person should not wait for.
+    const [saved] = await Promise.all([addMessage(thread.id, "assistant", out.answer, meta), userSaved.catch(() => null)]);
     finalStatus = "done";
-    send({ type: "done", message: { id: saved?.id, role: "assistant", content: out.answer, meta: clientMeta(meta), createdAt: saved?.createdAt }, allowance: publicAllowance(await getAllowance(email)) });
+    send({ type: "done", message: { id: saved?.id, role: "assistant", content: out.answer, meta: clientMeta(meta), createdAt: saved?.createdAt }, allowance: publicAllowance(allowance) });
+    try {
+      await Promise.all([out.capture ? saveTrace({ email, accountId: thread.accountId, threadId: thread.id, messageId: saved?.id, capture: out.capture }) : null, recordSpend(email, thread.id, CHAT_MODEL.id, usage)]);
+      send({ type: "allowance", allowance: publicAllowance(await getAllowance(email)) });
+    } catch (err) { console.error("chat bookkeeping failed:", err?.message); }
   } catch (e) {
     if (e instanceof Cancelled || stopRequested) {
       // The person pressed Stop: keep a note in the conversation, and count what was already spent.

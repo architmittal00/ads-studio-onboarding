@@ -1,5 +1,5 @@
 import { Cancelled, chatJson } from "../llm";
-import { CHAT_MODEL } from "../models";
+import { CHAT_MODEL, UNDERSTAND_MODEL } from "../models";
 import { FACT_KEY_IDS } from "../accountContext";
 import { datesFromText, lookupFromText, metricsAsked, periodFromText, routeOverride } from "./guards";
 import { BREAKDOWN_METRICS, LOOKUP_METRICS, metricById, TREND_METRICS, WHY_METRICS } from "../metrics";
@@ -132,7 +132,7 @@ export async function understand({ message, today, tail = "", pending = null, si
     `Message: ${String(message).slice(0, 1500)}`,
   ].filter(Boolean).join("\n\n");
   try {
-    const { obj } = await chatJson({ messages: [{ role: "system", content: PROMPT(today) }, { role: "user", content: context }], model: CHAT_MODEL.id, maxTokens: 600, signal, timeoutMs: 30000, fast: true }, bill);
+    const { obj } = await chatJson({ messages: [{ role: "system", content: PROMPT(today) }, { role: "user", content: context }], model: UNDERSTAND_MODEL.id, maxTokens: 600, signal, timeoutMs: 30000, fast: true }, bill);
     const out = obj || {};
     const proposed = INTENTS[out.intent] ? out.intent : "explore";
     const intent = routeOverride(message, proposed); // the model's classification, then the code-level safety net
