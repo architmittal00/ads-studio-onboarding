@@ -90,3 +90,37 @@ export function pickCandidate(reply, candidates) {
   const hits = candidates.filter((c) => nameHas(`${c.adset || ""} ${c.campaign || ""}`, useful));
   return hits.length === 1 ? hits[0] : null;
 }
+
+/**
+ * Names of campaigns and ad sets the person typed WITHOUT saying "campaign" or "ad set" ("Compare Combos_ AOV Push and Red Sandalwood", "how is Samapati_10 sept doing?"):
+ * each is put in quotes, which the rest of the routing already reads as a name. Pure: items are [{ name }].
+ */
+export function quoteNames(items, message) {
+  const text = String(message || "");
+  if (text.includes('"') || text.length > 400) return text;
+  const found = [];
+  for (const it of items) {
+    const tokens = String(it.name || "").split(/[^A-Za-z0-9+]+/).filter(Boolean);
+    if (!tokens.length || tokens.join("").length < 6) continue;
+    // the same words in the same order, whatever sits between them (a space, an underscore, a dash)
+    const re = new RegExp(`(?<![A-Za-z0-9_+])${tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^A-Za-z0-9+]{1,3}")}(?![A-Za-z0-9_+])`, "i");
+    const m = re.exec(text);
+    if (!m) continue;
+    if (/^\s*(campaigns?|ad ?sets?|ads?)\b/i.test(text.slice(m.index + m[0].length))) continue; // "the X campaign" is already read with its level
+    found.push({ at: m.index, len: m[0].length });
+  }
+  found.sort((a, b) => b.len - a.len);
+  const kept = [];
+  for (const f of found) if (!kept.some((k) => f.at < k.at + k.len && k.at < f.at + f.len)) kept.push(f);
+  if (!kept.length) return text;
+  kept.sort((a, b) => b.at - a.at);
+  let out = text;
+  for (const k of kept.slice(0, 3)) out = `${out.slice(0, k.at)}"${out.slice(k.at, k.at + k.len)}"${out.slice(k.at + k.len)}`;
+  return out;
+}
+/** quoteNames over the account's cached campaigns and ad sets. */
+export async function quoteKnownNames(ctx, message) {
+  let items = [];
+  try { items = await structure(ctx); } catch { return String(message || ""); }
+  return quoteNames(items, message);
+}

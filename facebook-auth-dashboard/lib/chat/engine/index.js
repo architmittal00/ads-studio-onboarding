@@ -8,7 +8,7 @@ import { saveFact } from "../chatDb";
 import { headlineOf, stripUngrounded, ungroundedQuotes } from "../grounding";
 import { parseReport } from "../report";
 import { SPECS, specFor } from "../skillspec";
-import { pickCandidate, resolveEntity } from "../catalog";
+import { pickCandidate, quoteKnownNames, resolveEntity } from "../catalog";
 import { cleanDo, executeAction, proposeFromChat, resolveActions } from "../actions";
 import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
@@ -88,7 +88,7 @@ export async function runChatTurn(params) {
   const pending = pendingIn?.ask === "which_entity" && newQuestionNotReply(rawMessage) ? null : pendingIn;
   // "Show the numbers behind this" after a short answer: the same question again, at full size.
   const detail = DETAIL_Q.test(String(rawMessage || "")) && lastProvenance?.size && lastProvenance.size !== "full" && lastProvenance.question ? lastProvenance : null;
-  const message = detail ? detail.question : rawMessage;
+  let message = detail ? detail.question : rawMessage;
   const started = Date.now();
   const stopCheck = () => { if (shouldStop()) throw new Cancelled(); };
   // The live activity log: every step that really runs is announced with what it does, and finished with how long it took.
@@ -106,6 +106,8 @@ export async function runChatTurn(params) {
   let mark = Date.now();
   // Code first: when the words alone give a certain route, the understanding model is not called (it costs seconds and adds nothing the code does not already know).
   const sure = confidentRoute(message, { today, lastFrame, lastMemory, lastProvenance, pending });
+  // Names typed without the word campaign / ad set ("Compare Combos_ AOV Push and Red Sandalwood") are found in the account's list and put in quotes, so every route reads them as names.
+  if (!sure && !pending?.ask) message = await quoteKnownNames(ctx, message).catch(() => message);
   const u = sure ? { offTopic: false, intent: "explore", slots: {}, events: [], facts: [], codeRoute: sure } : await understand({ message, today, tail, pending, signal, bill: (json) => bill(usage, json, CHAT_MODEL) });
   stopCheck();
   const tUnderstand = Date.now() - mark;
@@ -175,7 +177,11 @@ export async function runChatTurn(params) {
   // unique, and continue the original question from the reply. "it", "the third one", "that campaign" come from the conversation's memory.
   let qframe = null;
   const routed = await routeEntityQuestion({ message, u, ctx, pending, today, memory: lastMemory, lastEntities, lastFrame, periodCarry: ctxShift.mode === "continue" ? lastFrame?.slots : null }).catch((e) => { if (e instanceof Cancelled) throw e; console.error("entity route failed:", e?.message); return null; });
-  if (routed?.reply) return { ...reply(routed.reply.text, { intent: routed.reply.intent, pending: routed.reply.pending, memo: routed.reply.memo }), capture: null, memory: lastMemory };
+  if (routed?.reply) {
+    // a reply that located an item ("it is in the campaign X") leaves that item (and where it sits) as the focus, so "that campaign" / "how is it doing?" follow
+    const mem = routed.reply.focus ? updateMemory(lastMemory, { question: message, intent: "entity_followup", slots: {}, answer: routed.reply.text, entities: { level: routed.reply.focus.level, items: [{ id: routed.reply.focus.id, name: routed.reply.focus.name }] }, parents: routed.reply.parents, facts: [], periods: [] }) : lastMemory;
+    return { ...reply(routed.reply.text, { intent: routed.reply.intent, pending: routed.reply.pending, memo: routed.reply.memo }), capture: null, memory: mem };
+  }
   if (routed?.apply) { u.intent = routed.apply.intent; u.slots = routed.apply.slots; qframe = routed.apply.qframe; }
 
   if (u.intent === "take_action") {
@@ -186,7 +192,8 @@ export async function runChatTurn(params) {
       const out = spec ? await executeAction({ token, accountId, email, spec, currency: meta.currency, log: (entry) => logChatAction(email, accountId, entry).catch(() => null) }) : { ok: false, error: "That request is no longer valid." };
       return reply(out.ok ? `${out.done}\n\n${out.change.text} You can undo it from the Ask Sentinel history of changes, or by asking me to turn it back.` : out.error, { intent: u.intent, memo: out.ok ? `changed in the account at the person's confirmation: ${out.done}` : undefined });
     }
-    const search = async (level, text) => { const r = await runTool("list_entities", { level, name_contains: text, only_active: false }, ctx); return (r?.items || []).map((x) => ({ id: x.id, name: x.name, status: x.status })); };
+    // names are found by their WORDS (the person types spaces where the account has underscores), at the level asked
+    const search = async (level, text) => { const r = await resolveEntity(ctx, text, level).catch(() => null); return (r?.candidates || []).map((x) => ({ id: x.id, name: x.name, status: x.status })); };
     const p = await proposeFromChat({ token, accountId, slots: u.slots, currency: meta.currency, search });
     const blocks = [{ type: "markdown", text: p.text }, ...(p.item ? [{ type: "actions", items: [p.item] }] : [])];
     return { ...reply(p.text, { intent: u.intent, ...(p.spec ? { pending: { intent: "take_action", ask: "confirm", spec: p.spec } } : {}), memo: p.spec ? `proposed to ${p.spec.kind} ${p.spec.name}; waiting for the person to confirm` : undefined }), blocks };

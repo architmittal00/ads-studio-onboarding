@@ -3,7 +3,7 @@ import { ASK_PATTERNS, BREAKDOWN_METRICS, GRID_METRICS, LOOKUP_METRICS, STAT_SPE
 import GOLDEN from "./golden";
 import { checkReplay, replayCapture } from "./replay";
 import { decideEntity, fatigueScore, premiseCheck } from "./engine/analyzers";
-import { rankCandidates, decide, pickCandidate } from "./catalog";
+import { rankCandidates, decide, pickCandidate, quoteNames } from "./catalog";
 import { SPECS, specFor } from "./skillspec";
 import { skillMatches } from "./engine/matchers";
 import { CONTEXT_CORPUS, ORDER_CORPUS, PERIOD_CORPUS, ROUTING_CORPUS } from "./routingCorpus";
@@ -252,6 +252,19 @@ export const CHECKS = [
       if (!ok) bad.push(`"${c.q.slice(0, 70)}" expected ${c.expect || "none"}, got ${got.join("+") || "none"}`);
     }
     return bad.length ? `${bad.length} of ${ROUTING_CORPUS.length}: ${bad.slice(0, 6).join(" || ")}` : null;
+  } },
+  { name: "names typed without 'campaign' or 'ad set' are quoted so they are read as names", run: () => {
+    const items = [{ name: "Combos_ AOV Push" }, { name: "Red Sandalwood" }, { name: "Samapati_10 sept" }, { name: "TEST-BOF-Purchase-S3-20261203" }];
+    const cases = [
+      ["Compare Combos_ AOV Push and Red Sandalwood", 'Compare "Combos_ AOV Push" and "Red Sandalwood"'],
+      ["How is Samapati_10 sept doing?", 'How is "Samapati_10 sept" doing?'],
+      ["how is combos aov push doing", 'how is "combos aov push" doing'],
+      ["Should I scale the Red Sandalwood campaign?", "Should I scale the Red Sandalwood campaign?"],
+      ["What was my ROAS last week?", "What was my ROAS last week?"],
+      ["red sandalwoods are nice", "red sandalwoods are nice"],
+    ];
+    const bad = cases.filter(([q, want]) => quoteNames(items, q) !== want).map(([q, want]) => `${q} -> ${quoteNames(items, q)} (wanted ${want})`);
+    return bad.length ? bad.join(" || ") : null;
   } },
   { name: "context corpus: every question continues, switches or stands alone as labelled", run: () => { const bad = []; for (const c of CONTEXT_CORPUS) { const got = contextShift(c.q, c.last).mode; if (got !== c.expect) bad.push(`"${c.q.slice(0, 60)}" expected ${c.expect}, got ${got}`); } return bad.length ? `${bad.length} of ${CONTEXT_CORPUS.length}: ${bad.slice(0, 6).join(" || ")}` : null; } },
   { name: "period corpus: written periods and dates are read as labelled", run: () => { const bad = []; for (const c of PERIOD_CORPUS) { if (c.dates) { const d = datesFromText(c.q, "2026-12-09"); if (!d || d.since !== c.dates[0] || d.until !== c.dates[1]) bad.push(`"${c.q}" dates ${bag(d)}`); } else { const n = periodFromText(c.q, c.today || null); if (n !== c.days) bad.push(`"${c.q}" days ${n}, expected ${c.days}`); } } return bad.length ? `${bad.length} of ${PERIOD_CORPUS.length}: ${bad.join(" || ")}` : null; } },

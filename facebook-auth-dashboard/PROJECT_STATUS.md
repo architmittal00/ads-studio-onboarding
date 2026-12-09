@@ -85,6 +85,15 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: live battery round 2 (2026-12-09)
+- Month names are periods ("in November", "December so far", "October 2025"): they were ignored and fell back to 7 or 30 days.
+- Names typed without "campaign" / "ad set" ("Compare Combos_ AOV Push and Red Sandalwood", "How is Samapati_10 sept doing?") are found in the account's list and quoted before routing (`quoteNames` in `catalog.js`).
+- Follow-ups keep their skill: "what about spend?" after a trend stays a trend, "by device" after a breakdown stays a breakdown, "last 14 days?" after landing pages stays landing pages (`patchFrame`). "highest frequency" is the biggest value, not the best.
+- "which campaign is it in?" is answered from the account's list and leaves that campaign as the focus; "which ads inside it / in the first one" rank inside the pointed-at item.
+- "what is its CPA?" after a single item is that item's CPA, not the account's. "only the paused ones" no longer reads the edit history; "which campaign changed the most?" is not a launches/edits question.
+- Actions: "raise the budget of the X campaign by 15%" took "budget of X" as the name; names are found by their words (spaces for underscores). Preview then Confirm now works end to end in the conversation tests.
+- Hypothetical conversations: known gaps 106 -> ~60 turns (baseline file).
+
 ### Ask Sentinel: first live battery (2026-12-09) - what it found and what was fixed
 - A 132-turn battery (40 conversations, follow-ups, scope switches, dates) was run against production from Claude in Chrome through `/api/chat/send` with the signed-in session (no token handling), checking period, level, tool and answer shape per turn. First findings:
   - A pending "which one did you mean?" swallowed the next, unrelated question ("back to the account: what was the total spend?" was answered with the clarification again). A whole new question now always wins over a pending clarification (`newQuestionNotReply`).

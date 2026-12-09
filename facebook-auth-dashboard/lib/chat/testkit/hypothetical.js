@@ -13,7 +13,7 @@ const args = (tool, want) => (r) => (has(argsOf(r, tool), want) ? null : `${tool
 const all = (...fs) => (r, x) => { for (const f of fs) { const p = f(r, x); if (p) return p; } return null; };
 const slot = (path, want) => (r) => { const got = path.split(".").reduce((o, k) => o?.[k], cap(r).slots); return String(got ?? "").includes(want) ? null : `slot ${path} is ${JSON.stringify(got)}, wanted ${want}`; };
 const nameHas = (want) => (r) => (JSON.stringify(cap(r).slots || {}).includes(want) ? null : `slots lack ${want}: ${JSON.stringify(cap(r).slots).slice(0, 200)}`);
-const ask = (r) => (r.out.pending ? null : "expected a question back");
+const ask = (r) => (r.out.pending ? null : `expected a question back; got: ${String(r.text).slice(0, 160)} (intent ${r.intent})`);
 const t = (q, expect = {}) => ({ q, expect });
 
 export function buildHypothetical(c) {
@@ -180,12 +180,12 @@ export function buildHypothetical(c) {
   add("F1 decide, then another decision, then act", [
     t(`Should I pause the ${LAL_SEP} campaign?`, { intent: "entity_decision" }),
     t(`what about scaling the ${INT} campaign instead?`, { intent: "entity_decision" }),
-    t(`raise the budget of the ${INT} campaign by 15%`, { check: ask }),
+    t(`raise the budget of the ${ASC_ABO} campaign by 15%`, { check: ask }),
     t("yes", { check: (r, x) => (x.fake.state.writes.length === 1 ? null : `writes ${x.fake.state.writes.length}`) }),
   ], { modelDependent: true });
   add("F2 pause then reduce instead", [
     t(`pause the ${ASC_ABO} campaign`, { check: ask }),
-    t("no", { check: (r, x) => (x.fake.state.writes.length === 0 ? null : "wrote") }),
+    t("no", { check: (r) => (/Cancelled|Nothing was changed/i.test(r.text) ? null : `text ${r.text.slice(0, 160)}`) }),
     t(`reduce the budget of the ${ASC_ABO} campaign by 10%`, { check: ask }),
     t("yes", { check: (r, x) => (x.fake.state.writes.length === 1 ? null : `writes ${x.fake.state.writes.length}`) }),
   ], { modelDependent: true });

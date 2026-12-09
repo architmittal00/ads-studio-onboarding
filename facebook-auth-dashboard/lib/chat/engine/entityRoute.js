@@ -6,6 +6,7 @@ import { entityMetricsFrame, resolveReference } from "./memory";
 // "what's its CPA?") or two items against each other. Finds the item at ANY level (a name, "it", "the third one", "that campaign"), asks when it is missing or not unique and
 // continues the original question from the reply. Returns { reply } to say something, { apply } to run a skill, or null when the question is not about one item.
 const LVL = { campaign: "campaign", adset: "ad set", ad: "ad" };
+const PARENT_Q = /\b(which|what) (campaign|ad ?set)\b[^.?!]*\b(in|inside|under|belong\w*|part of)\b|\bwhere does (it|that|this|the \w+ one) (sit|belong|live)\b|\b(its|the) parent (campaign|ad ?set)\b/i;
 const SKIP = ["take_action", "site_audit", "explain_concept", "explain_previous", "save_context"];
 const status = (c) => String(c.status || "").toLowerCase().replace(/_/g, " ");
 
@@ -14,6 +15,19 @@ export async function routeEntityQuestion({ message, u, ctx, pending, today, mem
   const picking = pending?.ask === "which_entity" ? pending : null;
   if (!picking && SKIP.includes(u.intent)) return null;
   const asked = picking ? picking.question : message;
+
+  // 0. "which campaign is it in?", "which ad set is that ad in?": where an item sits, answered from the account's own list (never guessed)
+  if (!picking && PARENT_Q.test(message)) {
+    const e = resolveReference(message, memory, lastEntities)?.entity || (memory?.focus || null);
+    if (!e?.id) return { reply: { text: "Which campaign, ad set or ad do you mean? Name it, or pick one from the list above (the first one, the third one...).", intent: "entity_followup" } };
+    if (e.level === "campaign") return { reply: { text: `${e.name} is a campaign, so it is not inside another one. Its ad sets and ads sit inside it.`, intent: "entity_followup", focus: e } };
+    const hit = await resolveEntity(ctx, e.name, e.level).catch(() => null);
+    const row = (hit?.candidates || []).find((c) => String(c.id) === String(e.id)) || (hit?.candidates || [])[0];
+    const parents = { ...(row?.adset ? { adset: row.adset } : {}), ...(row?.campaign ? { campaign: row.campaign } : {}) };
+    if (!parents.campaign && !parents.adset) return { reply: { text: `I could not read where ${e.name} sits in this account.`, intent: "entity_followup" } };
+    const where = [parents.adset ? `the ad set "${parents.adset}"` : null, parents.campaign ? `the campaign "${parents.campaign}"` : null].filter(Boolean).join(", in ");
+    return { reply: { text: `${e.name} is in ${where}.`, intent: "entity_followup", focus: e, parents, memo: `said that ${e.name} sits in ${where}` } };
+  }
 
   // 1. which kind of question is it?
   let kind = null; let rank = null; let mf = null; let compare = null;
@@ -40,7 +54,7 @@ export async function routeEntityQuestion({ message, u, ctx, pending, today, mem
       entity = chosen;
     } else { mention = { text: String(message).replace(/\b(the|one|please|campaign|ad ?set|adset|ad|called|named|it'?s|its|is)\b/gi, " ").replace(/\s+/g, " ").trim(), level: null }; }
   } else if (kind === "rank") {
-    if (rank.scope?.pronoun) { const e = memory?.focus && memory.focus.level !== "ad" ? memory.focus : refEntity(message); if (!e || e.level === "ad") return { reply: { text: "Which campaign or ad set do you mean? Name it, and I will rank what is inside it.", intent: "ranked_scope" } }; entity = e; }
+    if (rank.scope?.pronoun || rank.scope?.ref) { const e = refEntity(message) || (memory?.focus && memory.focus.level !== "ad" ? memory.focus : null); if (!e || e.level === "ad") return { reply: { text: "Which campaign or ad set do you mean? Name it, and I will rank what is inside it.", intent: "ranked_scope" } }; entity = e; }
     else mention = rank.scope;
   } else if (kind === "decision") {
     const named = mentionsFromText(message);
