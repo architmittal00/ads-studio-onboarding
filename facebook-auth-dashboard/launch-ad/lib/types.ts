@@ -137,6 +137,10 @@ export interface FormState {
     storyVideoId: string;
     storyVideoStatus: '' | 'uploading' | 'processing' | 'ready' | 'error';
     storyVideoUrl: string;
+    /** Bulk Launch: an optional third size for the right column and search (16:9); the video's thumbnail hash goes in wideImageHash */
+    wideImageHash?: string;
+    wideVideoId?: string;
+    wideRatio?: '16:9';
     postSource: 'FACEBOOK' | 'INSTAGRAM';
     postId: string;
     postPreview: string;

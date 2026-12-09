@@ -6,6 +6,7 @@ import { decideEntity, fatigueScore, premiseCheck } from "./engine/analyzers";
 import { NON_VIDEO_REFUSAL, singleVideoFit } from "../videoGoals";
 import { planCompatibleCreative } from "../adCreativeClone";
 import { extraDescriptionsDropped, placementCreativeParams } from "../../launch-ad/lib/launch";
+import { arrangeSizes } from "../../launch-ad/lib/sizes";
 import { rankCandidates, decide, pickCandidate, quoteNames } from "./catalog";
 import { SPECS, specFor } from "./skillspec";
 import { skillMatches } from "./engine/matchers";
@@ -308,6 +309,31 @@ export const CHECKS = [
     const single = placementCreativeParams(form, false).asset_feed_spec;
     const singleOk = single.bodies.length === 1 && !single.bodies[0].adlabels && single.asset_customization_rules.every((r) => !r.body_label && !r.title_label);
     return labelled(f.bodies, "text_versions") && labelled(f.titles, "headline_versions") && rulesNameThem && singleOk ? null : JSON.stringify({ bodies: f.bodies, rules: f.asset_customization_rules }).slice(0, 400);
+  } },
+  { name: "Bulk Launch: each file goes to the slot its shape fits, whatever it was dropped on", run: () => {
+    const f = (id, ratio) => ({ id, ratio });
+    const a = arrangeSizes([f("v", "9:16"), f("p", "4:5"), f("w", "16:9")]);
+    if (a.main?.id !== "p" || a.story?.id !== "v" || a.wide?.id !== "w" || a.extra.length) return `three sizes: ${JSON.stringify(a)}`;
+    const b = arrangeSizes([f("v", "9:16")]);
+    if (b.main?.id !== "v" || b.story || b.wide) return `a vertical alone is the base: ${JSON.stringify(b)}`;
+    const c = arrangeSizes([f("sq", "1:1"), f("p", "4:5")]);
+    if (c.main?.id !== "p" || c.extra.map((x) => x.id).join() !== "sq") return `4:5 beats 1:1 for Feeds: ${JSON.stringify(c)}`;
+    const d = arrangeSizes([f("new", "9:16"), f("old", "9:16"), f("p", "4:5")]);
+    if (d.story?.id !== "new" || d.extra.map((x) => x.id).join() !== "old") return `the first (newest) of a kind wins: ${JSON.stringify(d)}`;
+    const e = arrangeSizes([f("w", "16:9"), f("v", "9:16")]);
+    if (e.main?.id !== "v" || e.wide?.id !== "w") return `no feed file: the vertical is the base and the wide one keeps its slot: ${JSON.stringify(e)}`;
+    return null;
+  } },
+  { name: "Bulk Launch: three sizes make three placement rules, the catch-all last and without a placement list", run: () => {
+    const form = { ad: { kind: "UPLOAD", name: "Ad", message: "T", headline: "H", description: "", extraTexts: [], ratio: "4:5", storyRatio: "9:16", videoId: "", imageHash: "h45", storyVideoId: "", storyImageHash: "h916", wideImageHash: "h169", wideVideoId: "", link: "https://x.example", cta: "SHOP_NOW", pageId: "p", urlTags: {} }, adset: { name: "Set", placement: "AUTO", platforms: [] } };
+    const f = placementCreativeParams(form, true).asset_feed_spec;
+    const r = f.asset_customization_rules;
+    if (r.length !== 3 || r.map((x) => x.priority).join() !== "1,2,3") return `rules: ${JSON.stringify(r.map((x) => x.priority))}`;
+    if (!r[0].customization_spec.facebook_positions.includes("story") || !r[1].customization_spec.facebook_positions.includes("right_hand_column") || r[2].customization_spec.publisher_platforms) return `rule specs: ${JSON.stringify(r.map((x) => x.customization_spec)).slice(0, 300)}`;
+    if (f.images.length !== 3) return `images: ${f.images.length}`;
+    const two = { ...form, ad: { ...form.ad, wideImageHash: "" } };
+    const g = placementCreativeParams(two, true).asset_feed_spec.asset_customization_rules;
+    return g.length === 2 && g[1].priority === 2 ? null : `two sizes: ${JSON.stringify(g.map((x) => x.priority))}`;
   } },
   { name: "context corpus: every question continues, switches or stands alone as labelled", run: () => { const bad = []; for (const c of CONTEXT_CORPUS) { const got = contextShift(c.q, c.last).mode; if (got !== c.expect) bad.push(`"${c.q.slice(0, 60)}" expected ${c.expect}, got ${got}`); } return bad.length ? `${bad.length} of ${CONTEXT_CORPUS.length}: ${bad.slice(0, 6).join(" || ")}` : null; } },
   { name: "period corpus: written periods and dates are read as labelled", run: () => { const bad = []; for (const c of PERIOD_CORPUS) { if (c.dates) { const d = datesFromText(c.q, "2026-12-09"); if (!d || d.since !== c.dates[0] || d.until !== c.dates[1]) bad.push(`"${c.q}" dates ${bag(d)}`); } else { const n = periodFromText(c.q, c.today || null); if (n !== c.days) bad.push(`"${c.q}" days ${n}, expected ${c.days}`); } } return bad.length ? `${bad.length} of ${PERIOD_CORPUS.length}: ${bad.join(" || ")}` : null; } },
