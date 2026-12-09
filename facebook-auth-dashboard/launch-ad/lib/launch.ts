@@ -348,6 +348,14 @@ export function placementCreativeParams(form: FormState, withVariants = true) {
   return { name, object_story_spec: story, asset_feed_spec: feed, ...(urlTags ? { url_tags: urlTags } : {}) };
 }
 
+/** The creative exactly as a launch would create it, without a name: what Meta is asked to draw a preview from. */
+export function previewCreative(form: FormState) {
+  const ad = form.ad;
+  const made: any = hasPlacementMedia(ad) ? placementCreativeParams(form) : hasVariants(ad) ? variantCreativeParams(form) : standardCreativeParams(form);
+  const { name: _name, ...creative } = made;
+  return creative;
+}
+
 /**
  * Creates the image / video / post creative. With separate Stories / Reels media it first tries the per-placement
  * creative; if Meta rejects that, the ad is still created from the main media alone and the result says so.

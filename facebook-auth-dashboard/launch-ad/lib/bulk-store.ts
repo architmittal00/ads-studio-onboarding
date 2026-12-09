@@ -358,7 +358,7 @@ export interface LaunchParams {
   adIds: string[]; targets: AdsetLite[]; pageId: string; igId: string; status: 'PAUSED' | 'ACTIVE'; currency: string;
 }
 
-function formFor(a: BulkAd, pageId: string, igId: string): FormState {
+export function formFor(a: BulkAd, pageId: string, igId: string): FormState {
   const f = adFirstForm();
   const m = a.main.media!; const s = a.story?.media; const w = a.wide?.media;
   return {

@@ -1,8 +1,10 @@
 'use client';
 import { ChevronLeft, ChevronRight, Play, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { apiPost, errorText } from '@/launch-ad/lib/client-api';
+import { PREVIEW_PLACEMENTS, type PreviewFrame } from '@/launch-ad/lib/previews';
 import { CTAS } from '@/launch-ad/lib/constants';
-import type { BulkAd, Item } from '@/launch-ad/lib/bulk-store';
+import { formFor, type BulkAd, type Item } from '@/launch-ad/lib/bulk-store';
 
 const RATIO_CSS: Record<string, string> = { '1:1': '1 / 1', '4:5': '4 / 5', '9:16': '9 / 16', '16:9': '16 / 9' };
 
@@ -19,9 +21,26 @@ function Media({ item, fit = 'cover' }: { item: Item; fit?: 'cover' | 'contain' 
 }
 
 /** How one ad looks in the Feed and in Stories and Reels, with its own text. Steps through the ads it is given. */
-export default function BulkAdPreview({ ads, startId, pageName, igName, onClose }: { ads: BulkAd[]; startId: string; pageName: string; igName: string; onClose: () => void }) {
+type Drawn = { state: 'loading' } | { state: 'ok'; frame: PreviewFrame } | { state: 'error'; why: string };
+
+/** Meta's own preview of the ad in one placement, drawn from the creative a launch would create. */
+function MetaFrame({ drawn }: { drawn: Drawn }) {
+  if (drawn.state === 'loading') return <div className="bp-meta-wait"><span className="spinner" /><span>Asking Meta to draw this placement…</span></div>;
+  if (drawn.state === 'error') return null;
+  const { src, width, height } = drawn.frame;
+  const k = Math.min(1, 410 / width);
+  return (
+    <div className="bp-meta" style={{ width: width * k, height: height * k }}>
+      <iframe title="Meta ad preview" src={src} width={width} height={height} scrolling="no" style={{ transform: `scale(${k})`, transformOrigin: '0 0' }} />
+    </div>
+  );
+}
+
+export default function BulkAdPreview({ ads, startId, pageName, igName, accountId, pageId, igId, onClose }: { ads: BulkAd[]; startId: string; pageName: string; igName: string; accountId: string; pageId: string; igId: string; onClose: () => void }) {
   const [id, setId] = useState(startId);
-  const [tab, setTab] = useState<'FEED' | 'STORIES'>('FEED');
+  const [place, setPlace] = useState('fb-feed');
+  const cache = useRef(new Map<string, Drawn>());
+  const [, redraw] = useState(0);
   const [verNo, setVerNo] = useState(0);
   useEffect(() => { setVerNo(0); }, [id]);
   const i = Math.max(0, ads.findIndex((a) => a.id === id));
@@ -35,9 +54,28 @@ export default function BulkAdPreview({ ads, startId, pageName, igName, onClose 
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [i, ads, onClose]);
+  const shown = ad && verNo > 0 && ad.extras[verNo - 1] ? ad.extras[verNo - 1] : ad?.copy;
+  const placement = PREVIEW_PLACEMENTS.find((x) => x.key === place) || PREVIEW_PLACEMENTS[0];
+  const tab: 'FEED' | 'STORIES' = /story|reels/.test(place) ? 'STORIES' : 'FEED';
+  // What Meta is asked to draw: this ad as a launch would create it, showing the text version being looked at.
+  const form = useMemo(() => {
+    if (!ad?.main.media) return null;
+    const f = formFor(ad, pageId, igId);
+    return { ...f, ad: { ...f.ad, message: shown!.message, headline: shown!.headline, description: shown!.description, extraTexts: [] } };
+  }, [ad, shown, pageId, igId]);
+  const key = form ? `${JSON.stringify(form.ad)}|${placement.format}` : '';
+  const drawn: Drawn | undefined = key ? cache.current.get(key) ?? { state: 'loading' } : { state: 'error', why: 'Upload still in progress' };
+  useEffect(() => {
+    if (!form || !key || cache.current.has(key)) return;
+    cache.current.set(key, { state: 'loading' });
+    redraw((n) => n + 1);
+    apiPost<PreviewFrame>('preview', { accountId, form, format: placement.format })
+      .then((frame) => cache.current.set(key, { state: 'ok', frame }))
+      .catch((e) => cache.current.set(key, { state: 'error', why: errorText(e) }))
+      .finally(() => redraw((n) => n + 1));
+  }, [key, form, accountId, placement.format]);
   if (!ad) return null;
 
-  const shown = verNo > 0 && ad.extras[verNo - 1] ? ad.extras[verNo - 1] : ad.copy;
   const c = { ...ad.copy, message: shown.message, headline: shown.headline, description: shown.description };
   const cta = CTAS.find((x) => x.key === c.cta)?.label || 'Shop now';
   const domain = c.link.replace(/^https?:\/\//, '').split('/')[0].toUpperCase() || 'YOURSTORE.COM';
@@ -56,16 +94,26 @@ export default function BulkAdPreview({ ads, startId, pageName, igName, onClose 
             <button type="button" className="icon-btn bordered" onClick={onClose} aria-label="Close preview"><X size={15} /></button>
           </div>
         </div>
-        <div className="bp-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={tab === 'FEED'} className={tab === 'FEED' ? 'on' : ''} onClick={() => setTab('FEED')}>Feed</button>
-          <button type="button" role="tab" aria-selected={tab === 'STORIES'} className={tab === 'STORIES' ? 'on' : ''} onClick={() => setTab('STORIES')}>Stories and Reels</button>
+        <div className="bp-places" role="tablist" aria-label="Placement">
+          {(['Facebook', 'Instagram'] as const).map((g) => (
+            <div key={g} className="bp-group"><span>{g}</span>
+              {PREVIEW_PLACEMENTS.filter((x) => x.group === g).map((x) => <button key={x.key} type="button" role="tab" aria-selected={place === x.key} className={place === x.key ? 'on' : ''} onClick={() => setPlace(x.key)}>{x.label}</button>)}
+            </div>
+          ))}
         </div>
         {ad.extras.length ? (
           <div className="bulk-versions" role="tablist" aria-label="Text versions" style={{ marginBottom: 8 }}>
             {[0, ...ad.extras.map((_, k) => k + 1)].map((n) => <button key={n} type="button" role="tab" aria-selected={verNo === n} className={verNo === n ? 'on' : ''} onClick={() => setVerNo(n)}>Version {n + 1}</button>)}
           </div>
         ) : null}
-        {tab === 'FEED' ? (
+        {drawn?.state === 'ok' || drawn?.state === 'loading' ? (
+          <div className="bp-meta-box">
+            <MetaFrame drawn={drawn} />
+            <p className="hint">{drawn.state === 'ok' ? `${placement.group} ${placement.label}, drawn by Meta from the ad exactly as it will be created.` : ''}</p>
+          </div>
+        ) : null}
+        {drawn?.state === 'error' && form ? <p className="hint bp-meta-err">Meta couldn’t draw this placement ({drawn.why}). Here is an approximation instead.</p> : null}
+        {drawn?.state === 'ok' || drawn?.state === 'loading' ? null : tab === 'FEED' ? (
           <div className="preview bp-feed">
             <div className="preview-head"><div className="pg">{(pageName || 'P').slice(0, 1)}</div><div><div className="n">{pageName || 'Your Page'}</div><div className="s">Sponsored</div></div></div>
             <div className="preview-text">{c.message || 'Primary text'}</div>
