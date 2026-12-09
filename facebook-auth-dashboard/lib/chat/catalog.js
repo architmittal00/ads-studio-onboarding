@@ -59,6 +59,13 @@ export async function resolveEntity(ctx, text, level = null) {
   let items = [];
   if (level !== "ad") items = await structure(ctx);
   let res = decide(rankCandidates(items, text, level));
+  // "the SR1503_Weekend campaign": when the person's words plus the level word are exactly ONE item's name, that is the one they mean (its copies are not).
+  if (res.status === "ambiguous" && level) {
+    const norm = (x) => String(x || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const word = { campaign: "campaign", adset: "ad set", ad: "ad" }[level];
+    const exact = res.candidates.filter((c) => norm(c.name) === norm(`${text} ${word}`) || norm(c.name) === norm(text));
+    if (exact.length === 1) res = { ...res, status: "found", candidates: exact };
+  }
   if (res.status === "none" && (!level || level === "ad")) {
     try { res = decide(rankCandidates(await searchAds(ctx, text), text, "ad")); } catch { /* an ad search that fails is "not found", not an error */ }
   }

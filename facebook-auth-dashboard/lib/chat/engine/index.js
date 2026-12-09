@@ -28,6 +28,9 @@ import { write } from "./writer";
 // The model is only ever asked a narrow question: classify this message / write this answer from this evidence / does it answer the question.
 
 const DRAWS_OWN = new Set(SPECS.map((x) => x.intent)); // skills that draw their own charts and quote facts
+/** True for a message that is a whole new question (so it is not the reply to a clarification we asked). */
+const newQuestionNotReply = (m) => { const q = String(m || "").trim(); const words = q.split(/\s+/).length; if (words <= 3 || /^\s*(\d+|first|second|third|fourth|fifth|1st|2nd|3rd)\b/i.test(q)) return false; return /\?\s*$/.test(q) || /^(what|which|how|why|show|list|compare|top|best|worst|who|when|where|back to|should|is|are|can|do|does|and|also)\b/i.test(q); };
+const RELEVANCE_ON = new Set(["explore", "why_changed", "account_health", "budget_advice", "creative_review", "funnel_diagnosis", "site_audit", "delivery_check", "lifecycle", "what_if", "explain_concept", "segment_trend", "breakdown_analysis"]);
 const PERIOD_INTENTS = new Set(["performance_lookup", "account_metrics", "entity_metrics", "entity_compare", "entity_decision", "ranked_scope", "entity_followup", "count_items", "landing_pages", "breakdown_analysis", "why_changed", "metric_trend", "funnel_diagnosis", "segment_trend", "delivery_check", "lifecycle", "creative_review", "account_health", "budget_advice", "decide_pause_or_scale", "rank_in_scope", "top_n_lookup"]);
 const INTENT_LABEL = { take_action: "a request to change something", site_audit: "a website audit", entity_followup: "a question about what I just showed", lifecycle: "a question about launches and changes", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
 
@@ -80,7 +83,9 @@ async function saveStated({ u, message, ctx, accountFacts, email, accountId }) {
 const metaIsOn = (u) => u.intent === "explain_previous";
 
 export async function runChatTurn(params) {
-  const { token, accountId, email, threadId, accountFacts = [], history = [], pending = null, lastEntities = null, lastFrame = null, lastProvenance = null, lastMemory = null, message: rawMessage, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
+  const { token, accountId, email, threadId, accountFacts = [], history = [], pending: pendingIn = null, lastEntities = null, lastFrame = null, lastProvenance = null, lastMemory = null, message: rawMessage, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
+  // A pending "which one did you mean?" is answered only by a REPLY ("2", "the second", part of a name), never by a new full question: that question is simply asked, and the old clarification is dropped.
+  const pending = pendingIn?.ask === "which_entity" && newQuestionNotReply(rawMessage) ? null : pendingIn;
   // "Show the numbers behind this" after a short answer: the same question again, at full size.
   const detail = DETAIL_Q.test(String(rawMessage || "")) && lastProvenance?.size && lastProvenance.size !== "full" && lastProvenance.question ? lastProvenance : null;
   const message = detail ? detail.question : rawMessage;
@@ -200,7 +205,7 @@ export async function runChatTurn(params) {
   }
   const wf = WORKFLOWS[u.intent];
   const size = detail ? "full" : answerSize({ intent: u.intent, slots: u.slots, message });
-  const run = { size, results: [], ledger: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, defaults: [], gaps: [], notes: [...(carried.inherited.length ? [`Carried over from the previous question because this one did not state its own: ${carried.inherited.join(", ")}. Say so in one short line so the person can correct it.`] : []), ...(ctxShift.mode === "switch" ? [`This question moves to a different scope than the previous answer (${ctxShift.switched.join(", ")}). Do not reuse the earlier items or their numbers.`] : [])], facts: accountFacts, slots: u.slots, events: u.events };
+  const run = { size, results: [], ledger: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, defaults: [], gaps: [], notes: [...(carried.inherited.length ? [`Carried over from the previous question because this one did not state its own: ${carried.inherited.join(", ")}. The period is already named in the answer, so do NOT add a sentence about carrying anything over (never write "same window as before" or "carried over"); mention it only if the person asks.`] : []), ...(ctxShift.mode === "switch" ? [`This question moves to a different scope than the previous answer (${ctxShift.switched.join(", ")}). Do not reuse the earlier items or their numbers.`] : [])], facts: accountFacts, slots: u.slots, events: u.events };
   if (keptPeriod) run.notes.push(`The period is ${keptPeriod}, because the person stated it earlier in this conversation and this question does not state another.`);
   const emit = () => stopCheck();
   mark = Date.now();
@@ -237,7 +242,9 @@ export async function runChatTurn(params) {
   const checks = [];
 
   // Check 1: does it answer the question that was asked? (a tiny yes/no call; one rewrite if not)
-  if (answer) {
+  // It costs a model call of 2-3 s on every answer, so it runs only where a wrong angle is plausible: open-ended questions. A one-line or short answer, and a skill whose figures are all bound
+  // from the data (and whose card is checked in code), cannot wander.
+  if (answer && size === "full" && RELEVANCE_ON.has(u.intent)) {
     try {
       const json = await chat({ model: CHAT_MODEL.id, maxTokens: 150, signal, timeoutMs: 30000, messages: [
         { role: "system", content: 'You check whether an answer addresses a question. Reply with JSON only: {"addresses": true|false, "reason": "one short sentence"}. "addresses" is false when the answer is mainly about something else than what was asked (for example a funnel report when a website review was asked).' },
@@ -286,6 +293,8 @@ export async function runChatTurn(params) {
     if (ub.length >= 2) checks.push({ check: "unbound_numbers", reason: ub.join(", ") });
     if (bound.unknown.length) checks.push({ check: "unknown_fact_ids", reason: bound.unknown.join(", ") });
   }
+  // A heading mark on the FIRST line ("# The five biggest...") turns the opening sentence into a banner: it is plain text. Section headings further down stay.
+  if (!failed) answer = answer.replace(/^\s*#{1,6}\s+/, "");
   // Tables and charts come from the data: for the skills that draw their own, a hand-typed table is removed (it can be sorted or labelled wrongly).
   if (!failed && DRAWS_OWN.has(u.intent)) answer = stripMarkdownTables(answer);
   // Thinking aloud in the answer ("Wait, I need to correct...") is never shown: one rewrite asking for the final answer only, then the paragraph is cut.

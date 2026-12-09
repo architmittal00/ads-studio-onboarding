@@ -85,6 +85,14 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: first live battery (2026-12-09) - what it found and what was fixed
+- A 132-turn battery (40 conversations, follow-ups, scope switches, dates) was run against production from Claude in Chrome through `/api/chat/send` with the signed-in session (no token handling), checking period, level, tool and answer shape per turn. First findings:
+  - A pending "which one did you mean?" swallowed the next, unrelated question ("back to the account: what was the total spend?" was answered with the clarification again). A whole new question now always wins over a pending clarification (`newQuestionNotReply`).
+  - "the SR1503_Weekend campaign" matched 3 items though one name equals "SR1503_Weekend campaign" exactly: the exact name now wins (`resolveEntity`).
+  - Answers carried chatter ("Same window as before", "carried over from your last question") and a leading "# " heading: the writer is told not to, and a heading on the first line is stripped.
+  - Every answer paid a third, serial model call (the relevance check, ~2.5 s): it now runs only for open-ended questions with a full-size answer.
+- Still open from the battery: "wasted money" has no skill (ranks by spend), latency of heavy questions (edits, landing pages), more findings to come when the run finishes.
+
 ### Ask Sentinel: a written date is the window; "of the 50 ad sets" is not a pointer (2026-12-09)
 - Found live: "Which of the 50 ad sets created since 10 Nov are still active?" answered for the previous answer's 12 rows over 25 Nov-8 Dec. Two causes: the pointer rule `of the <number>` read it as "the list you just showed" (my earlier rule), and "since 10 Nov" was not parsed as a date at all.
 - `refersBack` no longer fires when a question states its own scope (a date, a period, "created", "since") and points only by a count. `datesFromText` now reads "since / from / after 10 Nov" (up to today). Dates the person wrote are put into the slots of every data skill in the engine (before the workflow), so neither the model nor an earlier turn can override them.

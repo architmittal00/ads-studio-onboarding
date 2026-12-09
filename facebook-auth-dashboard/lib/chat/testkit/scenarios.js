@@ -112,6 +112,17 @@ export function buildScenarios(c) {
       { q: "Which ad sets were created in the last 7 days?", expect: {} },
       { q: "Which of the 50 ad sets created since 10 Nov are still active, and which are paused?", expect: { check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "list_entities")?.args; return a?.created_since === `${d(0).slice(0, 4)}-11-10` && r.intent !== "entity_followup" ? null : `intent ${r.intent}, created_since ${a?.created_since}`; } } },
     ] },
+    // ── from the live battery: back to the account after a campaign ──
+    { name: "back to the account after a campaign", turns: [
+      { q: "What was my ROAS in the last 14 days?", expect: { intent: "account_metrics" } },
+      { q: "which campaigns drove that?", expect: {} },
+      { q: "how is the Interest ABO 3 NOV campaign doing?", expect: {} },
+      { q: "back to the account: what was the total spend?", expect: { intent: "account_metrics", check: (r) => ((cap(r).results || []).some((x) => x.name === "get_account_metrics") ? null : `tools ${(cap(r).results || []).map((x) => x.name).join(",")} intent ${r.intent}`) } },
+    ] },
+    { name: "a new question is never swallowed by a pending 'which one?'", turns: [
+      { q: "How is the Interest ABO campaign doing?", expect: {} },
+      { q: "back to the account: what was the total spend?", expect: { check: (r) => ((cap(r).results || []).some((x) => x.name === "get_account_metrics") ? null : `tools ${(cap(r).results || []).map((x) => x.name).join(",")}; text ${r.text.slice(0, 100)}`) } },
+    ] },
     { name: "number, then another period: the metric stays", turns: [
       { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
       { q: "and for the last 30 days?", expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-30)} to ${d(-1)}` ? ((cap(r).results || [])[0]?.args?.metrics?.[0] === "roas" ? null : "metric lost") : `period ${periodOf(r)}`) } },
