@@ -746,3 +746,25 @@ export function fitEvidence(obj, max) {
   if (compacted.length) { o._shortened_lists = compacted; text = JSON.stringify(o); }
   return { text: text.length > max * 1.15 ? `${text.slice(0, max)}…[cut]` : text, compacted };
 }
+
+// ── the code-first router: can the WORDS alone say what this is, so the understanding model need not be called at all? ──
+// Only for a plain question about the ad numbers. A message that tells us something (a site change, a target, a launch) goes to the model, which also reads facts and events.
+const TELLS_US = /\b(target|goal|revamp\w*|redesign\w*|relaunch\w*|we (launched|changed|updated|started|stopped|added|moved|switched)|i (launched|changed|updated|started|stopped|added|moved|switched)|our (site|website|store|offer|sale)|my (site|website|store|offer|sale|target))\b/i;
+/** True when a code route is certain about this question (so the model call is skipped). `frames` are the helpers, passed in to keep this file free of cycles. */
+export function confidentRoute(message, { today, lastFrame, lastMemory, lastProvenance, pending }) {
+  const q = String(message || "").trim();
+  if (!q || q.length > 220 || pending?.ask || TELLS_US.test(q)) return null;
+  if (!/\?\s*$|^(show|list|give|tell|compare|rank|what|which|how|why|who|when|where|is|are|was|were|do|does|did|can|should|top|best|worst)\b/i.test(q)) return null;
+  if (metaQuestion(q, !!lastProvenance)) return "meta";
+  if (recallFrameFromText(q, lastMemory)) return "recall";
+  if (actionFromText(q)) return "action";
+  if (plainRankingFrame(q, today, lastFrame)) return "ranking";
+  if (accountScalarFrame(q, today, lastFrame)) return "account";
+  if (countFrameFromText(q, today, lastFrame)) return "count";
+  if (landingFrameFromText(q, today)) return "landing";
+  if (trendFrameFromText(q, today) && !mentionsFromText(q).length) return "trend";
+  if (whyFrameFromText(q, today) && !mentionsFromText(q).length) return "why";
+  if (breakdownFrameFromText(q, today)) return "breakdown";
+  if (patchFrame(q, lastFrame, today)) return "patch";
+  return null;
+}

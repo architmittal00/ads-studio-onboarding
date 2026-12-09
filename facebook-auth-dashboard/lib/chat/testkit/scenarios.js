@@ -93,6 +93,15 @@ export function buildScenarios(c) {
       { q: "Which ad sets have the highest cost per purchase across the whole account, not just the top spenders?", expect: { check: (r) => (/no period was named|last 7 days/i.test(JSON.stringify(r.out.provenance || {})) ? `provenance says a default: ${JSON.stringify(r.out.provenance).slice(0, 300)}` : null) } },
       { q: "what period is that?", expect: { check: (r) => (r.text.includes(d(-14)) && !/no period was named/i.test(r.text) ? null : `text: ${r.text.slice(0, 200)}`) } },
     ] },
+    { name: "plain questions are routed by code, without the understanding model", turns: [
+      { q: "Which ad sets have the highest cost per purchase in the last 14 days?", expect: { check: (r) => (r.out.timings?.model_skipped ? null : `the understanding model was called for a question the code can route (${JSON.stringify(r.out.timings)} ${r.out.intent})`) } },
+      { q: "What was my ROAS last week?", expect: { check: (r) => (r.out.timings?.model_skipped ? null : "the understanding model was called for a question the code can route") } },
+      { q: "Top 5 campaigns by spend in the last 7 days", expect: { check: (r) => (r.out.timings?.model_skipped ? null : "the understanding model was called for a question the code can route") } },
+      { q: "Where do my ads land?", expect: { check: (r) => (r.out.timings?.model_skipped ? null : "the understanding model was called for a question the code can route") } },
+      { q: "How many campaigns were live yesterday?", expect: { check: (r) => (r.out.timings?.model_skipped ? null : "the understanding model was called for a question the code can route") } },
+      { q: "and for ads?", expect: { check: (r) => (r.out.timings?.model_skipped ? null : "the understanding model was called for a question the code can route") } },
+      { q: "Our website is getting a revamp on 2 December and our target ROAS is 3", expect: { check: (r) => (r.out.timings?.model_skipped ? "a message that tells us something must go to the model" : null) } },
+    ] },
     { name: "number, then another period: the metric stays", turns: [
       { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
       { q: "and for the last 30 days?", expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-30)} to ${d(-1)}` ? ((cap(r).results || [])[0]?.args?.metrics?.[0] === "roas" ? null : "metric lost") : `period ${periodOf(r)}`) } },

@@ -19,7 +19,7 @@ import { routeEntityQuestion } from "./entityRoute";
 import { rankOrderOf, resolveReference, updateMemory } from "./memory";
 import { DETAIL_Q, answerSize, shrinkAnswer } from "./size";
 import { skillMatches } from "./matchers";
-import { datesFromText, actionFromText, recallFrameFromText, trendFrameFromText, whyFrameFromText, breakdownFrameFromText, plainRankingFrame, patchFrame, accountScalarFrame, metaQuestion, countFrameFromText, landingFrameFromText, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { confidentRoute, datesFromText, actionFromText, recallFrameFromText, trendFrameFromText, whyFrameFromText, breakdownFrameFromText, plainRankingFrame, patchFrame, accountScalarFrame, metaQuestion, countFrameFromText, landingFrameFromText, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -99,7 +99,9 @@ export async function runChatTurn(params) {
   onStatus("Understanding your question…");
   const tail = history.slice(-4).map((h) => `${h.role}: ${h.content.slice(0, 300)}`).join("\n");
   let mark = Date.now();
-  const u = await understand({ message, today, tail, pending, signal, bill: (json) => bill(usage, json, CHAT_MODEL) });
+  // Code first: when the words alone give a certain route, the understanding model is not called (it costs seconds and adds nothing the code does not already know).
+  const sure = confidentRoute(message, { today, lastFrame, lastMemory, lastProvenance, pending });
+  const u = sure ? { offTopic: false, intent: "explore", slots: {}, events: [], facts: [], codeRoute: sure } : await understand({ message, today, tail, pending, signal, bill: (json) => bill(usage, json, CHAT_MODEL) });
   stopCheck();
   const tUnderstand = Date.now() - mark;
   if (u.offTopic && !ON_TOPIC.test(message)) return reply(REFUSAL, { refused: true });
@@ -343,5 +345,5 @@ export async function runChatTurn(params) {
   const dropViz = (d) => { if (!d || typeof d !== "object" || Array.isArray(d)) return d; const { visuals, ...rest } = d; void visuals; return rest; };
   const capture = failed ? null : { v: 1, question: message, today, account: meta.name, currency: meta.currency, intent: u.intent, slots: u.slots, results: run.results.map((r) => ({ name: r.name, args: r.args, data: dropViz(r.data) })), visuals: ctx.visuals, items: run.items, gaps: run.gaps, notes: run.notes, computed: run.computed, ledger: run.ledger, answer, verdict: gistOut?.verdict || null, widgets: (gistOut?.items || []).map((v) => ({ type: v.type, title: v.title || "" })), checks, qframe, context: ctxShift, route: skillMatches(message, today, lastFrame).map((m) => m.id) };
   const memory = updateMemory(lastMemory, { statedPeriod: statedNow, question: message, intent: u.intent, slots: u.slots, answer, entities, facts: run.facts, periods: periodsOf(run.results) });
-  return { memory, provenance: u.intent === "explain_previous" ? lastProvenance : failed ? null : buildProvenance({ question: message, intent: u.intent, slots: u.slots, results: run.results, gaps: run.gaps, facts: run.facts, notes: run.notes, defaults: run.defaults, size }), capture, memo, entities, frame: u.intent === "entity_followup" ? undefined : frameOf(u), answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
+  return { memory, provenance: u.intent === "explain_previous" ? lastProvenance : failed ? null : buildProvenance({ question: message, intent: u.intent, slots: u.slots, results: run.results, gaps: run.gaps, facts: run.facts, notes: run.notes, defaults: run.defaults, size }), capture, memo, entities, frame: u.intent === "entity_followup" ? undefined : frameOf(u), answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark, total: Date.now() - started, model_skipped: u.codeRoute || null }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
 }
