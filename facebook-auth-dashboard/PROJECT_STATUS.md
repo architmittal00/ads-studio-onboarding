@@ -85,6 +85,11 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: live battery round 3 (2026-12-09)
+- Found by tracing the hypothetical conversations: `updateMemory` had a broken else-if chain (my earlier edit), so the conversation's focus was NEVER set from a ranking or a located item: "that one", "it", "that campaign" after "which campaign has the best ROAS?" resolved to nothing. Fixed.
+- "how does that compare to the account?" stays about the item, not the account's own number. "and the best?" / "what about CTR?" inside a ranking-inside-an-item keep that scope. After comparing two items, "which is better?" / "what about ROAS?" re-ask the same comparison.
+- Hypothetical conversations: known gaps 70 -> 48 turns (all three stand-in models, 644 turns).
+
 ### Ask Sentinel: live battery round 2 (2026-12-09)
 - Month names are periods ("in November", "December so far", "October 2025"): they were ignored and fell back to 7 or 30 days.
 - Names typed without "campaign" / "ad set" ("Compare Combos_ AOV Push and Red Sandalwood", "How is Samapati_10 sept doing?") are found in the account's list and quoted before routing (`quoteNames` in `catalog.js`).
