@@ -380,7 +380,9 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
         {step === "done" && (
           <div style={{ marginTop: 16 }}>
             <p style={{ fontWeight: 600, marginBottom: 4 }}>
-              {failedResults.length === 0
+              {(fixAsk === "ask" || fixAsk === "running") && results.some((r) => r.needsNew && r.canRebuild)
+                ? (fixAsk === "running" ? "Creating the new creative and adding the ad…" : `${results.filter((r) => r.success).length} of ${results.length} duplicated so far.`)
+                : failedResults.length === 0
                 ? `All ${results.length} duplicated successfully.`
                 : `${results.length - failedResults.length} of ${results.length} duplicated successfully.`}
             </p>
@@ -420,7 +422,7 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
             )}
             {failedResults.length > 0 && (
               <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6, maxHeight: 200, overflowY: "auto" }}>
-                {failedResults.filter((r) => !(fixAsk === "ask" && r.needsNew && r.canRebuild)).map((r, i) => (
+                {failedResults.filter((r) => !((fixAsk === "ask" || fixAsk === "running") && r.needsNew && r.canRebuild)).map((r, i) => (
                   <div key={i} className={styles.error} style={{ fontSize: 12.5 }}>
                     {r.adName} → {r.adsetName}: {r.error}
                   </div>
