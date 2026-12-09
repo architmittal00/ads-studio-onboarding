@@ -268,6 +268,8 @@ export async function setStoryFile(acct: string, adId: string, file: File) {
 
 export const removeStory = (acct: string, adId: string) => mapAd(acct, adId, (a) => ({ ...a, story: null }));
 export const removeAds = (acct: string, ids: string[]) => update(acct, (d) => ({ ...d, ads: d.ads.filter((a) => !ids.includes(a.id)) }));
+/** The ads that launched are taken out of the library; the ones that failed stay for another try. */
+export const removeLaunched = (acct: string) => update(acct, (d) => ({ ...d, ads: d.ads.filter((a) => a.launch !== 'done') }));
 export const clearDraft = (acct: string) => update(acct, (d) => ({ ...d, ads: [], notes: [], run: null }));
 
 // ── Writing the text with AI ──
@@ -288,6 +290,8 @@ export async function writeAdCopy(acct: string, adId: string, ctx: AiContext) {
   const m = a?.main.media;
   if (!a || !m || a.aiBusy) return;
   patchAd(acct, adId, { aiBusy: true, aiTried: true, aiNote: '' });
+  // What the person had typed when the AI was asked: if they type while it works, their text stays (the AI's versions are added next to it).
+  const asked = { message: a.copy.message, headline: a.copy.headline, description: a.copy.description };
   try {
     const r = await aiSlot(() => apiPost<CopyResult>('ai-copy', {
       accountId: acct, kind: m.videoId ? 'VIDEO' : 'IMAGE', imageHash: m.imageHash, videoId: m.videoId, versions: MAX_VERSIONS,
@@ -295,13 +299,22 @@ export async function writeAdCopy(acct: string, adId: string, ctx: AiContext) {
       draft: { message: a.copy.message, headline: a.copy.headline, description: a.copy.description },
     }));
     const all = r.copies?.length ? r.copies : [r.copy];
-    mapAd(acct, adId, (x) => ({
-      ...x,
-      copy: { ...x.copy, message: all[0].primary_text, headline: all[0].headline, description: all[0].description },
-      extras: all.slice(1, MAX_VERSIONS).map((o) => ({ message: o.primary_text, headline: o.headline, description: o.description })),
-      aiBusy: false,
-      aiNote: all.map((o, i) => (o.warnings?.length ? `${all.length > 1 ? `Version ${i + 1}: ` : ''}${o.warnings.join(' ')}` : '')).filter(Boolean).join(' '),
-    }));
+    const toVersion = (o: (typeof all)[number]) => ({ message: o.primary_text, headline: o.headline, description: o.description });
+    const warn = all.map((o, i) => (o.warnings?.length ? `${all.length > 1 ? `Version ${i + 1}: ` : ''}${o.warnings.join(' ')}` : '')).filter(Boolean).join(' ');
+    mapAd(acct, adId, (x) => {
+      const typed = x.copy.message !== asked.message || x.copy.headline !== asked.headline || x.copy.description !== asked.description;
+      if (typed) {
+        // The person typed while the AI was writing: their text is version 1 and stays as it is; the AI's versions come after it.
+        return { ...x, extras: all.slice(0, MAX_VERSIONS - 1).map(toVersion), aiBusy: false, aiNote: `You typed while the AI was writing, so your text stays as Version 1 and the AI's versions were added after it. ${warn}`.trim() };
+      }
+      return {
+        ...x,
+        copy: { ...x.copy, message: all[0].primary_text, headline: all[0].headline, description: all[0].description },
+        extras: all.slice(1, MAX_VERSIONS).map(toVersion),
+        aiBusy: false,
+        aiNote: warn,
+      };
+    });
   } catch (e) {
     patchAd(acct, adId, { aiBusy: false, aiNote: errorText(e) });
   }
