@@ -74,6 +74,25 @@ export function buildScenarios(c) {
       { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
       { q: "what about the cost per purchase?", expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-7)} to ${d(-1)}` ? ((cap(r).results || [])[0]?.args?.metrics?.includes("cost_per_purchase") ? null : "metric not changed") : `period ${periodOf(r)}`) } },
     ] },
+    // ── a period the person STATED stays until they state another (found live: "last 14 days", then a question with no period, fell back to 7 days) ──
+    ...[
+      ["Which ad sets wasted money in the last 14 days?", "Which ad sets have the highest cost per purchase across the whole account, not just the top spenders?"],
+      ["Top 5 campaigns by spend in the last 14 days", "which ad sets have the worst ROAS?"],
+      ["What was my ROAS in the last 14 days?", "and which campaigns have the best ROAS?"],
+      ["What was my ROAS in the last 14 days?", "which ads have the highest CTR?"],
+      ["Which campaigns had the most spend in the last 14 days?", "what is the cost per purchase of the whole account?"],
+      ["Which ad sets wasted money in the last 14 days?", "which ad sets have the lowest ROAS across the entire account?"],
+      ["How much did I spend in the last 14 days?", "which ad sets have the highest cost per purchase?"],
+    ].map(([a, b], i) => ({ name: `a stated period carries to the next question ${i + 1}`, turns: [
+      { q: a, expect: {} },
+      { q: b, expect: { check: (r) => (periodOf(r) === `${d(-14)} to ${d(-1)}` ? null : `period ${periodOf(r)}, wanted ${d(-14)} to ${d(-1)}`) } },
+      { q: `${b.replace(/\?$/, "")} in the last 3 days?`, expect: { check: (r) => (periodOf(r) === `${d(-3)} to ${d(-1)}` ? null : `a newly stated period did not win: ${periodOf(r)}`) } },
+    ] })),
+    { name: "a carried period is explained as the one the person stated", turns: [
+      { q: "Which ad sets wasted money in the last 14 days?", expect: {} },
+      { q: "Which ad sets have the highest cost per purchase across the whole account, not just the top spenders?", expect: { check: (r) => (/no period was named|last 7 days/i.test(JSON.stringify(r.out.provenance || {})) ? `provenance says a default: ${JSON.stringify(r.out.provenance).slice(0, 300)}` : null) } },
+      { q: "what period is that?", expect: { check: (r) => (r.text.includes(d(-14)) && !/no period was named/i.test(r.text) ? null : `text: ${r.text.slice(0, 200)}`) } },
+    ] },
     { name: "number, then another period: the metric stays", turns: [
       { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
       { q: "and for the last 30 days?", expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-30)} to ${d(-1)}` ? ((cap(r).results || [])[0]?.args?.metrics?.[0] === "roas" ? null : "metric lost") : `period ${periodOf(r)}`) } },
@@ -131,7 +150,7 @@ export function buildScenarios(c) {
     ] },
     { name: "a number, then a different question about a named campaign", turns: [
       { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
-      { q: "Which ads inside the Interest ABO 3 NOV campaign have the lowest CTR?", expect: { intent: "ranked_scope", check: (r) => (periodOf(r) === `${d(-14)} to ${d(-1)}` ? null : `period ${periodOf(r)}`) } },
+      { q: "Which ads inside the Interest ABO 3 NOV campaign have the lowest CTR?", expect: { intent: "ranked_scope", check: (r) => (periodOf(r) === `${d(-7)} to ${d(-1)}` ? null : `the stated week did not carry: period ${periodOf(r)}`) } },
     ] },
     // ── ambiguity and unknowns ──
     { name: "a name that exists nowhere is said so, not guessed", turns: [

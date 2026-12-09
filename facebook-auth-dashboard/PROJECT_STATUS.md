@@ -85,6 +85,12 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: a stated period stays until another is stated (2026-12-09)
+- Found live: "Which ad sets wasted money in the last 14 days?" then "Which ad sets have the highest cost per purchase across the whole account?" answered for the last 7 days. The period was only carried when the new question looked like a continuation of the last one; any scope change ("whole account", another level) dropped it.
+- Now the conversation memory keeps the last period the person STATED (`memory.period`); a question that states none uses it, whatever it is about (`engine/index.js`, before the workflow). A question that states its own period wins; a patch ("and last 30?") keeps its own. The answer's "How I got this" says the period came from earlier, never "no period was named".
+- Also: "which ad sets / which ones have the highest X across the whole account" is read as a ranking (it used to be mistaken for an account total).
+- Tests: 8 conversations in `testkit/scenarios.js` ("a stated period carries…"), three stand-in models each. Not verified on the real model or in the browser. Still open: "wasted money" has no skill of its own (it ranks by spend).
+
 ### Ask Sentinel: conversation memory, any-level follow-ups, 40 hypothetical conversations (2026-12-09)
 - **Memory across turns**: `engine/memory.js` keeps the focus item, the last compared pair, the items shown and a recall stack (question, answer, figures per turn) in the assistant message meta. "it", "the third one", "that campaign", "which campaign is it in?" resolve from it.
 - **One entity router** (`engine/entityRoute.js`): decision / rank-inside / numbers / compare for a campaign, ad set or ad found at ANY level; asks when the name is missing or ambiguous and continues the original question from the reply.
