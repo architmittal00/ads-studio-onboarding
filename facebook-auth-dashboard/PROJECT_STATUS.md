@@ -85,6 +85,12 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Bulk Launch: several text versions together with separate Stories/Reels media (2026-12-09)
+- Real launch (3 ads): "Meta didn't accept several text versions (Multiple bodies assets cannot be applied to rule no. 1 ...), so this ad uses the first version only". It is NOT a Meta limit (Ads Manager does it): `placementCreativeParams` (`launch-ad/lib/launch.ts`) put the texts unlabelled in `asset_feed_spec` and the two placement rules named only the media.
+- Tested with Meta's validate-only mode on a real account (a temporary probe route, merged and removed; nothing created), 5 shapes: the old shape was refused with that exact error; giving ALL versions of a text the SAME `adlabels` name and naming it in both rules (`body_label`, and `title_label` / `description_label` for several headlines or descriptions) was **accepted**, also one rule per text and `optimization_type: PLACEMENT`, and AUTOMATIC_FORMAT. Ads Manager's own placement-customised ad labels every asset and names `video_label`, `body_label`, `title_label`, `link_url_label` in each rule.
+- Now every version carries one shared label and both rules name it; a single text stays unlabelled as before. Check in `lib/chat/checks.js` (the test bundle now stubs `server-only`). The first-version-only fallback stays for any other refusal.
+- Not checked: an actual launch from the Bulk page, and how Meta rotates the versions inside the two rules once the ad runs.
+
 ### Duplicate ad: no error while the single-video copy is being made (2026-12-09)
 - Reported: after clicking "Yes, create a new creative" the window showed Meta's refusal (a red error) and "0 of 1 duplicated successfully" while the copy was being created. The pending refusal is now hidden while the question is open AND while the new creative is being made (`BulkDuplicateAdsModal.js`), and the header says "Creating the new creative and adding the ad..." instead of a failure count. If the new creative also fails, its error is shown.
 

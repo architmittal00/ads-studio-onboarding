@@ -298,21 +298,29 @@ export function placementCreativeParams(form: FormState, withVariants = true) {
   if (storySpec.publisher_platforms.includes('facebook')) storySpec.facebook_positions = ['story', 'facebook_reels'];
   if (storySpec.publisher_platforms.includes('instagram')) storySpec.instagram_positions = ['story', 'reels'];
 
+  // Several versions of a text (primary text, headline, description) go with the per-placement media like this: every version carries the SAME
+  // label and both placement rules name that label (body_label / title_label / description_label). Without the label Meta refuses the creative
+  // ("Multiple bodies assets cannot be applied to rule no. 1"); checked with Meta's validate-only mode on a real account.
+  const lists = textLists(ad, withVariants);
+  const shared = (items: { text: string }[], name: string) => (items.length > 1 ? items.map((x) => ({ ...x, adlabels: [{ name }] })) : items);
+  const bodyLabel = lists.bodies.length > 1 ? { body_label: { name: 'text_versions' } } : {};
+  const titleLabel = lists.titles.length > 1 ? { title_label: { name: 'headline_versions' } } : {};
+  const descLabel = lists.descriptions.length > 1 ? { description_label: { name: 'description_versions' } } : {};
+  const textLabels = { ...bodyLabel, ...titleLabel, ...descLabel };
   const feed: any = {
     ...(images.length ? { images } : {}),
     ...(videos.length ? { videos } : {}),
-    bodies: textLists(ad, withVariants).bodies,
+    bodies: shared(lists.bodies, 'text_versions'),
     link_urls: [{ website_url: ad.link.trim() }],
     call_to_action_types: [ad.cta],
     ad_formats: [images.length && videos.length ? 'AUTOMATIC_FORMAT' : videos.length ? 'SINGLE_VIDEO' : 'SINGLE_IMAGE'],
     asset_customization_rules: [
-      { customization_spec: storySpec, ...labelOf(storyMedia.video, STORY), priority: 1 },
-      { customization_spec: { publisher_platforms: platforms }, ...labelOf(baseMedia.video, MAIN), priority: 2 },
+      { customization_spec: storySpec, ...labelOf(storyMedia.video, STORY), ...textLabels, priority: 1 },
+      { customization_spec: { publisher_platforms: platforms }, ...labelOf(baseMedia.video, MAIN), ...textLabels, priority: 2 },
     ],
   };
-  const lists = textLists(ad, withVariants);
-  if (lists.titles.length) feed.titles = lists.titles;
-  if (lists.descriptions.length) feed.descriptions = lists.descriptions;
+  if (lists.titles.length) feed.titles = shared(lists.titles, 'headline_versions');
+  if (lists.descriptions.length) feed.descriptions = shared(lists.descriptions, 'description_versions');
   const story: any = { page_id: ad.pageId };
   if (ad.instagramUserId) story.instagram_user_id = ad.instagramUserId;
   const name = `${ad.name.trim() || form.adset.name.trim()} - Creative`;

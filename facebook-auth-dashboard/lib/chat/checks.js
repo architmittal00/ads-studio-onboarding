@@ -5,6 +5,7 @@ import { checkReplay, replayCapture } from "./replay";
 import { decideEntity, fatigueScore, premiseCheck } from "./engine/analyzers";
 import { NON_VIDEO_REFUSAL, singleVideoFit } from "../videoGoals";
 import { planCompatibleCreative } from "../adCreativeClone";
+import { placementCreativeParams } from "../../launch-ad/lib/launch";
 import { rankCandidates, decide, pickCandidate, quoteNames } from "./catalog";
 import { SPECS, specFor } from "./skillspec";
 import { skillMatches } from "./engine/matchers";
@@ -294,6 +295,15 @@ export const CHECKS = [
     const plan = planCompatibleCreative(src, "Ad - Copy");
     const v = plan?.payload?.object_story_spec?.video_data;
     return plan?.kind === "video" && v?.video_id === "v1" && v?.message === "Body" && v?.title === "Title" && v?.call_to_action?.type === "SHOP_NOW" && v?.call_to_action?.value?.link === "https://shop.example/p" && plan.payload.url_tags === "utm_source=x" ? null : JSON.stringify(plan).slice(0, 300);
+  } },
+  { name: "Bulk Launch: several text versions with separate Stories/Reels media share one label that both placement rules name", run: () => {
+    const form = { ad: { kind: "UPLOAD", name: "Ad", message: "Text 1", headline: "Head 1", description: "", extraTexts: [{ message: "Text 2", headline: "Head 2", description: "" }, { message: "Text 3", headline: "Head 3", description: "" }], ratio: "1:1", storyRatio: "9:16", videoId: "v1", imageHash: "h1", storyVideoId: "v2", storyImageHash: "h2", link: "https://x.example", cta: "SHOP_NOW", pageId: "p", urlTags: {} }, adset: { name: "Set", placement: "AUTO", platforms: [] } };
+    const f = placementCreativeParams(form, true).asset_feed_spec;
+    const labelled = (items, name) => items.length === 3 && items.every((x) => (x.adlabels || []).some((l) => l.name === name));
+    const rulesNameThem = f.asset_customization_rules.length === 2 && f.asset_customization_rules.every((r) => r.body_label?.name === "text_versions" && r.title_label?.name === "headline_versions");
+    const single = placementCreativeParams(form, false).asset_feed_spec;
+    const singleOk = single.bodies.length === 1 && !single.bodies[0].adlabels && single.asset_customization_rules.every((r) => !r.body_label && !r.title_label);
+    return labelled(f.bodies, "text_versions") && labelled(f.titles, "headline_versions") && rulesNameThem && singleOk ? null : JSON.stringify({ bodies: f.bodies, rules: f.asset_customization_rules }).slice(0, 400);
   } },
   { name: "context corpus: every question continues, switches or stands alone as labelled", run: () => { const bad = []; for (const c of CONTEXT_CORPUS) { const got = contextShift(c.q, c.last).mode; if (got !== c.expect) bad.push(`"${c.q.slice(0, 60)}" expected ${c.expect}, got ${got}`); } return bad.length ? `${bad.length} of ${CONTEXT_CORPUS.length}: ${bad.slice(0, 6).join(" || ")}` : null; } },
   { name: "period corpus: written periods and dates are read as labelled", run: () => { const bad = []; for (const c of PERIOD_CORPUS) { if (c.dates) { const d = datesFromText(c.q, "2026-12-09"); if (!d || d.since !== c.dates[0] || d.until !== c.dates[1]) bad.push(`"${c.q}" dates ${bag(d)}`); } else { const n = periodFromText(c.q, c.today || null); if (n !== c.days) bad.push(`"${c.q}" days ${n}, expected ${c.days}`); } } return bad.length ? `${bad.length} of ${PERIOD_CORPUS.length}: ${bad.join(" || ")}` : null; } },
