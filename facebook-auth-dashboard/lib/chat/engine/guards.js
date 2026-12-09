@@ -175,6 +175,8 @@ export function claimsFromText(question) {
 // ── the period a question STATES in its own words (the model's slot is not trusted for the data skills: "3 NOV" once became "1 day") ──
 const WORD_NUM = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, ten: 10, fourteen: 14, thirty: 30 };
 /** Days a question names ("last 7 days", "past two weeks", "last week", "last month", "yesterday"), or null. */
+/** 1 (Monday) to 7 (Sunday) of an ISO date. */
+export const weekdayOf = (iso) => ((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
 export function periodFromText(question, today = null) {
   const q = String(question || "");
   const m = q.match(/\b(?:last|past|previous)\s+(\d+|a|one|two|three|four|five|six|seven|ten|fourteen|thirty)\s+(day|week|month)s?\b/i);
@@ -182,6 +184,7 @@ export function periodFromText(question, today = null) {
   if (/\b(?:last|past|previous) fortnight\b|\bpast two weeks\b/i.test(q)) return 14;
   if (/\b(?:last|past|previous) quarter\b/i.test(q)) return 90;
   if (today && /\bthis month\b|\bmonth (so far|to date)\b|\bmtd\b/i.test(q)) { const d = Number(String(today).slice(8, 10)) - 1; return Math.max(d, 1); }
+  if (today && /\bthis week\b|\bweek (so far|to date)\b|\bwtd\b/i.test(q)) return Math.max(weekdayOf(today) - 1, 1); // Monday to yesterday
   if (/\b(?:last|past|previous) week\b/i.test(q)) return 7;
   if (/\b(?:last|past|previous) month\b/i.test(q)) return 30;
   if (/\byesterday\b/i.test(q)) return 1;
@@ -616,9 +619,12 @@ export function lookupFromText(question, base = {}) {
 }
 
 /** A safety net on top of the model's classification: a question only about delivery or frequency is a delivery question; a plain ranking is a lookup. */
+const LIFECYCLE_Q = /\b(what|which|show|list|any)\b[^.?!]*\b(was|were|got|been|new)?\s*(launched|created|changed|edited|paused|turned off|switched off|added)\b|\bwhat (changes|edits)\b|\bnew (ad ?sets|campaigns|ads)\b|\bwho (made|changed|edited|created|launched|paused|turned)\b|\bwhen (was|were|did)\b[^.?!]*\b(launch\w*|creat\w*|paus\w*|start\w*|chang\w*|edit\w*)\b/i;
 export function routeOverride(question, intent) {
   if (CART_LEAK_RE.test(String(question || "")) && ["explore", "performance_lookup", "breakdown_analysis", "segment_trend", "account_health"].includes(intent)) return "funnel_diagnosis";
   if (intent === "explore" && RANKING_Q.test(question) && !NOT_PLAIN_RANKING.test(question)) return "performance_lookup";
+  // "what was launched / changed this week?", "who edited X?", "when was Y paused?": the launch and edit history, not a ranking of numbers
+  if (["explore", "performance_lookup", "account_health"].includes(intent) && !metricsAsked(question).length && LIFECYCLE_Q.test(question)) return "lifecycle";
   const asked = metricsAsked(question);
   if (!asked.length || !asked.every((k) => DELIVERY_FAMILY.has(k))) return intent;
   if (!["why_changed", "account_health", "explore", "segment_trend"].includes(intent)) return intent;

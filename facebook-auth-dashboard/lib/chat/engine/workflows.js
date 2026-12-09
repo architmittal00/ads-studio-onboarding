@@ -9,7 +9,7 @@ import { detectBreak } from "../visuals";
 import { Cancelled } from "../llm";
 import { describe } from "./describe";
 import { planQueries } from "./plan";
-import { nameHas, CART_LEAK_Q, DEFAULT_SHIFT_PCT, EVENT_Q, entityColumns, coverageOf, fitEvidence, matchEntities, periodArgs, scenarioMove, takeCount } from "./guards";
+import { weekdayOf, nameHas, CART_LEAK_Q, DEFAULT_SHIFT_PCT, EVENT_Q, entityColumns, coverageOf, fitEvidence, matchEntities, periodArgs, scenarioMove, takeCount } from "./guards";
 
 // Step 2 of a turn: a CODED workflow per intent. The fixed list of data steps runs in code (in parallel where it can); the model never
 // chooses tools here. Each workflow returns an evidence bundle for the writer, or { ask } when a required input is missing.
@@ -31,6 +31,12 @@ function period(slots, dflt) {
 }
 
 /** A period nobody named is a default: record it (the next question "what period did you use?" reads it) and tell the writer to say so. */
+/** The window for launches and edits: stated dates, or "this week" (Monday to today), or the last n days up to today. */
+function eventWindow(question, s, today, n) {
+  if (s.since) return { since: s.since, until: s.until && s.until >= s.since ? s.until : today };
+  if (/\bthis week\b|\bweek (so far|to date)\b/i.test(question)) return { since: addDays(today, -(weekdayOf(today) - 1)), until: today };
+  return { since: addDays(today, -(n - 1)), until: today };
+}
 function defaultPeriod(run, days, stated) {
   if (stated) return;
   run.defaults.push(`the last ${days} days (no period was named)`);
@@ -368,8 +374,11 @@ async function recall(run, { emit }) {
 async function lifecycle(run, { emit }) {
   const s = run.slots;
   const today = run.ctx.today;
+  const thisWeek = /\bthis week\b|\bweek (so far|to date)\b/i.test(run.question);
+  defaultPeriod(run, 30, !!(s.last_n_days || s.since));
   const n = s.last_n_days || 30;
-  const win = s.since ? { since: s.since, until: s.until && s.until >= s.since ? s.until : today } : { since: addDays(today, -(n - 1)), until: today };
+  // edits and launches run up to TODAY: "this week" is Monday to today
+  const win = eventWindow(run.question, s, today, n);
   const level = s.level || "adset";
   const named = s.name_contains ? { name_contains: s.name_contains } : {};
   const [ents, changes] = await Promise.all([
@@ -379,6 +388,7 @@ async function lifecycle(run, { emit }) {
   emit(0); emit(1);
   noteChanges(run, changes);
   local(run, "Lining the launches up with who made them");
+  run.notes.push(`The window is ${win.since} to ${win.until}${thisWeek ? " (this week = Monday to today)" : ""}. Use exactly this window in the answer; never describe another week or cite edits outside it.`);
   if (ents) run.computed.launched = { level, window: `${win.since} to ${win.until}`, count: ents.total_matching, newest: ents.items?.[0] ? { name: ents.items[0].name, date: ents.items[0].created } : null };
   run.notes.push("Launch date = the day the entity was created in the account (a copy of an existing ad set gets the date of the copy). A date inside a name (for example '3 Nov') is a label, not a launch date. Match launches to the edit groups by name and day to say who made them; when a launch has no matching edit, give the date without a name. Newest first.");
   emit(2);
@@ -391,7 +401,7 @@ export async function fillGaps(run) {
     const today = run.ctx.today;
     const s = run.slots || {};
     const n = Math.min(s.last_n_days || 30, 60);
-    const win = s.since ? { since: s.since, until: s.until && s.until >= s.since ? s.until : today } : { since: addDays(today, -(n - 1)), until: today };
+    const win = eventWindow(run.question, s, today, n);
     const r = await call(run, "Edits made in the account", "get_changes", { ...win, limit: 60 });
     noteChanges(run, r);
     if (r) run.notes.push("The question is about when or by whom something happened, so the account's edit history was read as well: use it for dates and names.");

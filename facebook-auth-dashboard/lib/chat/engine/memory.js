@@ -71,7 +71,7 @@ export function rankOrderOf(metric, order) {
 
 // ── a question about ONE item's numbers ──
 const HOW_IS = /\b(how (is|are|was|were|did|has|have|'?s)|how's|hows|what about|how about|tell me about|show me|what('?s| is| was| were)|give me)\b/i;
-const NOT_ENTITY_Q = /\b(should|why|compare|vs|versus|top|best|worst|highest|lowest|which|rank\w*|trend|week by week|day by day|over time|how many|number of|landing|url|by (device|age|gender|placement|region|country))\b|\bwho\b/i;
+const NOT_ENTITY_Q = /\b(should|why|compare|vs|versus|top|best|worst|highest|lowest|which|rank\w*|trend|week by week|day by day|over time|how many|number of|landing|url|by (device|age|gender|placement|region|country))\b|\bwho\b|\b(launched|created|changed|edited|updated|paused|turned off|added|started|new|recently)\b|\bwhen\b/i;
 export const DEFAULT_ENTITY_METRICS = ["roas", "spend", "purchases", "cost_per_purchase"];
 /**
  * A question about the numbers of ONE named or referred-to item ("How is the Interest ABO campaign doing?", "what's its CPA?", "and its frequency?", "how about the ASC+ ABO campaign for last month?").
