@@ -521,6 +521,7 @@ async function lookup(run, { emit }) {
       if (r.list_is_capped_not_a_total) run.gaps.push(`The list is capped at the ${r.list_is_capped_not_a_total} biggest-spending ${r.level}s: ${r.list_is_capped_not_a_total} is NOT the total number of ${r.level}s in the account.`);
       if (r.listed_items_cover_pct_of_scope_spend !== null && r.listed_items_cover_pct_of_scope_spend !== undefined && r.listed_items_cover_pct_of_scope_spend < 90) run.gaps.push(`The ${r.level}s listed (the 300 biggest spenders) cover ${r.listed_items_cover_pct_of_scope_spend}% of the account's spend in this period, so the ranking describes that part.`);
     }
+    if (s.waste) run.notes.push("The question is about WASTED money: spend that bought little. Here the items are ranked by cost per purchase, highest first, against the account's own cost per purchase. Say plainly which ones spent much more per purchase than the account and by how much (use the facts). If an item spent a meaningful amount with no purchases at all, it has no cost per purchase: say that it spent without any purchase. Do NOT answer with the biggest spenders unless they are also the least efficient, and never say \"nothing is wasted\" without comparing to the account's figure.");
     if ((s.top_n || 1) < 5) run.notes.push(`The person asked for the top ${s.top_n || 1}: answer with that one first, the others are context.`);
     emit(0); emit(1);
     return;

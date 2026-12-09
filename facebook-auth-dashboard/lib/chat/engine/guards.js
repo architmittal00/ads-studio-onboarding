@@ -420,8 +420,15 @@ const PLURAL_RANK = /\b(top|best|worst|highest|lowest|biggest|largest|most|least
  * A plain ranking of campaigns / ad sets / ads over the whole account, read from the question's words (level, metric, which end, how many, period).
  * null when it names a scope (a ranking inside a campaign), a cut, a trend, a reason, a decision or the account itself. The model's own slots never override this.
  */
+/** "Which ad sets wasted money?", "what is burning my budget?": spend that bought little. Judged by cost per purchase (the worst first) against the account's own. */
+const WASTE_Q = /\b(wast(?:ed|e|es|ing)|burn(?:ed|ing|s|t)?|bleed(?:ing|s)?|losing money|lost money|inefficient|overspen(?:d|ding|t)|not converting|no purchases|dead spend|money (?:down the drain|drain))\b/i;
 export function plainRankingFrame(question, today, lastFrame = null) {
   const q = String(question || "");
+  if (WASTE_Q.test(q) && !DECIDE_Q.test(q) && !/\b(why|explain|mean|means|how (do|can) i)\b/i.test(q)) {
+    const lvl = /\bad ?sets?\b|\badsets?\b/i.test(q) ? "adset" : /\bcampaigns?\b/i.test(q) ? "campaign" : /\b(ads?|creatives?)\b/i.test(q) ? "ad" : "adset";
+    const dates = datesFromText(q, today);
+    return { level: lvl, metric: "cost_per_purchase", order: "top", top_n: 5, ...(dates ? { since: dates.since, until: dates.until, last_n_days: null } : { last_n_days: periodFromText(q, today) }), breakdown: "none", waste: true };
+  }
   if (rankFrameFromText(q) || DECIDE_Q.test(q) || (ACCOUNT_WORDS.test(q) && !/\b(which|what)\s+(\w+\s+){0,2}(campaigns|ad ?sets|adsets|ads)\b/i.test(q)) || CART_LEAK_RE.test(q)) return null;
   if (/\b(why|should|compare|vs|versus|trend|over time|week by week|landing|urls?|links?|pages?|audit|review|explain|mean|means)\b|\bby (device|age|gender|placement|region|country|hour|day|week|month)\b|\b(iphone|android|ipad|desktop|mobile)\b/i.test(q)) return null;
   const singular = SINGULAR_LEAD.test(q);
