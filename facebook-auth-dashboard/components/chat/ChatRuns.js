@@ -120,6 +120,7 @@ export function ChatRunsProvider({ children }) {
           else if (ev.type === "plan") patch(key, { plan: { steps: ev.steps, done: 0, skills: ev.skills } });
           else if (ev.type === "step") setRuns((r) => (r[key]?.plan ? { ...r, [key]: { ...r[key], plan: { ...r[key].plan, done: ev.n } } } : r));
           else if (ev.type === "done") { finished = true; finish(key, ev.message, ev.allowance); }
+          else if (ev.type === "allowance") { if (ev.allowance) setAllowance(ev.allowance); }
           else if (ev.type === "error") { finished = true; drop(key); setLastError({ threadId: key, error: ev.error, tick: ++tick.current }); }
         }
       }

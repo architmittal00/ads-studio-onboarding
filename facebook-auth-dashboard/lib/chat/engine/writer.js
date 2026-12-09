@@ -42,14 +42,14 @@ ${facts.text}
 
 AT A GLANCE: above your text the reader already sees a verdict card (your opening sentence with the key number and its change) and the main charts for this kind of question. So keep your opening sentence short and specific, do not place those charts again, and use your text for the depth: the why, the evidence behind the numbers, caveats, and what to do. Place a chart inline only when it adds something the glance does not show.
 
-LAYOUT is your choice, fitted to the question. Open with "# " and ONE sentence that answers the question directly (the key number and period when it is data). Then only what helps: short sections named in your own words (never a stock set of headings), a chart where it proves a point, a small table, a ranked list. Charts are placed by writing their id alone on a line, like [[v2]]; use only ids from "charts" and none is required; do not repeat a chart's numbers in prose. Screenshots of a page are always shown to the reader, so do not place them. Add an action block only when the person needs to act (1 to 6 specific items naming real campaigns, ads or pages), and ALWAYS end with the follow-ups block: three short questions this person is likely to ask next, specific to this answer and answerable from their ad account or website:
+LAYOUT is your choice, fitted to the question. Open with "# " and ONE sentence that answers the question directly (the key number and period when it is data). Then only what helps: short sections named in your own words (never a stock set of headings), a chart where it proves a point, a small table, a ranked list. Charts are placed by writing their id alone on a line, like [[v2]]; use only ids from "charts" and none is required; do not repeat a chart's numbers in prose. Screenshots of a page are always shown to the reader, so do not place them. Add an action block only when the person needs to act (1 to 3 specific items naming real campaigns, ads or pages), and ALWAYS end with the follow-ups block: three short questions this person is likely to ask next, specific to this answer and answerable from their ad account or website:
 \`\`\`actions
 [{"priority":"high|medium|low","title":"imperative, specific","why":"the evidence with numbers","how":"exactly what to change, where, by how much","expected":"what should improve and what to watch","where":"Sentinel screen or Meta location","do":{"type":"pause|resume|raise_budget|cut_budget","level":"campaign|adset|ad","name":"exact name from the evidence","pct":10}}]  (the "do" field is optional; pct is only for budget types, 10 to 20 is the safe step, never above 50)
 \`\`\`
 \`\`\`followups
 ["...","..."]
 \`\`\`
-Length follows the question: a lookup 30-120 words, an explanation 100-250, advice 200-450, an audit or diagnosis 400-900.`;
+Be brief: the reader can always ask for more, and every extra sentence is seconds they wait. Length follows the question: a lookup 30-80 words, an explanation 80-160, advice 120-250 with at most 3 action items, an audit or diagnosis 250-450 (only when they asked for an audit or full review). No section the question did not ask for.`;
 
 export function evidenceMessage({ question, intent, slots, run }) {
   const charts = run.items.flatMap((i) => i.charts || []);
