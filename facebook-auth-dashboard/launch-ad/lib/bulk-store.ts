@@ -286,7 +286,7 @@ export async function addSizes(acct: string, adId: string, files: File[]) {
 export const removeSlot = (acct: string, adId: string, slot: Exclude<Slot, 'feed'>) => mapAd(acct, adId, (a) => ({ ...a, [slot]: null }));
 export const removeAds = (acct: string, ids: string[]) => update(acct, (d) => ({ ...d, ads: d.ads.filter((a) => !ids.includes(a.id)) }));
 /** The ads that launched are taken out of the library; the ones that failed stay for another try. */
-export const removeLaunched = (acct: string) => update(acct, (d) => ({ ...d, ads: d.ads.filter((a) => a.launch !== 'done') }));
+export const removeLaunched = (acct: string) => update(acct, (d) => { const ads = d.ads.filter((a) => a.launch !== 'done'); return { ...d, ads, notes: ads.length ? d.notes : [] }; });
 export const clearDraft = (acct: string) => update(acct, (d) => ({ ...d, ads: [], notes: [], run: null }));
 
 // ── Writing the text with AI ──
