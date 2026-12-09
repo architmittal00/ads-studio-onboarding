@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: the "created since 10 Nov ... active / paused" question (2026-12-09)
+- Replayed live, the exact question from the paste took 73 s (45 s in the engine): the word "paused" made the workflow read the whole edit log (it hit the 35 s tool limit), and the answer counted only the 25 rows it was shown. Edits are now read only for change / edit / who / budget / bid / targeting questions; `list_entities` returns exact status counts over ALL items in a launch window (`by_status`) and the writer is told to use them for totals.
+
 ### Ask Sentinel: live battery #4 results and round 6 (2026-12-09)
 - Battery #4 on production (132 turns, 40 conversations; the waste/tool-limit fixes landed during the run): median 6.6 s to the answer, 90th percentile 14.8 s, 6 turns over 20 s, 1 timeout (a "why" question, before the 35 s tool limit); 61 of 128 turns skipped the understanding model. The first battery was median 9.9 s, p90 25.6 s, 3 timeouts.
 - Fixed from it: a filler word before a question ("ok what was my spend yesterday?") no longer sends it to the wrong skill; a stated period now also applies to routes that left it open (a patch with no period, an entity question with a defaulted one): "frequency of my top campaign last 30 days" then "its reach?" is still 30 days.

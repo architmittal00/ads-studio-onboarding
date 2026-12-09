@@ -1001,7 +1001,10 @@ async function runToolInner(name, args, ctx) {
       items = createdIn(items, a.created_since, until);
       const label = { campaign: "Campaigns", adset: "Ad sets", ad: "Ads" }[level];
       const id = addVisual(ctx, dataTable(`${label} launched, ${a.created_since} to ${until}`, [{ key: "created", label: "Launched" }, { key: "name", label: "Name" }, { key: "status", label: "Status" }, { key: "campaign", label: "Campaign" }], items.slice(0, 25).map((e) => ({ created: e.created, name: e.name, status: String(e.status || "").toLowerCase().replace(/_/g, " "), campaign: e.campaign || e.ad_set || "" })), `The launch date is the day the ${level === "adset" ? "ad set" : level} was created in the account; a copy of an existing one gets the date of the copy.${items.length > 25 ? ` The latest 25 of ${items.length} are shown.` : ""}`), `Table of ${level}s created in the window`);
-      return { level, created_window: { since: a.created_since, until }, total_matching: items.length, items: items.slice(0, 60), visuals: takeListed(ctx), visual_ids: [id] };
+      // exact counts over ALL of them (the rows shown are capped): active, paused on their own, held down by a paused campaign, anything else
+      const bucket = (st) => (st === "ACTIVE" ? "active" : st === "PAUSED" ? "paused on their own" : st === "CAMPAIGN_PAUSED" ? "paused by their campaign" : "other (archived, in review, ...)");
+      const by_status = {}; for (const e of items) by_status[bucket(e.status)] = (by_status[bucket(e.status)] || 0) + 1;
+      return { level, created_window: { since: a.created_since, until }, total_matching: items.length, by_status, items: items.slice(0, 60), visuals: takeListed(ctx), visual_ids: [id] };
     }
     return { level, total_matching: items.length, items: items.slice(0, wantIds || wantNames ? 60 : 50) };
   }
