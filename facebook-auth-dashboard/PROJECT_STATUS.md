@@ -85,6 +85,10 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: regression fix - "in the last 30 days" is not a parent lookup (2026-12-09)
+- Found by live battery #3: my round-2 pattern for "which campaign is it in?" also matched "Which campaign has the best ROAS **in** the last 30 days?" and "which campaign was best in that period?", answering "Which campaign do you mean?". The pattern now needs a pointing subject (it / that / this / the Nth one).
+- "why that period?" is a question about the previous answer (explained from its record), not a concept question. A campaign's / ad set's / ad's own reach and frequency come from its single row (as for the account).
+
 ### Ask Sentinel: run closed before the answer is sent; short fuse on rewrites (2026-12-09)
 - Regression of latency round 1 found live: the answer was sent before the run was closed, so a follow-up sent right away got "still working" (409) and waited 70-85 s in the battery. The run is now closed in parallel with saving the answer, BEFORE the `done` event; the trace, the spend and the allowance still follow.
 - Rewrites in the checks (coverage, unbound figures, draft talk, relevance) get a 9 s timeout (a 13 s rewrite was seen live); on timeout the answer is repaired in code as before.

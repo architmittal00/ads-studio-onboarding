@@ -594,7 +594,9 @@ async function runToolInner(name, args, ctx) {
       insightRows(ctx, "account", pa, { keys: FUNNEL_KEYS }),
     ]);
     if (!A.length) throw new Error("This item had no delivery in the period");
-    const tA = totalsOf(A, FUNNEL_KEYS); const tB = B.length ? totalsOf(B, FUNNEL_KEYS) : null; const tAcc = totalsOf(ACC, FUNNEL_KEYS);
+    // reach is not additive: a single row carries the reach and frequency Meta computed for the period
+    const deliveryOf = (t, raws) => (raws.length === 1 ? { ...t, reach: Number(raws[0].reach) || null, frequency: Number(raws[0].frequency) || (Number(raws[0].reach) ? Number(t.impressions) / Number(raws[0].reach) : null) } : t);
+    const tA = deliveryOf(totalsOf(A, FUNNEL_KEYS), A); const tB = B.length ? deliveryOf(totalsOf(B, FUNNEL_KEYS), B) : null; const tAcc = deliveryOf(totalsOf(ACC, FUNNEL_KEYS), ACC);
     const r2 = (v) => (v === null || v === undefined ? null : Math.round(v * 100) / 100);
     const metrics = asked.map((m) => { const now = r2(valueOf(m.id, tA)); const before = tB ? r2(valueOf(m.id, tB)) : null; const account = r2(valueOf(m.id, tAcc)); return { id: m.id, label: m.label, now, before, change_pct: now !== null && before ? Math.round(((now - before) / Math.abs(before)) * 1000) / 10 : null, account, vs_account_pct: now !== null && account ? Math.round(((now - account) / Math.abs(account)) * 1000) / 10 : null }; });
     const spec = Object.fromEntries(asked.map((m) => [m.id, [m.label, m.kind, m.dir === -1]]));

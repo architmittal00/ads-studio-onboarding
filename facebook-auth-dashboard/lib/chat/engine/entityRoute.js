@@ -7,7 +7,7 @@ import { entityMetricsFrame, resolveReference } from "./memory";
 // "what's its CPA?") or two items against each other. Finds the item at ANY level (a name, "it", "the third one", "that campaign"), asks when it is missing or not unique and
 // continues the original question from the reply. Returns { reply } to say something, { apply } to run a skill, or null when the question is not about one item.
 const LVL = { campaign: "campaign", adset: "ad set", ad: "ad" };
-const PARENT_Q = /\b(which|what) (campaign|ad ?set)\b[^.?!]*\b(in|inside|under|belong\w*|part of)\b|\bwhere does (it|that|this|the \w+ one) (sit|belong|live)\b|\b(its|the) parent (campaign|ad ?set)\b/i;
+const PARENT_Q = /\b(which|what) (campaign|ad ?set)\s+(is|was|does|do|are)\s+(it|that|this|the \w+ one|that (ad set|ad|one)|this (ad set|ad|one))\b[^.?!]*\b(in|inside|under|belong\w*|part of|sit\w*)\b|\bwhere does (it|that|this|the \w+ one) (sit|belong|live)\b|\b(its|the) parent (campaign|ad ?set)\b/i;
 const SKIP = ["take_action", "site_audit", "explain_concept", "explain_previous", "save_context"];
 const status = (c) => String(c.status || "").toLowerCase().replace(/_/g, " ");
 
