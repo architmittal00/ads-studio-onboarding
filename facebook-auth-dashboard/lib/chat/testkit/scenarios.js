@@ -148,6 +148,39 @@ export function buildScenarios(c) {
     { name: "a status question about launches does not read the edit log", turns: [
       { q: "Which of the ad sets created since 10 Nov are still active, and which are paused?", expect: { check: (r) => { const tools = (cap(r).results || []).map((x) => x.name); return tools.includes("list_entities") && !tools.includes("get_changes") ? null : `tools ${tools.join(",")}`; } } },
     ] },
+    // ── from the second live run (10 conversations x 15 follow-ups) ──
+    { name: "'between 10 Nov and 20 Nov' is the window", turns: [
+      { q: "How much did I spend between 10 Nov and 20 Nov?", expect: { intent: "account_metrics", check: (r) => (periodOf(r) === `${d(0).slice(0, 4)}-11-10 to ${d(0).slice(0, 4)}-11-20` ? null : `period ${periodOf(r)}`) } },
+    ] },
+    { name: "'How did the account do yesterday?' is a number, and 'what about the last 7 days?' after it is the account", turns: [
+      { q: "How did the account do yesterday?", expect: { intent: "account_metrics", size: "one_line" } },
+      { q: "what about the last 7 days?", expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-7)} to ${d(-1)}` ? null : `period ${periodOf(r)}`) } },
+    ] },
+    { name: "a follow-up keeps 'worst first', and 'what about for the last 7 days?' is a period, not a name", turns: [
+      { q: "Which ad sets wasted money in the last 14 days?", expect: { intent: "performance_lookup" } },
+      { q: "which campaigns?", expect: { check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "rank_entities")?.args; return a?.order === "desc" && a?.metric === "cost_per_purchase" && a?.level === "campaign" ? null : `args ${JSON.stringify(a)}`; } } },
+      { q: "what about for the last 7 days?", expect: { check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "rank_entities")?.args; return a?.last_n_days === 7 && a?.level === "campaign" ? null : `args ${JSON.stringify(a)}; intent ${r.intent}`; } } },
+    ] },
+    { name: "'which placements waste the most money' is a placement breakdown", turns: [
+      { q: "Which placements waste the most money?", expect: { intent: "breakdown_analysis" } },
+    ] },
+    // ── second live run ──
+    { name: "'kal ka spend' is yesterday, 'in that period' is not a scope, 'the last 7 days' is not 'the last one'", turns: [
+      { q: "ROAS last 14 days", expect: { intent: "account_metrics" } },
+      { q: "kal ka spend", expect: { intent: "account_metrics", check: (r) => (String(periodOf(r)).startsWith(d(-1)) ? null : `period ${periodOf(r)}`) } },
+      { q: "which ad set had the most purchases in that period?", expect: { check: (r) => (r.intent === "ranked_scope" ? `intent ${r.intent}: ${r.text.slice(0, 100)}` : null) } },
+      { q: "Which campaigns have the best ROAS?", expect: { intent: "performance_lookup" } },
+      { q: "what about the last 7 days?", expect: { intent: "performance_lookup", check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "rank_entities")?.args; return a?.last_n_days === 7 ? null : `args ${JSON.stringify(a)}; intent ${r.intent}`; } } },
+    ] },
+    { name: "facts about one item come from the account list: budget and launch date", turns: [
+      { q: "How is the ASC+ ABO 26June campaign doing?", expect: { intent: "entity_metrics" } },
+      { q: "what is the budget of that campaign?", expect: { check: (r) => (/budget/i.test(r.text) && r.intent === "entity_followup" ? null : `intent ${r.intent}: ${r.text.slice(0, 120)}`) } },
+      { q: "when was it launched?", expect: { check: (r) => (/created on 20\d\d-\d\d-\d\d/.test(r.text) ? null : `text ${r.text.slice(0, 120)}`) } },
+    ] },
+    { name: "'whats my ctr' after a breakdown is the account's CTR, not another cut", turns: [
+      { q: "ROAS by device", expect: { intent: "breakdown_analysis" } },
+      { q: "whats my ctr", expect: { check: (r) => ((cap(r).results || []).some((x) => x.name === "get_account_metrics") ? null : `intent ${r.intent}; tools ${(cap(r).results || []).map((x) => x.name).join(",")}`) } },
+    ] },
     { name: "number, then another period: the metric stays", turns: [
       { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
       { q: "and for the last 30 days?", expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-30)} to ${d(-1)}` ? ((cap(r).results || [])[0]?.args?.metrics?.[0] === "roas" ? null : "metric lost") : `period ${periodOf(r)}`) } },

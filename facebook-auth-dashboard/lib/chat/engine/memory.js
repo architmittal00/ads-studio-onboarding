@@ -44,8 +44,11 @@ export function resolveReference(question, memory, lastEntities) {
   const asEntity = (x) => (x ? { entity: { level: x.level || level, id: String(x.id || ""), name: x.name } } : null);
   const ord = q.match(/\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th)( one)?\b/i);
   if (ord && items.length) { const i = ORDINAL[ord[1].toLowerCase()]; return items[i] ? asEntity(items[i]) : null; }
-  if (/\b(last one|the last)\b/i.test(q) && items.length) return asEntity(items[items.length - 1]);
+  // "the last one" / "the last campaign" - never "the last 7 days"
+  if (/\b(last one|the last (?:one|campaign|ad ?set|ad|creative))\b/i.test(q) && items.length) return asEntity(items[items.length - 1]);
   if (/\b(best|top) one\b/i.test(q) && items.length) return asEntity(lastEntities.rankOrder === "worst_first" ? items[items.length - 1] : items[0]);
+  if (/\bthe (best|top) (campaign|ad ?set|ad|creative)\b/i.test(q) && items.length) return asEntity(lastEntities.rankOrder === "worst_first" ? items[items.length - 1] : items[0]);
+  if (/\bthe (worst|weakest|bottom) (campaign|ad ?set|ad|creative)\b/i.test(q) && items.length) return asEntity(lastEntities.rankOrder === "worst_first" ? items[0] : items[items.length - 1]);
   if (/\b(worst|weakest|bottom) one\b|\bthat one\b.*\bworst\b/i.test(q) && items.length) return asEntity(lastEntities.rankOrder === "worst_first" ? items[0] : items[items.length - 1]);
   // "that campaign" / "that ad set" while the focus is something smaller: its parent (known after "which campaign is it in?")
   const noun = (q.match(/\b(?:that|this|the same) (campaign|ad ?set)\b/i) || [])[1];
@@ -79,7 +82,7 @@ export const DEFAULT_ENTITY_METRICS = ["roas", "spend", "purchases", "cost_per_p
  */
 export function entityMetricsFrame(question, today, memory, lastEntities, lastFrame) {
   const q = String(question || "");
-  if (NOT_ENTITY_Q.test(q) && !/\b(compare|vs|versus)\b.*\baccount\b|\bagainst the account\b|\bthe account\b/i.test(q)) return null;
+  if (NOT_ENTITY_Q.test(q.replace(/\b(?:the )?(?:best|worst|first|second|third|top|last) one\b/gi, "")) && !/\b(compare|vs|versus)\b.*\baccount\b|\bagainst the account\b|\bthe account\b/i.test(q)) return null;
   const mentions = mentionsFromText(q);
   const ref = resolveReference(q, memory, lastEntities);
   const asked = metricsAsked(q).filter((k) => STAT_SPEC[k] || LOOKUP_METRICS.includes(k)).map(canonicalMetric);

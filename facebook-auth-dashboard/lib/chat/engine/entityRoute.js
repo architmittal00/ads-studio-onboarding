@@ -1,4 +1,5 @@
 import { resolveEntity, pickCandidate } from "../catalog";
+import { runTool } from "../tools";
 import { DECIDE_Q, PAUSE_Q, claimsFromText, datesFromText, mentionsFromText, metricsAsked, periodFromText, rankFrameFromText } from "./guards";
 import { canonicalMetric } from "../metrics";
 import { entityMetricsFrame, resolveReference } from "./memory";
@@ -8,6 +9,7 @@ import { entityMetricsFrame, resolveReference } from "./memory";
 // continues the original question from the reply. Returns { reply } to say something, { apply } to run a skill, or null when the question is not about one item.
 const LVL = { campaign: "campaign", adset: "ad set", ad: "ad" };
 const PARENT_Q = /\b(which|what) (campaign|ad ?set)\s+(is|was|does|do|are)\s+(it|that|this|the \w+ one|that (ad set|ad|one)|this (ad set|ad|one))\b[^.?!]*\b(in|inside|under|belong\w*|part of|sit\w*)\b|\bwhere does (it|that|this|the \w+ one) (sit|belong|live)\b|\b(its|the) parent (campaign|ad ?set)\b/i;
+const FACTS_Q = /\b(?:what(?:'s| is| was) the (?:daily |lifetime )?budget|budget of|how much (?:is|was) the budget|when (?:was|were) (?:it|that|this|the \w+ one|[\w"'_ |.+-]{3,60}?) (?:launched|created|started|set up)|(?:is|are) (?:it|that|this) (?:active|paused|live|running|on|off)|what(?:'s| is) (?:its|the) status)\b/i;
 const SKIP = ["take_action", "site_audit", "explain_concept", "explain_previous", "save_context"];
 const status = (c) => String(c.status || "").toLowerCase().replace(/_/g, " ");
 
@@ -27,6 +29,28 @@ export async function routeEntityQuestion({ message, u, ctx, pending, today, mem
       const period = dates ? { since: dates.since, until: dates.until } : days ? { last_n_days: days } : carried.since ? { since: carried.since, until: carried.until } : { last_n_days: carried.last_n_days || lastFrame.slots?.last_n_days || null };
       const metrics = asked.length ? asked : lastFrame.slots?.metric ? [canonicalMetric(lastFrame.slots.metric)] : null;
       return { apply: { intent: "entity_compare", slots: { entities: memory.compare, metrics, ...period, period_defaulted: false }, qframe: { task: "compare", status: "found", mention: null } } };
+    }
+  }
+
+  // 000. facts about ONE item the account's own list knows: "what is the budget of that ad set?", "when was it launched?", "is it active?"
+  if (!picking && FACTS_Q.test(message) && !/\b(raise|increase|cut|reduce|decrease|lower|change|set)\b/i.test(message)) {
+    const mentions = mentionsFromText(message);
+    const ref = resolveReference(message, memory, lastEntities);
+    let e = ref?.entity || (mentions.length ? null : memory?.focus) || null;
+    if (!e && mentions.length) { const hit = await resolveEntity(ctx, mentions[0].text, mentions[0].level).catch(() => null); if (hit?.status === "found") e = hit.candidates[0]; }
+    if (e?.id) {
+      const r = await runTool("list_entities", { level: e.level, ids: [String(e.id)], only_active: false }, ctx).catch(() => null);
+      const it = (r?.items || [])[0];
+      if (it) {
+        const lvl = LVL[e.level] || "item";
+        const wantsBudget = /\bbudget|spending limit\b/i.test(message); const wantsDate = /\b(launch\w*|creat\w*|start\w*|set up|when)\b/i.test(message);
+        const bits = [];
+        if (wantsBudget) bits.push(`${it.name}'s budget is ${it.budget && !/campaign level/i.test(it.budget) ? it.budget : it.budget ? `${it.budget} (this ${lvl} has none of its own)` : "not set on this " + lvl}`);
+        if (wantsDate) bits.push(`${it.name} was created on ${it.created || "a date I could not read"}`);
+        if (!bits.length) bits.push(`${it.name} is ${String(it.status || "").toLowerCase().replace(/_/g, " ")}`);
+        const text = `${bits.join("; ")}.`;
+        return { reply: { text, intent: "entity_followup", focus: { level: e.level, id: e.id, name: it.name }, parents: undefined, memo: `answered a fact about ${it.name} from the account list` } };
+      }
     }
   }
 
@@ -68,7 +92,8 @@ export async function routeEntityQuestion({ message, u, ctx, pending, today, mem
       entity = chosen;
     } else { mention = { text: String(message).replace(/\b(the|one|please|campaign|ad ?set|adset|ad|called|named|it'?s|its|is)\b/gi, " ").replace(/\s+/g, " ").trim(), level: null }; }
   } else if (kind === "rank") {
-    if (rank.scope?.pronoun || rank.scope?.ref) { const e = refEntity(message) || (memory?.focus && memory.focus.level !== "ad" ? memory.focus : null); if (!e || e.level === "ad") return { reply: { text: "Which campaign or ad set do you mean? Name it, and I will rank what is inside it.", intent: "ranked_scope" } }; entity = e; }
+    if ((rank.scope?.pronoun || rank.scope?.ref) && !refEntity(message) && resolveReference(message, memory, lastEntities)?.mention) mention = resolveReference(message, memory, lastEntities).mention;
+    else if (rank.scope?.pronoun || rank.scope?.ref) { const e = refEntity(message) || (memory?.focus && memory.focus.level !== "ad" ? memory.focus : null); if (!e || e.level === "ad") return { reply: { text: "Which campaign or ad set do you mean? Name it, and I will rank what is inside it.", intent: "ranked_scope" } }; entity = e; }
     else mention = rank.scope;
   } else if (kind === "decision") {
     const named = mentionsFromText(message);

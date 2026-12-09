@@ -67,7 +67,8 @@ export async function resolveEntity(ctx, text, level = null) {
     if (exact.length === 1) res = { ...res, status: "found", candidates: exact };
   }
   if (res.status === "none" && (!level || level === "ad")) {
-    try { res = decide(rankCandidates(await searchAds(ctx, text), text, "ad")); } catch { /* an ad search that fails is "not found", not an error */ }
+    // an ad search is a Meta call over thousands of ads: it gets 20 s, then it is "not found" (live: "pause that ad" took 75 s)
+    try { res = decide(rankCandidates(await Promise.race([searchAds(ctx, text), new Promise((_, rej) => setTimeout(() => rej(new Error("ad search timed out")), 20000))]), text, "ad")); } catch { /* an ad search that fails is "not found", not an error */ }
   }
   return res;
 }
