@@ -44,6 +44,7 @@ function defaultPeriod(run, days, stated) {
 }
 
 /** Run one tool for the writer. `quiet` runs on a throw-away visual list so supporting data never adds a chart to the answer. */
+const TOOL_LIMIT_MS = 35000;
 async function call(run, label, name, args, { quiet = false } = {}) {
   const t0 = Date.now();
   const id = `a${++run.seq}`;
@@ -51,7 +52,9 @@ async function call(run, label, name, args, { quiet = false } = {}) {
   run.act?.({ id, label: actionText, state: "running" });
   const ctx = quiet ? { ...run.ctx, visuals: [], listed: [] } : run.ctx;
   let data = null; let error;
-  try { data = await runTool(name, args, ctx); } catch (e) { error = String(e?.message || e).slice(0, 220); }
+  // One slow source must not hold the whole answer: a tool that takes longer than TOOL_LIMIT_MS is left out and the answer says so (live: a "why" question ran past 110 s).
+  let timer;
+  try { data = await Promise.race([runTool(name, args, ctx), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`took longer than ${TOOL_LIMIT_MS / 1000} s and was left out`)), TOOL_LIMIT_MS); })]); } catch (e) { error = String(e?.message || e).slice(0, 220); } finally { clearTimeout(timer); }
   run.trace.push({ tool: name, args, ms: Date.now() - t0, error });
   if (!error && data) (run.results ||= []).push({ name, args, data });
   run.act?.({ id, label: actionText, state: error ? "error" : "done", ms: Date.now() - t0 });

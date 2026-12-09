@@ -87,6 +87,7 @@ No open PRs. Everything described below is merged and live.
 
 ### Ask Sentinel: "wasted money" questions (2026-12-09)
 - "Which ad sets wasted money in the last 14 days?" ranked the five biggest SPENDERS and concluded nothing was wasted. Waste words (wasted, burning, bleeding, losing money, inefficient, overspending, not converting, no purchases) now route to a ranking by cost per purchase, worst first, at the level named (ad sets by default), over the period stated, against the account's own cost per purchase; the writer is told to say which spent far more per purchase than the account and that an item with spend and no purchase has no cost per purchase.
+- Every data tool a workflow calls now has a 35 s limit (`TOOL_LIMIT_MS`, `workflows.js`): a source that takes longer is left out and the answer lists it under what could not be checked (live: a "why" question ran past 110 s).
 - Limits (honest): an item that spent with ZERO purchases has no cost per purchase, so the ranking can leave it out; a proper "spend with no purchases" list is not built yet.
 
 ### Ask Sentinel: regression fix - "in the last 30 days" is not a parent lookup (2026-12-09)
