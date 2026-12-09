@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Duplicate ad: no error while the single-video copy is being made (2026-12-09)
+- Reported: after clicking "Yes, create a new creative" the window showed Meta's refusal (a red error) and "0 of 1 duplicated successfully" while the copy was being created. The pending refusal is now hidden while the question is open AND while the new creative is being made (`BulkDuplicateAdsModal.js`), and the header says "Creating the new creative and adding the ad..." instead of a failure count. If the new creative also fails, its error is shown.
+
 ### Duplicate ad: the single-video offer was unreachable (2026-12-09)
 - Reported with a screenshot: "not giving option". My "exactly one video" pre-check (PR 763) marked the 2-video flexible ad as not fitting, so `BulkDuplicateAdsModal` skipped the combination before Meta was asked, and the single-video-copy offer (PR 764) never appeared. `ad-media-types.js` now also returns `multiVideo` (ad id -> video count); the modal does not skip such ads, shows a note that you will be asked before anything is created, and the existing 409 `needsNewCreative` flow offers the single-video copy. Images / carousels are still skipped up front. Not tested against Meta; needs a hard reload after deploy.
 
