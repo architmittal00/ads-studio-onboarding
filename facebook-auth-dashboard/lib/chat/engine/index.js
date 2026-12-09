@@ -190,6 +190,8 @@ export async function runChatTurn(params) {
   // A period the person stated stays the period of the conversation until they state another one: "last 14 days", then "which ad sets have the highest cost per purchase?"
   // is still the last 14 days, whatever the new question is about. (Only a question that states its own period, or has no data period at all, escapes this.)
   const statedNow = datesFromText(message, today) ? { ...datesFromText(message, today), last_n_days: null } : periodFromText(message, today) ? { since: null, until: null, last_n_days: periodFromText(message, today) } : null;
+  // Dates the person WROTE are the window, whatever the model or an earlier turn said.
+  if (statedNow?.since && PERIOD_INTENTS.has(u.intent) && !patch) u.slots = { ...u.slots, since: statedNow.since, until: statedNow.until, last_n_days: null };
   let keptPeriod = null;
   if (!statedNow && !patch && lastMemory?.period && !pending?.ask && PERIOD_INTENTS.has(u.intent)) {
     const p = lastMemory.period;

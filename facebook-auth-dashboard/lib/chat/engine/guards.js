@@ -19,7 +19,9 @@ const NOT_ENTITY = /\b(these|those)\s+(numbers|figures|metrics|results|stats|sta
 export const strongRefersBack = (q) => /\b(these|those|the same)\s+(\w+\s+)?(ad ?sets?|campaigns?|ads|ones)\b|\bthe (first|second|third|top) one\b/i.test(String(q || ""));
 /** Does the question point at what the last answer listed? ("these numbers" does not.) */
 // a question that says it is about the ACCOUNT ("blended", "account-level", "overall") has left the items of the last answer behind, unless it points at them by name ("these five campaigns")
-export const refersBack = (q) => REFERS_BACK.test(String(q || "")) && !NOT_ENTITY.test(String(q || "")) && !(ACCOUNT_WORDS.test(String(q || "")) && !strongRefersBack(q));
+const OWN_SCOPE = /\b(since|created|launched|from|between|last \d+|past \d+|this (week|month)|last (week|month)|yesterday|today)\b|\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)/i;
+const ONLY_A_COUNT = (q) => !/\b(these|those|them|they|their|the same|above|previous|first one|second one|third one|top one|that (ad set|campaign|ad)|this (ad set|campaign|ad)|each of)\b/i.test(q);
+export const refersBack = (q) => REFERS_BACK.test(String(q || "")) && !(OWN_SCOPE.test(String(q || "")) && ONLY_A_COUNT(String(q || ""))) && !NOT_ENTITY.test(String(q || "")) && !(ACCOUNT_WORDS.test(String(q || "")) && !strongRefersBack(q));
 const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 /** "these three ad sets" -> the first 3 of what the last answer listed. */
 export function takeCount(question, items) {
@@ -204,6 +206,14 @@ export function datesFromText(question, today) {
   if (m) { const mm = monthOf(m[3]); const y = Number(m[4]) || year; return valid(iso(y, mm, m[1]), iso(y, mm, m[2])); }
   m = q.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${mon}\\.?(?:,?\\s+(\\d{4}))?\\s*(?:-|–|—|to|until|till|through)\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s+${mon}\\.?(?:,?\\s+(\\d{4}))?`, "i"));
   if (m) { const y2 = Number(m[6]) || year; const y1 = Number(m[3]) || y2; return valid(iso(y1, monthOf(m[2]), m[1]), iso(y2, monthOf(m[5]), m[4])); }
+  // "since 10 Nov", "from 10 Nov onwards", "after 10 November": from that day up to today
+  m = q.match(new RegExp(`\\b(?:since|from|after|starting|beginning)\\s+(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+${mon}\\.?(?:,?\\s+(\\d{4}))?`, "i")) || q.match(new RegExp(`\\b(?:since|from|after|starting|beginning)\\s+${mon}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s+(\\d{4}))?`, "i"));
+  if (m) {
+    const dayFirst = /^\d/.test(m[1]);
+    const day = dayFirst ? m[1] : m[2]; const monWord = dayFirst ? m[2] : m[1]; const y = Number(m[3]) || year;
+    const since = iso(y, monthOf(monWord), day); const until = String(today || "");
+    if (/^\d{4}-\d{2}-\d{2}$/.test(until)) return valid(since, until);
+  }
   return null;
 }
 const valid = (a, b) => (/^\d{4}-\d{2}-\d{2}$/.test(a) && /^\d{4}-\d{2}-\d{2}$/.test(b) && !Number.isNaN(Date.parse(a)) && !Number.isNaN(Date.parse(b)) && a <= b ? { since: a, until: b } : null);

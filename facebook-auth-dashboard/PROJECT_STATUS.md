@@ -85,6 +85,11 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: a written date is the window; "of the 50 ad sets" is not a pointer (2026-12-09)
+- Found live: "Which of the 50 ad sets created since 10 Nov are still active?" answered for the previous answer's 12 rows over 25 Nov-8 Dec. Two causes: the pointer rule `of the <number>` read it as "the list you just showed" (my earlier rule), and "since 10 Nov" was not parsed as a date at all.
+- `refersBack` no longer fires when a question states its own scope (a date, a period, "created", "since") and points only by a count. `datesFromText` now reads "since / from / after 10 Nov" (up to today). Dates the person wrote are put into the slots of every data skill in the engine (before the workflow), so neither the model nor an earlier turn can override them.
+- Test: "a written start date is the window, and 'of the 50 ad sets' is not a pointer". Not verified live at the time of writing; see the live battery notes below if present.
+
 ### Ask Sentinel: "this week" for launches and edits (2026-12-09)
 - Found live: "What was changed in the account this week?" read 10 Nov to 9 Dec (the 30-day default, silently), and the answer then described a week of its own (1-8 Dec) and cited edits from 28 and 30 Nov.
 - `periodFromText` now understands "this week / week so far / week to date" (Monday to yesterday); launches and edits use Monday to TODAY (`eventWindow` in `workflows.js`, shared by the lifecycle workflow and `fillGaps`). A launch/edit window with no stated period now records the 30-day default so the answer says so; the writer is told the exact window and not to describe another. A stated period now also carries into launch/edit questions.
