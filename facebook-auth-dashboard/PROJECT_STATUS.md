@@ -85,6 +85,10 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Bulk Launch: Page pictures and a structured review step (2026-12-09)
+- Feedback: show the Pages' pictures when picking one, and the review pop-up was badly structured. The `pages` action now also asks Meta for `picture` and the Instagram `profile_picture_url`; `SearchSelect` options take `image` (Bulk Launch, Launch Ad and Standard Ad Page pickers pass it), `Avatar` falls back to the first letter. The review step is three cards: what will be created (count, ads, ad sets), who runs it (Page picker + Page and Instagram rows with pictures and the Instagram toggle), how it starts (Paused recommended / Active radio cards). "1 ads" wording fixed.
+- Looked at with fake pictures in a throwaway preview page, light and dark (removed). NOT checked: real Page pictures (whether Meta returns them for every Page) and the real pop-up.
+
 ### Bulk Launch UX, part 3: toasts, a website pop-up, a tighter top (2026-12-09)
 - Feedback on part 1: too much space used at the top (notes, AI strip, "Website for all ads" bar), notices should be disappearing toasts, the website should be optional and hidden, and asked for when uploading, in a pop-up. Now (`launch-ad/components/BulkLaunchApp.tsx`, `launch-ad.scoped.css`, `launch-ad/lib/bulk-store.ts`): page notes and "applied" messages are toasts; the AI shows as a small pill by the ad count and a toast when done; after files are added a pop-up asks where the ads send people (last website prefilled, one click; the AI waits for the answer because it uses the page); "Website for all" and "Offer for the AI" are buttons in the list header (the offer field is hidden until opened or filled). `addFiles` now returns the new ad ids.
 - Seen, not fixed: the AI text can be off-topic for the creative (a skincare brand line on a T-shirt ad) because it leans on the website / Page name. NOT checked: this version on the real page (a throwaway preview showed the pop-up and toasts).

@@ -15,9 +15,9 @@ import BulkAdPreview from './BulkAdPreview';
 import AdsetPicker, { type LiteAdset } from './AdsetPicker';
 import PageHeader, { AccountNotices, AdAccountPill } from './PageHeader';
 import LegalLinks from './LegalLinks';
-import { Field, Loading, SearchSelect, Segmented, Select, TextInput, Toggle } from './ui';
+import { Avatar, Field, Loading, SearchSelect, Select, TextInput, Toggle } from './ui';
 
-interface Page { id: string; name: string; website?: string; instagram_business_account?: { id: string; username?: string } }
+interface Page { id: string; name: string; website?: string; picture?: { data?: { url?: string } }; instagram_business_account?: { id: string; username?: string; profile_picture_url?: string } }
 
 const AUTO_AI_KEY = 'bulk-launch:auto-ai';
 const DRIVE_TYPES = 'image/jpeg,image/png,video/mp4,video/quicktime';
@@ -625,42 +625,60 @@ function LaunchDialog({ accountId, account, selected, pages, onPreview, onClose 
             </>
           ) : (
             <>
-              <Field label="Run the ads as (Facebook Page)">
-                {pages.loading ? <Loading /> : pages.error ? <div className="notice bad">{pages.error}</div> : (
-                  <SearchSelect
-                    value={pageId}
-                    onChange={(v) => patchDraft(accountId, { pageId: v })}
-                    ariaLabel="Facebook Page"
-                    noun="Pages"
-                    placeholder="Select a Page..."
-                    searchPlaceholder={`Search ${(pages.data || []).length.toLocaleString('en-IN')} Pages by name or ID`}
-                    options={(pages.data || []).map((p) => ({ key: p.id, label: p.name, meta: [p.id, p.instagram_business_account?.username ? `@${p.instagram_business_account.username}` : ''].filter(Boolean).join(' · ') }))}
-                  />
-                )}
-              </Field>
-              {page ? (
-                <Field>
-                  {ig ? <Toggle checked={useIg} onChange={(v) => patchDraft(accountId, { useIg: v })} label={<>Run on Instagram as <span className="strong">@{ig.username || ig.id}</span></>} />
-                    : <p className="hint" style={{ margin: 0 }}>This Page has no connected Instagram account, so Instagram placements use the Page name.</p>}
-                </Field>
-              ) : null}
-              <div className="field">
-                <span className="label">Start as</span>
-                <Segmented value={status} onChange={(v) => { setStatus(v); setUnderstood(false); }} options={[{ key: 'PAUSED', label: 'Paused' }, { key: 'ACTIVE', label: 'Active' }]} />
-                <div className="hint">{status === 'PAUSED' ? 'The ads are created paused, so you can check them in Ads Manager first.' : 'The ads deliver once Meta approves them, if their ad set and campaign are active.'}</div>
-                {status === 'ACTIVE' ? <label className="confirm-active"><input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} /> I understand these ads can start spending as soon as Meta approves them.</label> : null}
-              </div>
-              <div className="bulk-recap">
-                <div className="bulk-recap-line"><b>{count}</b> {count === 1 ? 'ad' : 'ads'} × <b>{targets.length}</b> ad {targets.length === 1 ? 'set' : 'sets'} = <b>{count * targets.length}</b> ads will be created</div>
-                <div className="bulk-recap-ads">
-                  {opened.map((a) => (
-                    <button key={a.id} type="button" className="bulk-recap-ad" onClick={() => onPreview(a.id)} title="Preview this ad">
-                      <span className="bulk-recap-thumb" style={a.main.media?.imageUrl ? { backgroundImage: `url("${a.main.media.imageUrl}")` } : undefined} />
-                      <span>{a.name}</span>
+              <div className="lr">
+                <section className="lr-card lr-summary">
+                  <div className="lr-eyebrow">What will be created</div>
+                  <div className="lr-big"><b>{count * targets.length}</b> {count * targets.length === 1 ? 'ad' : 'ads'}<span> · {count} {count === 1 ? 'ad' : 'ads'} × {targets.length} ad {targets.length === 1 ? 'set' : 'sets'}</span></div>
+                  <div className="bulk-recap-ads">
+                    {opened.map((a) => (
+                      <button key={a.id} type="button" className="bulk-recap-ad" onClick={() => onPreview(a.id)} title="Preview this ad">
+                        <span className="bulk-recap-thumb" style={a.main.media?.imageUrl ? { backgroundImage: `url("${a.main.media.imageUrl}")` } : undefined} />
+                        <span>{a.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="lr-into"><span>Into</span>{targets.slice(0, 4).map((t) => <i key={t.id}>{t.name}</i>)}{targets.length > 4 ? <i className="more">+{targets.length - 4} more</i> : null}</div>
+                </section>
+
+                <section className="lr-card">
+                  <div className="lr-eyebrow">Run the ads as</div>
+                  {pages.loading ? <Loading /> : pages.error ? <div className="notice bad">{pages.error}</div> : (
+                    <SearchSelect
+                      value={pageId}
+                      onChange={(v) => patchDraft(accountId, { pageId: v })}
+                      ariaLabel="Facebook Page"
+                      noun="Pages"
+                      placeholder="Select a Page..."
+                      searchPlaceholder={`Search ${(pages.data || []).length.toLocaleString('en-IN')} Pages by name or ID`}
+                      options={(pages.data || []).map((p) => ({ key: p.id, image: p.picture?.data?.url || '', label: p.name, meta: [p.id, p.instagram_business_account?.username ? `@${p.instagram_business_account.username}` : ''].filter(Boolean).join(' · ') }))}
+                    />
+                  )}
+                  {page ? (
+                    <div className="lr-ident">
+                      <div className="lr-ident-row"><Avatar src={page.picture?.data?.url} name={page.name} size={36} /><div><b>{page.name}</b><span>Facebook Page · {page.id}</span></div></div>
+                      {ig ? (
+                        <div className="lr-ident-row ig">
+                          <Avatar src={ig.profile_picture_url} name={ig.username || 'Instagram'} size={36} />
+                          <div><b>@{ig.username || ig.id}</b><span>{useIg ? 'Instagram placements run as this account' : 'Off: Instagram placements use the Page name'}</span></div>
+                          <Toggle checked={useIg} onChange={(v) => patchDraft(accountId, { useIg: v })} label="" />
+                        </div>
+                      ) : <p className="hint" style={{ margin: '8px 0 0' }}>This Page has no connected Instagram account, so Instagram placements use the Page name.</p>}
+                    </div>
+                  ) : null}
+                </section>
+
+                <section className="lr-card">
+                  <div className="lr-eyebrow">Start as</div>
+                  <div className="lr-choice" role="radiogroup" aria-label="Start as">
+                    <button type="button" role="radio" aria-checked={status === 'PAUSED'} className={status === 'PAUSED' ? 'on' : ''} onClick={() => { setStatus('PAUSED'); setUnderstood(false); }}>
+                      <b>Paused <em>recommended</em></b><span>Created paused, so you can check them in Ads Manager first.</span>
                     </button>
-                  ))}
-                </div>
-                <div className="hint" style={{ margin: '8px 0 0' }}>Ad sets: {targets.slice(0, 4).map((t) => t.name).join(', ')}{targets.length > 4 ? ` and ${targets.length - 4} more` : ''}</div>
+                    <button type="button" role="radio" aria-checked={status === 'ACTIVE'} className={`${status === 'ACTIVE' ? 'on ' : ''}live`} onClick={() => { setStatus('ACTIVE'); setUnderstood(false); }}>
+                      <b>Active</b><span>Delivers once Meta approves them, if their ad set and campaign are on.</span>
+                    </button>
+                  </div>
+                  {status === 'ACTIVE' ? <label className="confirm-active"><input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} /> I understand these ads can start spending as soon as Meta approves them.</label> : null}
+                </section>
               </div>
               {problems.length ? <div className="notice info" style={{ marginTop: 12 }}>{problems.map((p) => <div key={p}>{p}</div>)}</div> : null}
             </>

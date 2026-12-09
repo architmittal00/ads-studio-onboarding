@@ -8,7 +8,7 @@ import type { FormState } from '@/launch-ad/lib/types';
 import TrackingFields from './TrackingFields';
 import { Field, Loading, SearchSelect, Segmented, Select, TextInput, Toggle } from './ui';
 
-interface Page { id: string; name: string; website?: string; link?: string; instagram_business_account?: { id: string; username?: string } }
+interface Page { id: string; name: string; website?: string; link?: string; picture?: { data?: { url?: string } }; instagram_business_account?: { id: string; username?: string; profile_picture_url?: string } }
 
 /** A Page's website field can hold several space-separated sites, with or without https://. */
 export function pageWebsite(p?: { website?: string }): string {
@@ -68,7 +68,7 @@ export default function AdSection({ form, setAd }: {
             noun="Pages"
             placeholder="Select a Page..."
             searchPlaceholder={`Search ${(pages.data || []).length.toLocaleString('en-IN')} Pages by name`}
-            options={(pages.data || []).map((p) => ({ key: p.id, label: p.name, meta: p.instagram_business_account?.username ? `@${p.instagram_business_account.username}` : '' }))}
+            options={(pages.data || []).map((p) => ({ key: p.id, image: p.picture?.data?.url || '', label: p.name, meta: p.instagram_business_account?.username ? `@${p.instagram_business_account.username}` : '' }))}
           />
         )}
       </Field>
