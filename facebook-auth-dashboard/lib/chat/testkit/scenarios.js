@@ -123,6 +123,11 @@ export function buildScenarios(c) {
       { q: "How is the Interest ABO campaign doing?", expect: {} },
       { q: "back to the account: what was the total spend?", expect: { check: (r) => ((cap(r).results || []).some((x) => x.name === "get_account_metrics") ? null : `tools ${(cap(r).results || []).map((x) => x.name).join(",")}; text ${r.text.slice(0, 100)}`) } },
     ] },
+    // ── from the live battery ──
+    { name: "'ROAS for 29 Nov to 5 Dec' is dates, not a campaign name", turns: [
+      { q: "ROAS for 29 Nov to 5 Dec", expect: { intent: "account_metrics", check: (r) => (periodOf(r) === `${d(0).slice(0, 4)}-11-29 to ${d(0).slice(0, 4)}-12-05` ? null : `period ${periodOf(r)}`) } },
+      { q: "and this month?", expect: { intent: "account_metrics" } },
+    ] },
     { name: "number, then another period: the metric stays", turns: [
       { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
       { q: "and for the last 30 days?", expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-30)} to ${d(-1)}` ? ((cap(r).results || [])[0]?.args?.metrics?.[0] === "roas" ? null : "metric lost") : `period ${periodOf(r)}`) } },

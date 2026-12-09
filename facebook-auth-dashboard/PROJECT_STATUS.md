@@ -85,6 +85,10 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: live battery round 4 (2026-12-09)
+- "ROAS for 29 Nov to 5 Dec" was read as a campaign called "29 Nov to 5 Dec": a date or period is never a name now. "this month?" / "yesterday?" alone patch the previous question's period. Launch/edit routing leaves "which campaigns launched ... are performing worst" to the ranking. Hinglish periods ("pichle 7 din", "pichle hafte") and leads ("kya tha", "kitna") are read. `[[v2]]` visual markers no longer appear in the plain answer text.
+- Known gaps in the hypothetical conversations: 45 turns.
+
 ### Ask Sentinel: live battery round 3 (2026-12-09)
 - Found by tracing the hypothetical conversations: `updateMemory` had a broken else-if chain (my earlier edit), so the conversation's focus was NEVER set from a ranking or a located item: "that one", "it", "that campaign" after "which campaign has the best ROAS?" resolved to nothing. Fixed.
 - "how does that compare to the account?" stays about the item, not the account's own number. "and the best?" / "what about CTR?" inside a ranking-inside-an-item keep that scope. After comparing two items, "which is better?" / "what about ROAS?" re-ask the same comparison.
