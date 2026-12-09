@@ -229,6 +229,10 @@ export function standardCreativeParams(form: FormState) {
 export function hasStoryMedia(ad: FormState['ad']): boolean {
   return ad.kind === 'UPLOAD' && (!!ad.storyVideoId || !!ad.storyImageHash);
 }
+/** The ad has its own image or video for the right column and search (16:9). */
+export const hasWideMedia = (ad: FormState['ad']): boolean => ad.kind === 'UPLOAD' && (!!ad.wideVideoId || !!ad.wideImageHash);
+/** Any size beyond the main one: the creative then carries per-placement media. */
+export const hasPlacementMedia = (ad: FormState['ad']): boolean => hasStoryMedia(ad) || hasWideMedia(ad);
 
 /**
  * Image / video ad with separate media for Stories and Reels (Meta's "placement asset customization"): the page and
@@ -286,18 +290,28 @@ export function placementCreativeParams(form: FormState, withVariants = true) {
   };
   // The vertical 9:16 media goes to Stories and Reels, the other one to every other placement. Normally the first
   // size is the "everything else" one and the second is vertical; if the first is vertical it is the other way round.
-  const firstIsStory = ad.ratio === '9:16' && ad.storyRatio !== '9:16';
+  // A third size (16:9) goes to the right column and search.
+  const haveStory = hasStoryMedia(ad);
+  const haveWide = hasWideMedia(ad);
+  const firstIsStory = haveStory && ad.ratio === '9:16' && ad.storyRatio !== '9:16';
   const first = { video: ad.videoId, hash: ad.imageHash };
   const second = { video: ad.storyVideoId, hash: ad.storyImageHash };
-  const storyMedia = firstIsStory ? first : second;
-  const baseMedia = firstIsStory ? second : first;
+  const storyMedia = haveStory ? (firstIsStory ? first : second) : null;
+  const baseMedia = haveStory ? (firstIsStory ? second : first) : first;
+  const wideMedia = haveWide ? { video: ad.wideVideoId || '', hash: ad.wideImageHash || '' } : null;
+  const WIDE = 'right_column_media';
   addMedia(baseMedia.video, baseMedia.hash, MAIN);
-  addMedia(storyMedia.video, storyMedia.hash, STORY);
+  if (storyMedia) addMedia(storyMedia.video, storyMedia.hash, STORY);
+  if (wideMedia) addMedia(wideMedia.video, wideMedia.hash, WIDE);
   const labelOf = (video: string, name: string) => (video ? { video_label: { name } } : { image_label: { name } });
 
   const a = form.adset;
   const platforms = a.placement === 'MANUAL' && a.platforms.length ? a.platforms : ['facebook', 'instagram', 'audience_network', 'messenger'];
   const storySpec: any = { publisher_platforms: platforms.filter((p) => p === 'facebook' || p === 'instagram') };
+  // The right column and search results (Facebook), and Instagram search: where a wide (16:9) image or video fits
+  const wideSpec: any = { publisher_platforms: platforms.filter((p) => p === 'facebook' || p === 'instagram') };
+  if (wideSpec.publisher_platforms.includes('facebook')) wideSpec.facebook_positions = ['right_hand_column', 'search'];
+  if (wideSpec.publisher_platforms.includes('instagram')) wideSpec.instagram_positions = ['ig_search'];
   if (storySpec.publisher_platforms.includes('facebook')) storySpec.facebook_positions = ['story', 'facebook_reels'];
   if (storySpec.publisher_platforms.includes('instagram')) storySpec.instagram_positions = ['story', 'reels'];
 
@@ -319,10 +333,11 @@ export function placementCreativeParams(form: FormState, withVariants = true) {
     call_to_action_types: [ad.cta],
     ad_formats: [images.length && videos.length ? 'AUTOMATIC_FORMAT' : videos.length ? 'SINGLE_VIDEO' : 'SINGLE_IMAGE'],
     asset_customization_rules: [
-      { customization_spec: storySpec, ...labelOf(storyMedia.video, STORY), ...textLabels, priority: 1 },
+      ...(storyMedia ? [{ customization_spec: storySpec, ...labelOf(storyMedia.video, STORY), ...textLabels, priority: 1 }] : []),
+      ...(wideMedia ? [{ customization_spec: wideSpec, ...labelOf(wideMedia.video, WIDE), ...textLabels, priority: storyMedia ? 2 : 1 }] : []),
       // The catch-all rule has NO placement list, only an age range (what Ads Manager itself writes). With publisher_platforms and no positions Meta
       // matched no placement to it: Ads Manager then said "Your ad won't deliver to 16 placements" (every one except Stories and Reels).
-      { customization_spec: { age_min: 13, age_max: 65 }, ...labelOf(baseMedia.video, MAIN), ...textLabels, priority: 2 },
+      { customization_spec: { age_min: 13, age_max: 65 }, ...labelOf(baseMedia.video, MAIN), ...textLabels, priority: 1 + (storyMedia ? 1 : 0) + (wideMedia ? 1 : 0) },
     ],
   };
   if (lists.titles.length) feed.titles = shared(lists.titles, 'headline_versions');
@@ -338,7 +353,7 @@ export function placementCreativeParams(form: FormState, withVariants = true) {
  * creative; if Meta rejects that, the ad is still created from the main media alone and the result says so.
  */
 async function createStandardCreative(act: string, token: string, form: FormState, result: LaunchResult): Promise<{ id: string }> {
-  const separate = hasStoryMedia(form.ad);
+  const separate = hasPlacementMedia(form.ad);
   const several = hasVariants(form.ad);
   const reason = (e: unknown) => String(e instanceof GraphError ? e.meta.userMessage || e.meta.message : (e as Error).message).slice(0, 300);
   if (separate || several) {

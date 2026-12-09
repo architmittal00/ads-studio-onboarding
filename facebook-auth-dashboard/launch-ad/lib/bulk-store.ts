@@ -5,6 +5,7 @@ import { apiGet, apiPost, errorText } from './client-api';
 import { CTAS } from './constants';
 import { adFirstForm } from './form';
 import { type Ratio, type UploadedMedia, closestRatio, measure, refuseFile, uploadMedia } from './media-upload';
+import { SLOT_NAME, arrangeSizes, type Slot } from './sizes';
 import type { AdsetLite, FormState, LaunchResult } from './types';
 
 // The Bulk Launch Ads page keeps its work here, outside the page component, so that moving to another tab keeps every
@@ -43,6 +44,8 @@ export interface BulkAd {
   main: Item;
   /** An optional vertical 9:16 version for Stories and Reels */
   story: Item | null;
+  /** An optional 16:9 version for the right column and search */
+  wide?: Item | null;
   copy: Copy;
   /** Text versions 2 and 3 (the website and button are shared with the first) */
   extras: Version[];
@@ -96,10 +99,10 @@ export const addExtra = (acct: string, adId: string) => mapAd(acct, adId, (a) =>
 export const removeExtra = (acct: string, adId: string, i: number) => mapAd(acct, adId, (a) => ({ ...a, extras: a.extras.filter((_, k) => k !== i) }));
 export const patchDraft = (acct: string, p: Partial<Draft>) => update(acct, (d) => ({ ...d, ...p }));
 function patchItem(acct: string, itemId: string, p: Partial<Item>) {
-  update(acct, (d) => ({ ...d, ads: d.ads.map((a) => (a.main.id === itemId ? { ...a, main: { ...a.main, ...p } } : a.story?.id === itemId ? { ...a, story: { ...a.story, ...p } } : a)) }));
+  update(acct, (d) => ({ ...d, ads: d.ads.map((a) => (a.main.id === itemId ? { ...a, main: { ...a.main, ...p } } : a.story?.id === itemId ? { ...a, story: { ...a.story, ...p } } : a.wide?.id === itemId ? { ...a, wide: { ...a.wide, ...p } } : a)) }));
 }
 const findItem = (acct: string, itemId: string): Item | null => {
-  for (const a of state.drafts[acct]?.ads ?? []) { if (a.main.id === itemId) return a.main; if (a.story?.id === itemId) return a.story; }
+  for (const a of state.drafts[acct]?.ads ?? []) { if (a.main.id === itemId) return a.main; if (a.story?.id === itemId) return a.story; if (a.wide?.id === itemId) return a.wide; }
   return null;
 };
 
@@ -135,7 +138,7 @@ function persistSoon(acct: string) {
   timers.set(acct, setTimeout(() => {
     const d = state.drafts[acct];
     if (!d?.loaded) return;
-    const keep = d.ads.filter((a) => a.launch !== 'done').map((a) => ({ ...a, selected: a.selected, aiBusy: false, aiTried: a.aiBusy ? false : a.aiTried, launch: 'idle' as const, launchNote: '', main: strip(a.main), story: a.story ? strip(a.story) : null }));
+    const keep = d.ads.filter((a) => a.launch !== 'done').map((a) => ({ ...a, selected: a.selected, aiBusy: false, aiTried: a.aiBusy ? false : a.aiTried, launch: 'idle' as const, launchNote: '', main: strip(a.main), story: a.story ? strip(a.story) : null, wide: a.wide ? strip(a.wide) : null }));
     const saved: Saved = { ads: keep, notes: [], offer: d.offer, pageId: d.pageId, useIg: d.useIg, savedAt: Date.now() };
     void (keep.length || d.pageId ? idb('readwrite', (s) => s.put(saved, acct)) : idb('readwrite', (s) => s.delete(acct)));
   }, 600));
@@ -189,7 +192,7 @@ function ensurePoller() {
     let any = false;
     for (const [acct, d] of Object.entries(state.drafts)) {
       for (const a of d.ads) {
-        for (const it of [a.main, a.story]) {
+        for (const it of [a.main, a.story, a.wide]) {
           if (!it || it.phase !== 'processing' || !it.media?.videoId) continue;
           any = true;
           try {
@@ -238,35 +241,49 @@ export async function addFiles(acct: string, files: File[], defaultSite = '') {
   const link = defaultSite || lastSite(acct);
   const ads: BulkAd[] = [];
   let paired = 0;
-  const make = (main: Item, story: Item | null): BulkAd => ({
-    id: nid('a'), name: stem(main.fileName).replace(SIZE_WORDS, '').trim() || stem(main.fileName), main, story,
+  const make = (main: Item, story: Item | null, wide: Item | null): BulkAd => ({
+    id: nid('a'), name: stem(main.fileName).replace(SIZE_WORDS, '').trim() || stem(main.fileName), main, story, wide,
     copy: { ...EMPTY_COPY, cta: 'SHOP_NOW', link }, extras: [], aiBusy: false, aiTried: false, aiNote: '', selected: false, launch: 'idle', launchNote: '',
   });
+  // Files with the same name (apart from the size) are one ad; each goes to the slot its shape fits (9:16 Stories and Reels, 4:5 / 1:1 Feeds, 16:9 right column).
   for (const g of Array.from(groups.values())) {
-    const v = g.filter(isVertical); const other = g.filter((i) => !isVertical(i));
-    if (g.length === 2 && v.length === 1 && other.length === 1) { ads.push(make(other[0], v[0])); paired++; }
-    else g.forEach((i) => ads.push(make(i, null)));
+    const arr = arrangeSizes(g);
+    if (!arr.main) continue;
+    ads.push(make(arr.main, arr.story, arr.wide));
+    if (arr.story || arr.wide) paired++;
+    arr.extra.forEach((i) => ads.push(make(i, null, null)));
   }
   const notes = [...refused];
-  if (paired) notes.push(`${paired} ${paired === 1 ? 'ad was' : 'ads were'} made from a pair of files with the same name (a vertical 9:16 file became the Stories and Reels version).`);
+  if (paired) notes.push(`${paired} ${paired === 1 ? 'ad was' : 'ads were'} made from files with the same name: each file went to the placement that fits its shape (9:16 to Stories and Reels, 4:5 or 1:1 to Feeds, 16:9 to the right column).`);
   update(acct, (d) => ({ ...d, notes, ads: [...d.ads, ...ads] }));
-  for (const a of ads) { void uploadItem(acct, a.main.id); if (a.story) void uploadItem(acct, a.story.id); }
+  for (const a of ads) { void uploadItem(acct, a.main.id); if (a.story) void uploadItem(acct, a.story.id); if (a.wide) void uploadItem(acct, a.wide.id); }
   return ads.length;
 }
 
-/** Adds (or replaces) the Stories and Reels version of an ad. */
-export async function setStoryFile(acct: string, adId: string, file: File) {
-  const why = refuseFile(file);
-  if (why) { patchDraft(acct, { notes: [`${file.name}: ${why}`] }); return; }
-  const d = (await measure(file)) || { w: 0, h: 0 };
-  const item = newItem(file, d.w, d.h);
-  const notes = closestRatio(d.w, d.h) === '9:16' ? [] : [`${file.name} isn’t a vertical 9:16 file. Stories and Reels look best with 1080 × 1920.`];
-  mapAd(acct, adId, (a) => ({ ...a, story: item }));
+/**
+ * Adds sizes to an ad. Each file goes where its shape fits, whichever box it was dropped on: a 9:16 file is the Stories and Reels version, a 4:5 or 1:1 one is
+ * the Feeds version, a 16:9 one is for the right column and search. A new file replaces an older one of the same kind. What happened is said in a note.
+ */
+export async function addSizes(acct: string, adId: string, files: File[]) {
+  const notes: string[] = [];
+  const ok: File[] = [];
+  for (const f of files) { const why = refuseFile(f); if (why) notes.push(`${f.name}: ${why}`); else ok.push(f); }
+  const fresh = await Promise.all(ok.map(async (f) => { const d = (await measure(f)) || { w: 0, h: 0 }; return newItem(f, d.w, d.h); }));
+  const ad = state.drafts[acct]?.ads.find((x) => x.id === adId);
+  if (!ad || !fresh.length) { if (notes.length) patchDraft(acct, { notes }); return; }
+  const old = [ad.main, ad.story, ad.wide].filter(Boolean) as Item[];
+  const arr = arrangeSizes([...fresh, ...old]); // new files first: they win over older ones of the same kind
+  for (const f of fresh) {
+    const where = arr.main === f ? (arr.main.ratio === '9:16' ? SLOT_NAME.story : arr.main.ratio === '16:9' ? SLOT_NAME.wide : SLOT_NAME.feed) : arr.story === f ? SLOT_NAME.story : arr.wide === f ? SLOT_NAME.wide : null;
+    notes.push(where ? `${f.fileName} is ${f.ratio}, so it went to ${where}.` : `${f.fileName} is ${f.ratio}, and this ad already has that size, so it was not added.`);
+  }
+  if (!arr.main) return;
+  mapAd(acct, adId, (a) => ({ ...a, main: arr.main as Item, story: arr.story, wide: arr.wide }));
   patchDraft(acct, { notes });
-  void uploadItem(acct, item.id);
+  for (const f of fresh) if (f === arr.main || f === arr.story || f === arr.wide) void uploadItem(acct, f.id);
 }
 
-export const removeStory = (acct: string, adId: string) => mapAd(acct, adId, (a) => ({ ...a, story: null }));
+export const removeSlot = (acct: string, adId: string, slot: Exclude<Slot, 'feed'>) => mapAd(acct, adId, (a) => ({ ...a, [slot]: null }));
 export const removeAds = (acct: string, ids: string[]) => update(acct, (d) => ({ ...d, ads: d.ads.filter((a) => !ids.includes(a.id)) }));
 /** The ads that launched are taken out of the library; the ones that failed stay for another try. */
 export const removeLaunched = (acct: string) => update(acct, (d) => ({ ...d, ads: d.ads.filter((a) => a.launch !== 'done') }));
@@ -324,8 +341,8 @@ export async function writeAdCopy(acct: string, adId: string, ctx: AiContext) {
 export const validUrl = (u: string) => /^https?:\/\/\S+\.\S+/.test(u.trim());
 export function adNeeds(a: BulkAd): string[] {
   const n: string[] = [];
-  if (a.main.phase === 'uploading' || a.main.phase === 'processing' || a.story?.phase === 'uploading' || a.story?.phase === 'processing') n.push('still uploading');
-  if (a.main.phase === 'error' || a.story?.phase === 'error') n.push('upload failed');
+  if (a.main.phase === 'uploading' || a.main.phase === 'processing' || a.story?.phase === 'uploading' || a.story?.phase === 'processing' || a.wide?.phase === 'uploading' || a.wide?.phase === 'processing') n.push('still uploading');
+  if (a.main.phase === 'error' || a.story?.phase === 'error' || a.wide?.phase === 'error') n.push('upload failed');
   if (!a.name.trim()) n.push('a name');
   if (!a.copy.message.trim()) n.push('primary text');
   if (!validUrl(a.copy.link)) n.push('a website (https://…)');
@@ -343,13 +360,14 @@ export interface LaunchParams {
 
 function formFor(a: BulkAd, pageId: string, igId: string): FormState {
   const f = adFirstForm();
-  const m = a.main.media!; const s = a.story?.media;
+  const m = a.main.media!; const s = a.story?.media; const w = a.wide?.media;
   return {
     ...f,
     ad: {
       ...f.ad, kind: 'UPLOAD', name: a.name.trim(), pageId, instagramUserId: igId,
       imageHash: m.imageHash, imageName: m.imageName, videoId: m.videoId, videoStatus: m.videoId ? 'ready' : '', ratio: a.main.ratio,
       storyImageHash: s?.imageHash || '', storyImageName: s?.imageName || '', storyVideoId: s?.videoId || '', storyVideoStatus: s?.videoId ? 'ready' : '', storyRatio: '9:16',
+      wideImageHash: w?.imageHash || '', wideVideoId: w?.videoId || '', wideRatio: '16:9',
       message: a.copy.message, headline: a.copy.headline, description: a.copy.description, cta: a.copy.cta, link: a.copy.link.trim(),
       extraTexts: a.extras.filter((x) => x.message.trim()),
     },

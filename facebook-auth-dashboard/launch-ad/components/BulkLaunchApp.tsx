@@ -3,8 +3,9 @@ import { Check, ChevronLeft, Copy as CopyIcon, Eye, Globe, Image as ImageIcon, M
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAiStatus } from '@/launch-ad/lib/ai-client';
 import { COPY_LIMITS } from '@/launch-ad/lib/ai-types';
-import { type BulkAd, type Copy, type Version, EMPTY_COPY, MAX_VERSIONS, adNeeds, adReady, addExtra, validUrl, addFiles, clearDraft, launchAds, loadDraft, patchAd, patchDraft, rememberSite, removeAds, removeLaunched, removeExtra, removeStory, setCopy, setExtra, setStoryFile, uploadItem, useDraft, writeAdCopy } from '@/launch-ad/lib/bulk-store';
+import { type BulkAd, type Copy, type Version, EMPTY_COPY, MAX_VERSIONS, adNeeds, adReady, addExtra, validUrl, addFiles, clearDraft, launchAds, loadDraft, patchAd, patchDraft, rememberSite, removeAds, removeLaunched, removeExtra, removeSlot, setCopy, setExtra, addSizes, uploadItem, useDraft, writeAdCopy } from '@/launch-ad/lib/bulk-store';
 import { apiGet, errorText } from '@/launch-ad/lib/client-api';
+import { SLOT_HINT, SLOT_NAME, slotOf, type Slot } from '@/launch-ad/lib/sizes';
 import { CTAS } from '@/launch-ad/lib/constants';
 import { driveConfigured, pickManyFromDrive } from '@/launch-ad/lib/google-drive';
 import { useAsync, useLaunchAccountId, useLaunchAccounts } from '@/launch-ad/lib/hooks';
@@ -21,6 +22,7 @@ interface Page { id: string; name: string; website?: string; instagram_business_
 const AUTO_AI_KEY = 'bulk-launch:auto-ai';
 const DRIVE_TYPES = 'image/jpeg,image/png,video/mp4,video/quicktime';
 const ACCEPT = 'image/jpeg,image/png,video/mp4,video/quicktime';
+const SLOT_SHORT: Record<Slot, string> = { feed: 'Feed', story: 'Stories', wide: 'Wide' };
 const kb = (n: number) => (n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const siteOf = (p?: Page): string => {
   const first = (p?.website || '').split(/[\s,]+/).find(Boolean) || '';
@@ -133,8 +135,8 @@ export default function BulkLaunchApp() {
 
   const ready = ads.filter(adReady);
   const selected = ads.filter((a) => a.selected && adReady(a));
-  const working = ads.filter((a) => a.main.phase === 'uploading' || a.main.phase === 'processing' || a.story?.phase === 'uploading' || a.story?.phase === 'processing').length;
-  const failed = ads.filter((a) => a.main.phase === 'error' || a.story?.phase === 'error').length;
+  const working = ads.filter((a) => a.main.phase === 'uploading' || a.main.phase === 'processing' || a.wide?.phase === 'uploading' || a.wide?.phase === 'processing' || a.story?.phase === 'uploading' || a.story?.phase === 'processing').length;
+  const failed = ads.filter((a) => a.main.phase === 'error' || a.story?.phase === 'error' || a.wide?.phase === 'error').length;
   const launched = ads.filter((a) => a.launch === 'done').length;
   const busy = !!run?.active;
 
@@ -227,7 +229,7 @@ export default function BulkLaunchApp() {
       {!account ? null : (
         <>
           <input ref={input} type="file" multiple accept={ACCEPT} style={{ display: 'none' }} onChange={(e) => { void add(Array.from(e.target.files || [])); e.target.value = ''; }} />
-          <input ref={storyInput} type="file" accept={ACCEPT} style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f && storyFor.current) void setStoryFile(accountId, storyFor.current, f); e.target.value = ''; }} />
+          <input ref={storyInput} type="file" multiple accept={ACCEPT} style={{ display: 'none' }} onChange={(e) => { const fs = Array.from(e.target.files || []); if (fs.length && storyFor.current) void addSizes(accountId, storyFor.current, fs); e.target.value = ''; }} />
 
           {!ads.length ? (
             <BulkEmpty over={over} setOver={setOver} onFiles={(f) => void add(f)} pick={() => input.current?.click()} drive={driveConfigured() ? fromDrive : null} driveNote={driveNote} />
@@ -333,15 +335,16 @@ export default function BulkLaunchApp() {
                   const setText = (p: Partial<Version>) => (v === 0 ? setCopy(accountId, a.id, p) : setExtra(accountId, a.id, v - 1, p));
                   const needs = adNeeds(a);
                   const locked = busy || a.launch === 'launching' || a.launch === 'done';
-                  const editable = (a.main.phase === 'ready' || a.main.phase === 'processing') && !a.story?.error;
+                  const editable = (a.main.phase === 'ready' || a.main.phase === 'processing') && !a.story?.error && !a.wide?.error;
                   return (
                     <div key={a.id} className={`bulk-row ${a.launch} ${a.selected && adReady(a) ? 'picked' : ''}`}>
                       <div className="bulk-pick">
                         <input type="checkbox" aria-label={`Select ${a.name || 'ad'}`} disabled={locked || needs.length > 0} checked={a.selected && needs.length === 0} onChange={(e) => select(a.id, e.target.checked)} title={needs.length ? `Needs ${needs.join(', ')}` : 'Select this ad'} />
                       </div>
                       <div className="bulk-media">
-                        <Thumb item={a.main} label={a.story ? 'Feed' : undefined} />
+                        <Thumb item={a.main} label={a.story || a.wide ? SLOT_SHORT[slotOf(a.main.ratio)] : undefined} />
                         {a.story ? <Thumb item={a.story} label="Stories" /> : null}
+                        {a.wide ? <Thumb item={a.wide} label="Wide" /> : null}
                       </div>
                       <div className="bulk-body">
                         <div className="bulk-top">
@@ -349,9 +352,9 @@ export default function BulkLaunchApp() {
                           <button type="button" className="icon-btn bordered" disabled={locked} onClick={() => removeAds(accountId, [a.id])} title="Remove" aria-label={`Remove ${a.name}`}><Trash2 size={14} /></button>
                         </div>
                         <div className="hint bulk-state">
-                          {[a.main, a.story].map((it, idx) => it ? (
+                          {[a.main, a.story, a.wide].map((it, idx) => it ? (
                             <span key={it.id} className="bulk-file-state">
-                              {a.story ? <b>{idx === 0 ? 'Feed' : 'Stories'}: </b> : null}
+                              {a.story || a.wide ? <b>{idx === 0 ? SLOT_SHORT[slotOf(a.main.ratio)] : idx === 1 ? 'Stories' : 'Wide'}: </b> : null}
                               {it.phase === 'uploading' ? <>Uploading to Meta… {it.isVideo ? `${Math.round(it.progress * 100)}%` : ''}</>
                                 : it.phase === 'processing' ? <>Meta is processing the video…</>
                                 : it.phase === 'error' ? <><span className="bulk-bad">{it.error}</span>{it.file ? <> <button type="button" className="btn-link" disabled={busy} onClick={() => void uploadItem(accountId, it.id)}><RefreshCw size={11} /> Try again</button></> : null}</>
@@ -382,12 +385,20 @@ export default function BulkLaunchApp() {
                             <div className="bulk-actions">
                               <button type="button" className="btn-ghost sm" onClick={() => setPreview(a.id)}><Eye size={13} /> Preview</button>
                               {aiOn ? <button type="button" className="btn-ghost sm" disabled={locked || a.main.phase !== 'ready' || a.aiBusy} onClick={() => void writeWithAi(a)}>{a.aiBusy ? <><span className="spinner" /> Writing 3 versions…</> : <><Sparkles size={13} /> Write 3 versions with AI</>}</button> : null}
-                              {a.story ? (
-                                <button type="button" className="btn-link" disabled={locked} onClick={() => removeStory(accountId, a.id)}>Remove Stories version</button>
-                              ) : (
-                                <button type="button" className="btn-ghost sm" disabled={locked} onClick={() => { storyFor.current = a.id; storyInput.current?.click(); }} title="A vertical 9:16 image or video shown in Stories and Reels"><Smartphone size={13} /> Add Stories / Reels version</button>
-                              )}
+                              <button type="button" className="btn-ghost sm" disabled={locked} onClick={() => { storyFor.current = a.id; storyInput.current?.click(); }} title="Add other sizes of this ad. Each file goes to the placement that fits its shape."><Smartphone size={13} /> Add sizes</button>
                               {needs.length && a.launch === 'idle' ? <span className="bulk-needs">Needs {needs.join(', ')}</span> : null}
+                            </div>
+                            <div className="bulk-slots" aria-label="Sizes of this ad">
+                              {([['feed', a.main], ['story', a.story], ['wide', a.wide]] as [Slot, BulkAd['main'] | null | undefined][]).map(([sl, it]) => {
+                                const mainSlot = slotOf(a.main.ratio);
+                                const present = sl === mainSlot ? a.main : it && sl !== mainSlot ? it : null;
+                                if (present) return (
+                                  <span key={sl} className="bulk-slot on"><Check size={11} /> {SLOT_NAME[sl]} <i>{present.ratio}</i>{sl !== mainSlot && (sl === 'story' || sl === 'wide') ? <button type="button" aria-label={`Remove ${SLOT_NAME[sl]}`} disabled={locked} onClick={() => removeSlot(accountId, a.id, sl as 'story' | 'wide')}><X size={10} /></button> : null}</span>
+                                );
+                                return (
+                                  <button key={sl} type="button" className="bulk-slot add" disabled={locked} onClick={() => { storyFor.current = a.id; storyInput.current?.click(); }}>+ {SLOT_NAME[sl]} <i>{SLOT_HINT[sl]}</i></button>
+                                );
+                              })}
                             </div>
                             {a.aiNote ? <div className="hint bulk-ai-note">{a.aiNote}</div> : null}
                           </>
