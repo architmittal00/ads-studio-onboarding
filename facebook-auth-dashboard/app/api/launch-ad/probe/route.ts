@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
     try {
       const r: any = await graph.get(`${accountId}/generatepreviews`, session.token, { creative: JSON.stringify(spec), ad_format: f });
       const body = String(r?.data?.[0]?.body || '');
-      out[f] = { ok: !!body, len: body.length, src: (body.match(/src="([^"]{0,90})/) || [])[1] || null, width: (body.match(/width="(\d+)"/) || [])[1] || null, height: (body.match(/height="(\d+)"/) || [])[1] || null };
+      out[f] = { ok: !!body, len: body.length, src: (body.match(/src="([^"]+)/) || [])[1] || null, width: (body.match(/width="(\d+)"/) || [])[1] || null, height: (body.match(/height="(\d+)"/) || [])[1] || null };
     } catch (e: any) { out[f] = { ok: false, error: String(e?.meta?.userMessage || e?.message || e).slice(0, 160) }; }
   }));
   return NextResponse.json(out);
