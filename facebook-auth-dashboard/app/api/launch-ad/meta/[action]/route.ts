@@ -382,7 +382,10 @@ async function handlePost(action: string, body: any, token: string): Promise<any
       const src = (html.match(/src="([^"]+)"/) || [])[1]?.replace(/&amp;/g, '&');
       if (!src) throw new GraphError({ message: "Meta didn't return a preview for this placement" });
       const num = (k: string) => Number((html.match(new RegExp(`${k}="(\\d+)"`)) || [])[1]) || 0;
-      return { src, width: num('width') || 320, height: num('height') || 480 } satisfies PreviewFrame;
+      // For Reels Meta states a 274x213 frame, but the preview is a full 9:16 phone screen: in that box only the top is visible (found by
+      // drawing calibration charts through every placement). Give Reels the real 9:16 size.
+      const reels = /REELS/.test(format);
+      return { src, width: reels ? 360 : num('width') || 320, height: reels ? 640 : num('height') || 480 } satisfies PreviewFrame;
     }
     case 'launch':
       return launch(body as LaunchRequest, token);
