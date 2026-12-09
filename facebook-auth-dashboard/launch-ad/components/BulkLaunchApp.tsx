@@ -1,9 +1,9 @@
 'use client';
-import { Check, ChevronLeft, Copy as CopyIcon, Eye, FolderOpen, RefreshCw, Rocket, Smartphone, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { Check, ChevronLeft, Copy as CopyIcon, Eye, Globe, Image as ImageIcon, Monitor, RefreshCw, Rocket, Smartphone, Sparkles, Square, Trash2, Upload, Video, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAiStatus } from '@/launch-ad/lib/ai-client';
 import { COPY_LIMITS } from '@/launch-ad/lib/ai-types';
-import { type BulkAd, type Copy, type Version, EMPTY_COPY, MAX_VERSIONS, adNeeds, adReady, addExtra, addFiles, clearDraft, launchAds, loadDraft, patchAd, patchDraft, rememberSite, removeAds, removeExtra, removeStory, setCopy, setExtra, setStoryFile, uploadItem, useDraft, writeAdCopy } from '@/launch-ad/lib/bulk-store';
+import { type BulkAd, type Copy, type Version, EMPTY_COPY, MAX_VERSIONS, adNeeds, adReady, addExtra, validUrl, addFiles, clearDraft, launchAds, loadDraft, patchAd, patchDraft, rememberSite, removeAds, removeLaunched, removeExtra, removeStory, setCopy, setExtra, setStoryFile, uploadItem, useDraft, writeAdCopy } from '@/launch-ad/lib/bulk-store';
 import { apiGet, errorText } from '@/launch-ad/lib/client-api';
 import { CTAS } from '@/launch-ad/lib/constants';
 import { driveConfigured, pickManyFromDrive } from '@/launch-ad/lib/google-drive';
@@ -35,6 +35,67 @@ function Thumb({ item, label }: { item: BulkAd['main']; label?: string }) {
       {!url && item.phase !== 'error' ? <span className="spinner" /> : null}
       {item.phase === 'uploading' || item.phase === 'processing' ? <span className="bulk-thumb-bar"><i style={{ width: `${Math.round((item.phase === 'processing' ? 1 : item.progress) * 100)}%` }} /></span> : null}
       <span className="bulk-vid">{label ? `${label} · ` : ''}{item.isVideo ? 'Video' : 'Image'} · {item.ratio}</span>
+    </div>
+  );
+}
+
+/** The Google Drive mark (drawn here; brand colours are the one place literal colours are allowed). */
+function DriveLogo({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 87.3 78" aria-hidden="true" focusable="false">
+      <path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da" />
+      <path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0-1.2 4.5h27.5z" fill="#00ac47" />
+      <path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335" />
+      <path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d" />
+      <path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc" />
+      <path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00" />
+    </svg>
+  );
+}
+
+/** What the page looks like before anything is uploaded: a centered start, the sizes that work, and the three steps. */
+function BulkEmpty({ over, setOver, onFiles, pick, drive, driveNote }: {
+  over: boolean; setOver: (v: boolean) => void; onFiles: (f: File[]) => void; pick: () => void; drive: (() => void) | null; driveNote: string | null;
+}) {
+  const sizes = [
+    { icon: <Square size={18} strokeWidth={1.6} />, name: 'Square', ratio: '1:1', where: 'Feeds' },
+    { icon: <ImageIcon size={18} strokeWidth={1.6} />, name: 'Portrait', ratio: '4:5', where: 'Feeds, in-stream' },
+    { icon: <Smartphone size={18} strokeWidth={1.6} />, name: 'Vertical', ratio: '9:16', where: 'Stories, Reels' },
+    { icon: <Monitor size={18} strokeWidth={1.6} />, name: 'Landscape', ratio: '16:9', where: 'Right column, search' },
+  ];
+  return (
+    <div className="bulk-empty">
+      <span className="bulk-empty-badge"><Rocket size={22} strokeWidth={1.8} /></span>
+      <h2 className="bulk-empty-title">Launch many ads in minutes</h2>
+      <p className="bulk-empty-sub">Add your images and videos, let the AI write the text, then send them all to your ad sets in one go.</p>
+      <div
+        className={`bulk-empty-drop ${over ? 'over' : ''}`}
+        onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); onFiles(Array.from(e.dataTransfer.files || [])); }}
+      >
+        <span className="bulk-empty-up"><Upload size={26} strokeWidth={1.6} /></span>
+        <b>Drop your images and videos here</b>
+        <span className="hint" style={{ margin: 0 }}>JPG, PNG, MP4 or MOV. Any size: each file goes where it fits.</span>
+        <div className="bulk-empty-actions">
+          <button type="button" className="btn-primary" onClick={pick}><Upload size={14} /> Upload from your computer</button>
+          {drive ? <button type="button" className="btn-ghost bulk-drive" disabled={driveNote !== null} onClick={drive}><DriveLogo /> {driveNote ?? 'Choose from Google Drive'}</button> : null}
+        </div>
+      </div>
+      <div className="bulk-sizes" aria-label="Sizes that work">
+        {sizes.map((z) => (
+          <div key={z.ratio} className="bulk-size">
+            <span className="bulk-size-icon">{z.icon}</span>
+            <b>{z.name} <span>{z.ratio}</span></b>
+            <span className="hint" style={{ margin: 0 }}>{z.where}</span>
+          </div>
+        ))}
+      </div>
+      <ol className="bulk-how">
+        <li><span><ImageIcon size={14} /></span><b>1. Add creatives</b><i>Images and videos, in any size</i></li>
+        <li><span><Sparkles size={14} /></span><b>2. AI writes the text</b><i>Three versions each. You can edit them</i></li>
+        <li><span><Rocket size={14} /></span><b>3. Pick ad sets, launch</b><i>Paused first, so you can check</i></li>
+      </ol>
     </div>
   );
 }
@@ -136,6 +197,24 @@ export default function BulkLaunchApp() {
     track('bulk_ads_ai_write_all', { count: todo.length });
     todo.forEach((a) => void writeAdCopy(accountId, a.id, aiContext));
   };
+  // What the AI is doing, said out loud: how many ads it is writing for, and when it is done.
+  const aiBusyCount = ads.filter((a) => a.aiBusy).length;
+  const aiDone = ads.filter((a) => a.aiTried && !a.aiBusy && a.copy.message.trim() && a.launch === 'idle').length;
+  const [aiDismissed, setAiDismissed] = useState(false);
+  useEffect(() => { if (aiBusyCount > 0) setAiDismissed(false); }, [aiBusyCount]);
+  // One website for every ad.
+  const [siteAll, setSiteAll] = useState('');
+  const [siteApplied, setSiteApplied] = useState('');
+  const noSite = ads.filter((a) => a.launch !== 'done' && !validUrl(a.copy.link)).length;
+  const applySiteToAll = () => {
+    const url = siteAll.trim();
+    if (!validUrl(url)) return;
+    const targets = ads.filter((a) => a.launch !== 'done');
+    targets.forEach((a) => setCopy(accountId, a.id, { link: url }));
+    rememberSite(accountId, url);
+    setSiteApplied(`Website set on ${targets.length} ${targets.length === 1 ? 'ad' : 'ads'}.`);
+    track('bulk_ads_site_for_all', { ads: targets.length });
+  };
   const [ver, setVer] = useState<Record<string, number>>({});
 
   return (
@@ -150,22 +229,26 @@ export default function BulkLaunchApp() {
           <input ref={input} type="file" multiple accept={ACCEPT} style={{ display: 'none' }} onChange={(e) => { void add(Array.from(e.target.files || [])); e.target.value = ''; }} />
           <input ref={storyInput} type="file" accept={ACCEPT} style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f && storyFor.current) void setStoryFile(accountId, storyFor.current, f); e.target.value = ''; }} />
 
-          <div
-            className={`bulk-drop ${over ? 'over' : ''} ${ads.length ? 'compact' : ''}`}
-            onDragOver={(e) => { e.preventDefault(); setOver(true); }}
-            onDragLeave={() => setOver(false)}
-            onDrop={(e) => { e.preventDefault(); setOver(false); void add(Array.from(e.dataTransfer.files || [])); }}
-          >
-            <span className="drop-icon"><Upload size={20} strokeWidth={1.8} /></span>
-            <div className="drop-text">
-              <b>{ads.length ? 'Add more creatives' : 'Drag in your images and videos'}</b>
-              <span className="hint" style={{ margin: 0 }}>Any mix of square, 4:5, 9:16 and 16:9, images and videos. Name a vertical file like its square one (<i>sale_1x1.jpg</i> and <i>sale_9x16.mp4</i>) and they become one ad with a Stories and Reels version.</span>
+          {!ads.length ? (
+            <BulkEmpty over={over} setOver={setOver} onFiles={(f) => void add(f)} pick={() => input.current?.click()} drive={driveConfigured() ? fromDrive : null} driveNote={driveNote} />
+          ) : (
+            <div
+              className={`bulk-drop compact ${over ? 'over' : ''}`}
+              onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+              onDragLeave={() => setOver(false)}
+              onDrop={(e) => { e.preventDefault(); setOver(false); void add(Array.from(e.dataTransfer.files || [])); }}
+            >
+              <span className="drop-icon"><Upload size={18} strokeWidth={1.8} /></span>
+              <div className="drop-text">
+                <b>Add more creatives</b>
+                <span className="hint" style={{ margin: 0 }}>Drop files here. Each one is placed by its shape: 9:16 for Stories and Reels, 4:5 or 1:1 for Feeds.</span>
+              </div>
+              <div className="drop-actions">
+                <button type="button" className="btn-ghost" onClick={() => input.current?.click()}><Upload size={14} /> From your computer</button>
+                {driveConfigured() ? <button type="button" className="btn-ghost bulk-drive" disabled={driveNote !== null} onClick={fromDrive}><DriveLogo /> {driveNote ?? 'From Google Drive'}</button> : null}
+              </div>
             </div>
-            <div className="drop-actions">
-              <button type="button" className="btn-ghost" onClick={() => input.current?.click()}><Upload size={14} /> From your computer</button>
-              {driveConfigured() ? <button type="button" className="btn-ghost" disabled={driveNote !== null} onClick={fromDrive}><FolderOpen size={14} /> {driveNote ?? 'From Google Drive'}</button> : null}
-            </div>
-          </div>
+          )}
           {notes.length ? (
             <div className="notice warn" style={{ marginTop: 10 }}>
               {notes.map((n) => <div key={n}>{n}</div>)}
@@ -175,6 +258,34 @@ export default function BulkLaunchApp() {
 
           {ads.length ? (
             <>
+              {aiBusyCount > 0 ? (
+                <div className="bulk-ai-strip" role="status" aria-live="polite">
+                  <span className="spinner" />
+                  <div>
+                    <b>The AI is writing the text for {aiBusyCount} {aiBusyCount === 1 ? 'ad' : 'ads'}…</b>
+                    <span>Three versions each, from the image or video. Anything you type in the meantime stays as it is.</span>
+                  </div>
+                </div>
+              ) : aiDone && !aiDismissed ? (
+                <div className="bulk-ai-strip done" role="status">
+                  <Sparkles size={16} />
+                  <div>
+                    <b>The AI wrote the text for {aiDone} {aiDone === 1 ? 'ad' : 'ads'}.</b>
+                    <span>Read it before you launch: you can change any word, or write 3 new versions. Nothing goes live until you launch.</span>
+                  </div>
+                  <button type="button" className="btn-link" onClick={() => setAiDismissed(true)}>Got it</button>
+                </div>
+              ) : null}
+              <div className="bulk-site">
+                <span className="bulk-site-icon"><Globe size={16} /></span>
+                <div className="bulk-site-field">
+                  <label htmlFor="bulk-site-all">Website for all ads</label>
+                  <TextInput id="bulk-site-all" value={siteAll} onChange={(e) => { setSiteAll(e.target.value); setSiteApplied(''); }} placeholder="https://yourstore.com" />
+                </div>
+                <button type="button" className="btn-primary sm" disabled={!validUrl(siteAll) || busy} onClick={applySiteToAll}>Use for all {ads.filter((a) => a.launch !== 'done').length} ads</button>
+                <span className="hint" style={{ margin: 0 }}>{siteApplied || (noSite ? `${noSite} ${noSite === 1 ? 'ad has' : 'ads have'} no website yet` : 'Every ad has a website. You can still change one.')}</span>
+              </div>
+
               <div className="bulk-head">
                 <label className="bulk-all-check">
                   <input type="checkbox" disabled={!ready.length || busy} checked={ready.length > 0 && selected.length === ready.length} onChange={(e) => selectAllReady(e.target.checked)} />
@@ -258,6 +369,7 @@ export default function BulkLaunchApp() {
                               {v > 0 ? <button type="button" className="btn-link" disabled={locked} onClick={() => { removeExtra(accountId, a.id, v - 1); setVer({ ...ver, [a.id]: 0 }); }}>Remove this version</button> : null}
                               {a.extras.some((x) => x.message.trim()) ? <span className="hint bulk-ver-note">{1 + a.extras.filter((x) => x.message.trim()).length} versions go to Meta, which tests them against each other.</span> : null}
                             </div>
+                            {a.aiBusy ? <div className="bulk-ai-row"><span className="spinner" /> <b>The AI is writing 3 versions…</b> <span>You can type here; your words are kept.</span></div> : null}
                             <textarea className="input" rows={2} disabled={locked} value={t.message} onChange={(e) => setText({ message: e.target.value })} placeholder="Primary text" aria-label="Primary text" />
                             <div className="row bulk-two">
                               <TextInput value={t.headline} disabled={locked} onChange={(e) => setText({ headline: e.target.value })} placeholder="Headline" aria-label="Headline" />
@@ -420,7 +532,7 @@ function LaunchDialog({ accountId, account, selected, pages, onPreview, onClose 
     track('bulk_ads_launch_retry', { ads: failedNow.length, adsets: targets.length });
     void launchAds(accountId, { adIds: failedNow.map((a) => a.id), targets, pageId, igId: useIg && ig ? ig.id : '', status, currency: account.currency });
   };
-  const close = () => { if (finished) patchDraft(accountId, { run: null }); onClose(); };
+  const close = () => { if (finished) { patchDraft(accountId, { run: null }); removeLaunched(accountId); } onClose(); };
   const pct = run && run.total ? Math.round((run.finished / run.total) * 100) : 0;
   const failedNow = liveAds.filter((a) => a.launch === 'failed');
   const noted = liveAds.filter((a) => a.launch === 'done' && (a.launchIssues || []).length).length;
