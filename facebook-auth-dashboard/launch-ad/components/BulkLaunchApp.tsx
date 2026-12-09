@@ -326,6 +326,50 @@ export default function BulkLaunchApp() {
 
 function confirmClear() { return typeof window === 'undefined' ? true : window.confirm('Remove every ad on this page? Their files stay in your Meta ad account.'); }
 
+/** Seconds since the launch started, ticking while it runs, as 0:07. */
+function useElapsed(startedAt: number | undefined, running: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [running]);
+  if (!startedAt) return '';
+  const s = Math.max(0, Math.round(((running ? now : Math.max(now, startedAt)) - startedAt) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** One ad in the launch list: its picture, where it is up to, and what happened, with each note on its own line. */
+function LaunchRow({ ad }: { ad: BulkAd }) {
+  const issues = ad.launchIssues || [];
+  const total = ad.launchTotal || 0;
+  const done = ad.launchDone || 0;
+  const state = ad.launch === 'launching' ? 'adding' : ad.launch === 'done' ? (issues.length ? 'warned' : 'ok') : ad.launch === 'failed' ? 'bad' : 'wait';
+  const label = state === 'adding' ? 'Adding' : state === 'ok' ? 'Launched' : state === 'warned' ? 'Launched, with a note' : state === 'bad' ? 'Not launched' : 'Waiting';
+  const thumb = ad.main.media?.imageUrl;
+  return (
+    <li className={`bulk-row ${state}`}>
+      <span className="bulk-row-thumb" style={thumb ? { backgroundImage: `url("${thumb}")` } : undefined} />
+      <div className="bulk-row-main">
+        <div className="bulk-row-top">
+          <span className="bulk-r-name" title={ad.name}>{ad.name}</span>
+          <span className={`bulk-pill ${state}`}>{state === 'adding' ? <span className="spinner" /> : state === 'ok' || state === 'warned' ? <Check size={11} /> : null}{label}</span>
+        </div>
+        {state === 'adding' ? (
+          <div className="bulk-row-sub">
+            {total > 1 ? `Added to ${done} of ${total} ad sets` : 'Creating the ad and adding it to the ad set'}
+            {total > 1 ? <span className="bulk-mini"><i style={{ width: `${Math.round((done / total) * 100)}%` }} /></span> : null}
+          </div>
+        ) : null}
+        {state === 'ok' ? <div className="bulk-row-sub">{ad.launchNote}</div> : null}
+        {state === 'warned' ? <div className="bulk-row-sub">Added to {ad.launchAdded || 0} of {total} ad sets.</div> : null}
+        {issues.length ? <ul className={`bulk-row-notes ${state === 'bad' ? 'bad' : 'warn'}`}>{issues.map((n, i) => <li key={i}>{n}</li>)}</ul> : null}
+        {state === 'bad' && !issues.length && ad.launchNote ? <ul className="bulk-row-notes bad"><li>{ad.launchNote}</li></ul> : null}
+      </div>
+    </li>
+  );
+}
+
 /** The pop-up: pick the ad sets, then the Page and how to start, then launch with live progress. */
 function LaunchDialog({ accountId, account, selected, pages, onPreview, onClose }: {
   accountId: string;
@@ -371,16 +415,24 @@ function LaunchDialog({ accountId, account, selected, pages, onPreview, onClose 
     void launchAds(accountId, { adIds: opened.map((a) => a.id), targets, pageId, igId: useIg && ig ? ig.id : '', status, currency: account.currency })
       .then(() => track('bulk_ads_launch_finished', {}));
   };
+  const retry = () => {
+    if (!failedNow.length || !targets.length || !pageId) return;
+    track('bulk_ads_launch_retry', { ads: failedNow.length, adsets: targets.length });
+    void launchAds(accountId, { adIds: failedNow.map((a) => a.id), targets, pageId, igId: useIg && ig ? ig.id : '', status, currency: account.currency });
+  };
   const close = () => { if (finished) patchDraft(accountId, { run: null }); onClose(); };
   const pct = run && run.total ? Math.round((run.finished / run.total) * 100) : 0;
   const failedNow = liveAds.filter((a) => a.launch === 'failed');
+  const noted = liveAds.filter((a) => a.launch === 'done' && (a.launchIssues || []).length).length;
+  const elapsed = useElapsed(run?.startedAt, running);
 
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-label="Launch ads" onClick={(e) => { if (e.target === e.currentTarget && !running) close(); }}>
       <div className="modal bulk-modal">
         <div className="bulk-modal-head">
           <div>
-            <h2 className="section-title" style={{ margin: 0 }}>{finished ? 'Launch finished' : running ? 'Launching…' : `Launch ${count} ${count === 1 ? 'ad' : 'ads'}`}</h2>
+            <h2 className="section-title" style={{ margin: 0 }}>{finished ? 'Launch finished' : running ? `Launching ${count} ${count === 1 ? 'ad' : 'ads'}` : `Launch ${count} ${count === 1 ? 'ad' : 'ads'}`}</h2>
+            {started ? <div className="hint" style={{ margin: '4px 0 0' }}>{targets.length ? `Into ${targets.length} ad ${targets.length === 1 ? 'set' : 'sets'} · ` : ''}{status === 'PAUSED' ? 'created paused' : 'created active'}</div> : null}
             {!started ? (
               <ol className="bulk-steps" aria-label="Steps">
                 <li className={step === 1 ? 'on' : 'done'}><span>{step === 1 ? '1' : <Check size={11} />}</span> Ad sets</li>
@@ -394,23 +446,27 @@ function LaunchDialog({ accountId, account, selected, pages, onPreview, onClose 
         <div className="bulk-modal-body">
           {started ? (
             <>
-              <div className="bulk-progress">
-                <div className="progress"><i style={{ width: `${pct}%` }} /></div>
-                <div className="hint" style={{ margin: '6px 0 0' }}>{running ? <span className="spinner" /> : null} {run!.finished} of {run!.total} {run!.total === 1 ? 'ad' : 'ads'} processed · <b>{run!.adsCreated}</b> created</div>
+              <div className="bulk-run">
+                <div className="bulk-run-top">
+                  <div className="bulk-run-count"><b>{run!.finished}</b> of {run!.total} {run!.total === 1 ? 'ad' : 'ads'} added</div>
+                  <div className="bulk-chips">
+                    <span className="bulk-chip ok">{run!.adsCreated} created</span>
+                    {run!.failedAds ? <span className="bulk-chip bad">{run!.failedAds} failed</span> : null}
+                    <span className="bulk-time">{elapsed}</span>
+                  </div>
+                </div>
+                <div className={`progress${running && pct === 0 ? ' indeterminate' : ''}`}><i style={{ width: running && pct === 0 ? '30%' : `${pct}%` }} /></div>
+                {running ? <div className="hint" style={{ margin: '8px 0 0' }}>Each ad is uploaded, given its creative, then added to every ad set you picked. This can take a minute or two.</div> : null}
               </div>
               {finished ? (
                 <div className={`notice ${failedNow.length ? 'warn' : 'ok'}`} style={{ marginTop: 12 }}>
                   <b>{count - failedNow.length} of {count} {count === 1 ? 'ad' : 'ads'} launched{status === 'PAUSED' ? ' (paused)' : ''}.</b>
-                  {failedNow.length ? ' The ones that failed are listed below and stay selected: fix them and launch again.' : ' Check them in Ads Manager.'}
+                  {failedNow.length ? ' The ones that failed are listed below and stay selected: fix them and launch again, or use Retry.' : ' Check them in Ads Manager.'}
+                  {noted ? ` ${noted} launched with a note: read it under the ad.` : ''}
                 </div>
               ) : null}
-              <ul className="bulk-results">
-                {liveAds.map((a) => (
-                  <li key={a.id} className={a.launch}>
-                    <span className="bulk-r-name">{a.name}</span>
-                    <span className="bulk-r-state">{a.launch === 'launching' ? <><span className="spinner" /> Adding…</> : a.launch === 'done' ? <span className="ok-line"><Check size={12} /> {a.launchNote}</span> : a.launch === 'failed' ? <span className="bulk-bad">{a.launchNote}</span> : 'Waiting'}</span>
-                  </li>
-                ))}
+              <ul className="bulk-rows">
+                {liveAds.map((a) => <LaunchRow key={a.id} ad={a} />)}
               </ul>
             </>
           ) : step === 1 ? (
@@ -466,6 +522,7 @@ function LaunchDialog({ accountId, account, selected, pages, onPreview, onClose 
           {finished ? (
             <>
               {failedNow.length ? <span className="hint" style={{ margin: 0 }}>{failedNow.length} not launched</span> : null}
+              {failedNow.length && targets.length ? <button type="button" className="btn-ghost" onClick={retry}>Retry {failedNow.length} failed</button> : null}
               <button type="button" className="btn-primary" onClick={close}>Done</button>
             </>
           ) : running ? (
