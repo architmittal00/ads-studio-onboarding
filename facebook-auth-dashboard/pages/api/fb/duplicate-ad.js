@@ -2,7 +2,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
 import { graphGet, graphPost } from "@/lib/facebookGraph";
 import { cleanRec, recordRecActions } from "@/lib/recLogDb";
-import { NON_VIDEO_REFUSAL } from "@/lib/videoGoals";
+import { NON_VIDEO_REFUSAL, singleVideoFit } from "@/lib/videoGoals";
 import { CREATIVE_MISMATCH, createCompatibleCreative, describeMismatch, readSourceCreative } from "@/lib/adCreativeClone";
 
 // Same id-format guard as entity-action.js — both ids below land directly in
@@ -98,12 +98,15 @@ export default async function handler(req, res) {
       if (NON_VIDEO_REFUSAL.test(adErr.message || "")) {
         let adset = null;
         try { adset = await graphGet(`/${destinationAdsetId}`, token, { fields: "name,optimization_goal,campaign{name,objective}" }); } catch { /* the message works without it */ }
+        // what the source really is: "2 videos in one flexible ad" is not a single video even though it is all video
+        let fit = null;
+        try { fit = singleVideoFit((await graphGet(`/${source.creative.id}`, token, { fields: "object_type,video_id,object_story_spec,asset_feed_spec{videos,images}" }))); } catch { /* the message works without it */ }
         const where = adset?.name ? `\u201c${adset.name}\u201d${adset.campaign?.name ? ` (in the campaign \u201c${adset.campaign.name}\u201d)` : ""}` : "that ad set";
         // which of the two rules refused it: the campaign's objective or the ad set's performance goal
         const byObjective = /1885873|ad format must be/i.test(adErr.message || "");
         return res.status(422).json({
           notVideo: true,
-          error: `\u201c${source.name}\u201d isn\u2019t a single-video ad, but ${where} ${byObjective ? "is under a campaign whose objective is Video views" : "optimizes for video views (ThruPlay)"}, which only takes single-video ads. Use a single-video ad, or pick an ad set in a campaign with another objective (for example Traffic or Sales). (Meta: ${adErr.message})`,
+          error: `\u201c${source.name}\u201d ${fit?.videos > 1 ? `has ${fit.videos} videos in one flexible ad, so it isn\u2019t a single-video ad` : "isn\u2019t a single-video ad"}, but ${where} ${byObjective ? "is under a campaign whose objective is Video views" : "optimizes for video views (ThruPlay)"}, which only takes single-video ads. Use a version with exactly one video, or pick an ad set in a campaign with another objective (for example Traffic or Sales). (Meta: ${adErr.message})`,
         });
       }
       throw adErr;

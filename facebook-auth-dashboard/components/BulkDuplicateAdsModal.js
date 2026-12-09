@@ -287,8 +287,8 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
                       </span>
                     </div>
                     {hasNonVideo && isVideoViewGoal(a.optimization_goal) && (
-                      <span className={styles.badgeWarn} style={{ flexShrink: 0 }} title="This ad set optimizes for video views, which only takes video ads. Ads that aren't videos are skipped here.">
-                        Video ads only
+                      <span className={styles.badgeWarn} style={{ flexShrink: 0 }} title="This ad set optimizes for video views, which only takes single-video ads. Ads that aren't exactly one video (images, carousels, flexible ads with several videos) are skipped here.">
+                        Single-video ads only
                       </span>
                     )}
                     <span className={styles.badgeInfo} style={{ flexShrink: 0 }}>
