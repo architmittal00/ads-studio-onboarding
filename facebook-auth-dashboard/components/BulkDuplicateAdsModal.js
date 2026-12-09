@@ -59,10 +59,11 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
   // Whether each selected ad is a video (true / false / null when unknown). A video-views ad set only takes video ads, so
   // those combinations are flagged and skipped instead of failing at Meta.
   const [isVideoById, setIsVideoById] = useState({});
+  const [multiVideoById, setMultiVideoById] = useState({}); // ad id -> number of videos in one flexible ad
   useEffect(() => {
     fetch(`/api/fb/ad-media-types?ids=${ads.map((a) => encodeURIComponent(a.id)).join(",")}`)
       .then((res) => res.json())
-      .then((json) => setIsVideoById(json.types || {}))
+      .then((json) => { setIsVideoById(json.types || {}); setMultiVideoById(json.multiVideo || {}); })
       .catch(() => {}); // unknown is fine: nothing is skipped, Meta decides
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-time for the ads this modal was opened with
   }, []);
@@ -110,7 +111,9 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
 
   const selectedAdsets = adsetChoices.filter((a) => selectedAdsetIds.has(a.id));
   const allPairs = ads.flatMap((ad) => selectedAdsets.map((adset) => ({ ad, adset })));
-  const cannotPair = (ad, adset) => isVideoViewGoal(adset.optimization_goal) && isVideoById[ad.id] === false;
+  // A flexible ad with several videos is not skipped: Meta refuses it in a video-only campaign and the person is then offered a single-video copy.
+  const cannotPair = (ad, adset) => isVideoViewGoal(adset.optimization_goal) && isVideoById[ad.id] === false && !multiVideoById[ad.id];
+  const multiVideoAds = ads.filter((a) => multiVideoById[a.id]);
   const pairsToRun = allPairs.filter(({ ad, adset }) => !cannotPair(ad, adset));
   const skippedPairs = allPairs.filter(({ ad, adset }) => cannotPair(ad, adset));
   const hasNonVideo = ads.some((a) => isVideoById[a.id] === false);
@@ -321,6 +324,11 @@ export default function BulkDuplicateAdsModal({ ads, accountId, currency, onClos
                   ))}
                 </ul>
                 {totalPairs === 0 ? " Nothing is left to duplicate: go back and pick another ad set or a video ad." : ""}
+              </div>
+            )}
+            {multiVideoAds.length > 0 && (
+              <div className={styles.badgeInfo} style={{ display: "block", marginBottom: 12, fontSize: 12.5, padding: "8px 10px", whiteSpace: "normal" }}>
+                <strong>{multiVideoAds.map((a) => a.name).slice(0, 2).join(", ")}</strong> {multiVideoAds.length === 1 ? "holds" : "hold"} several videos in one flexible ad. A Video views campaign only takes a single video, so if Meta refuses it you will be asked whether to make a single-video copy (the first video with the first text, headline, button and link) before anything is created.
               </div>
             )}
             <p className={styles.sub}>

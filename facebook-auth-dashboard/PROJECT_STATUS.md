@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Duplicate ad: the single-video offer was unreachable (2026-12-09)
+- Reported with a screenshot: "not giving option". My "exactly one video" pre-check (PR 763) marked the 2-video flexible ad as not fitting, so `BulkDuplicateAdsModal` skipped the combination before Meta was asked, and the single-video-copy offer (PR 764) never appeared. `ad-media-types.js` now also returns `multiVideo` (ad id -> video count); the modal does not skip such ads, shows a note that you will be asked before anything is created, and the existing 409 `needsNewCreative` flow offers the single-video copy. Images / carousels are still skipped up front. Not tested against Meta; needs a hard reload after deploy.
+
 ### Duplicate ad: offer a single-video copy for a multi-video flexible ad (2026-12-09)
 - For ad 120252400012420425 (asset feed: 2 videos, 1 body, 1 headline, 1 description, 1 link, SHOP_NOW, page + Instagram identity, 2 placement customization rules), Meta refuses it under a Video views campaign. The existing "make a replacement creative" flow (`lib/adCreativeClone.js`: first video + first text / headline / button / link, URL tags kept; the person confirms first; `BulkDuplicateAdsModal` handles the 409 `needsNewCreative`) was only wired to the objective-mismatch error (1815159). `pages/api/fb/duplicate-ad.js` now returns that offer for the video-views refusal (1885873 / 1815503) when the source is a flexible ad with more than one video. Check in `lib/chat/checks.js`.
 - Limits: it uses the FIRST video; the ad's 2 placement rules (which video shows where) are not carried, so one video is used everywhere (a vertical video in Feed gets cropped). A "pick which video" choice is not built. Not tested against Meta (no ad was created).
