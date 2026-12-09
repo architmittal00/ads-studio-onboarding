@@ -85,6 +85,12 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: "this week" for launches and edits (2026-12-09)
+- Found live: "What was changed in the account this week?" read 10 Nov to 9 Dec (the 30-day default, silently), and the answer then described a week of its own (1-8 Dec) and cited edits from 28 and 30 Nov.
+- `periodFromText` now understands "this week / week so far / week to date" (Monday to yesterday); launches and edits use Monday to TODAY (`eventWindow` in `workflows.js`, shared by the lifecycle workflow and `fillGaps`). A launch/edit window with no stated period now records the 30-day default so the answer says so; the writer is told the exact window and not to describe another. A stated period now also carries into launch/edit questions.
+- Launch/edit questions ("what was launched / changed ...", "who edited ...", "when was X paused") are routed to `lifecycle` by code (`LIFECYCLE_Q` in `routeOverride`), and the entity-numbers router no longer takes event words.
+- Tests: "launches and edits 'this week' read this week, not 30 days". Not verified on the real model. Still open: that answer took 54 s (reading 4,660 edits, cut to 60), and "Monday to today" is the literal week; "the last 7 days" is a different question.
+
 ### Ask Sentinel: code-first routing, no understanding model call for plain questions (2026-12-09)
 - Why: a turn made two model calls in a row (understand, then write) and the first one ran even when plain code already knew the route; live answers took 15-20 s.
 - `confidentRoute` (`engine/guards.js`) runs first: if the words alone give a certain route (meta question, recall, action, ranking, account number, count, landing pages, trend, why, breakdown, a one-thing patch of the last question) and the message does not TELL us something (site change, target, launch), the understanding model is not called. Messages that tell us something, and anything the code is unsure about, still go to the model, which also reads business facts and events.
