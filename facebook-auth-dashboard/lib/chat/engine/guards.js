@@ -238,7 +238,7 @@ const valid = (a, b) => (/^\d{4}-\d{2}-\d{2}$/.test(a) && /^\d{4}-\d{2}-\d{2}$/.
 
 export const ACCOUNT_WORDS = /\b(account[- ]level|whole account|entire account|overall|blended|in total|total|across (the|my|our) account|for (the|my|our) account|my account|the account)\b/i;
 const SCALAR_LEAD = /^\s*(what|how much|how many|show me|tell me|give me|what's|whats)\b/i;
-const NOT_SCALAR = /\b(campaigns?|ad ?sets?|ads|creatives?|top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country|hour|day|week|month)|iphone|android|ipad|desktop|mobile|trend|week by week|over time|why|should|compare|vs|versus|mean|means|meaning|explain|definition|stand for|how (do|does|to|should)|which|who|when|good|bad|benchmarks?|normal|typical|healthy|industry|ideal|acceptable|target|pages?|website|site|urls?|links?)\b/i;
+const NOT_SCALAR = /\bbudgets?\b|\b(campaigns?|ad ?sets?|ads|creatives?|top|best|worst|rank\w*|highest|lowest|by (device|age|gender|placement|region|country|hour|day|week|month)|iphone|android|ipad|desktop|mobile|trend|week by week|over time|why|should|compare|vs|versus|mean|means|meaning|explain|definition|stand for|how (do|does|to|should)|which|who|when|good|bad|benchmarks?|normal|typical|healthy|industry|ideal|acceptable|target|pages?|website|site|urls?|links?)\b/i;
 /**
  * A question that wants the account's own number(s) for a period, with no ranking, cut, trend, reason or explanation in it.
  * -> { metrics: [ids], since, until, last_n_days } | null. since/until come from dates written in the question, last_n_days from its words.
@@ -579,7 +579,7 @@ export function isMetricPhrase(question) {
   let t = String(question || "").toLowerCase();
   if (!metricsAsked(t).length) return false;
   for (const [, re] of ASK_PATTERNS) t = t.replace(new RegExp(re.source, "gi"), " ");
-  t = t.replace(/\d+(st|nd|rd|th)?/g, " ").replace(FILLER, " ").replace(/[^a-z]+/g, " ").trim();
+  t = t.replace(/\b(pichle|pichhle|pichla|din|hafte|hafta|mahine|mahina|kal|aaj|ka|ki|ke|is|ye|yeh|kya|tha|hai|hain|kitna|kitne|batao|bataiye|aur|mera|meri|mere)\b/g, " ").replace(/\d+(st|nd|rd|th)?/g, " ").replace(FILLER, " ").replace(/[^a-z]+/g, " ").trim();
   return t.split(" ").filter(Boolean).length === 0;
 }
 

@@ -266,6 +266,12 @@ export const CHECKS = [
     const bad = cases.filter(([q, want]) => quoteNames(items, q) !== want).map(([q, want]) => `${q} -> ${quoteNames(items, q)} (wanted ${want})`);
     return bad.length ? bad.join(" || ") : null;
   } },
+  { name: "Hinglish metric phrases are plain account numbers, a budget question is not", run: () => {
+    const yes = ["pichle 7 din ka roas", "kal ka spend", "aaj ka spend", "pichle hafte ka cpa batao", "mera roas kya hai"];
+    const no = ["What is the budget of Combos_ AOV Push?"];
+    const bad = [...yes.filter((q) => !accountScalarFrame(q, "2026-12-09")), ...no.filter((q) => accountScalarFrame(q, "2026-12-09"))];
+    return bad.length ? `wrong: ${bad.join(" | ")}` : null;
+  } },
   { name: "context corpus: every question continues, switches or stands alone as labelled", run: () => { const bad = []; for (const c of CONTEXT_CORPUS) { const got = contextShift(c.q, c.last).mode; if (got !== c.expect) bad.push(`"${c.q.slice(0, 60)}" expected ${c.expect}, got ${got}`); } return bad.length ? `${bad.length} of ${CONTEXT_CORPUS.length}: ${bad.slice(0, 6).join(" || ")}` : null; } },
   { name: "period corpus: written periods and dates are read as labelled", run: () => { const bad = []; for (const c of PERIOD_CORPUS) { if (c.dates) { const d = datesFromText(c.q, "2026-12-09"); if (!d || d.since !== c.dates[0] || d.until !== c.dates[1]) bad.push(`"${c.q}" dates ${bag(d)}`); } else { const n = periodFromText(c.q, c.today || null); if (n !== c.days) bad.push(`"${c.q}" days ${n}, expected ${c.days}`); } } return bad.length ? `${bad.length} of ${PERIOD_CORPUS.length}: ${bad.join(" || ")}` : null; } },
   { name: "order corpus: lowest / highest / best / worst rank the right end first", run: () => { const bad = []; for (const c of ORDER_CORPUS) { const got = fixLookupOrder(c.q, { metric: c.metric, order: c.expect === "top" ? "bottom" : "top" }).order; if (got !== c.expect) bad.push(`"${c.q}" ${got}, expected ${c.expect}`); } return bad.length ? `${bad.length} of ${ORDER_CORPUS.length}: ${bad.join(" || ")}` : null; } },
