@@ -381,9 +381,11 @@ async function lifecycle(run, { emit }) {
   const win = eventWindow(run.question, s, today, n);
   const level = s.level || "adset";
   const named = s.name_contains ? { name_contains: s.name_contains } : {};
+  // The edit log is the slow part (thousands of edits): it is read only when the question is about edits or who did something, never for "which ad sets were created since 10 Nov"
+  const wantsEdits = /\b(chang\w*|edit\w*|who|updated?|modif\w*|budget|bid|targeting|paused?|turned|switched|by whom)\b/i.test(run.question);
   const [ents, changes] = await Promise.all([
     call(run, `${level === "adset" ? "Ad sets" : level === "ad" ? "Ads" : "Campaigns"} created in the window`, "list_entities", { level, created_since: win.since, created_until: win.until, ...named }),
-    call(run, "Edits made in the account", "get_changes", { since: win.since, until: win.until, limit: 60, ...named }),
+    wantsEdits ? call(run, "Edits made in the account", "get_changes", { since: win.since, until: win.until, limit: 60, ...named }) : Promise.resolve(null),
   ]);
   emit(0); emit(1);
   noteChanges(run, changes);
