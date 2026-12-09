@@ -145,6 +145,9 @@ export function buildScenarios(c) {
       { q: "Which campaign has the highest frequency in the last 30 days?", expect: {} },
       { q: "its reach?", expect: { check: (r) => (periodOf(r) === `${d(-30)} to ${d(-1)}` ? null : `the stated 30 days did not carry: ${periodOf(r)}`) } },
     ] },
+    { name: "a status question about launches does not read the edit log", turns: [
+      { q: "Which of the ad sets created since 10 Nov are still active, and which are paused?", expect: { check: (r) => { const tools = (cap(r).results || []).map((x) => x.name); return tools.includes("list_entities") && !tools.includes("get_changes") ? null : `tools ${tools.join(",")}`; } } },
+    ] },
     { name: "number, then another period: the metric stays", turns: [
       { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
       { q: "and for the last 30 days?", expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-30)} to ${d(-1)}` ? ((cap(r).results || [])[0]?.args?.metrics?.[0] === "roas" ? null : "metric lost") : `period ${periodOf(r)}`) } },

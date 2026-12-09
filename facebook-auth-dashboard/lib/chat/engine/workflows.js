@@ -385,7 +385,7 @@ async function lifecycle(run, { emit }) {
   const level = s.level || "adset";
   const named = s.name_contains ? { name_contains: s.name_contains } : {};
   // The edit log is the slow part (thousands of edits): it is read only when the question is about edits or who did something, never for "which ad sets were created since 10 Nov"
-  const wantsEdits = /\b(chang\w*|edit\w*|who|updated?|modif\w*|budget|bid|targeting|paused?|turned|switched|by whom)\b/i.test(run.question);
+  const wantsEdits = /\b(chang\w*|edit\w*|who|updated?|modif\w*|budget|bid|targeting|by whom)\b/i.test(run.question);
   const [ents, changes] = await Promise.all([
     call(run, `${level === "adset" ? "Ad sets" : level === "ad" ? "Ads" : "Campaigns"} created in the window`, "list_entities", { level, created_since: win.since, created_until: win.until, ...named }),
     wantsEdits ? call(run, "Edits made in the account", "get_changes", { since: win.since, until: win.until, limit: 60, ...named }) : Promise.resolve(null),
@@ -394,6 +394,7 @@ async function lifecycle(run, { emit }) {
   noteChanges(run, changes);
   local(run, "Lining the launches up with who made them");
   run.notes.push(`The window is ${win.since} to ${win.until}${thisWeek ? " (this week = Monday to today)" : ""}. Use exactly this window in the answer; never describe another week or cite edits outside it.`);
+  if (ents?.by_status) run.notes.push(`Status of ALL ${ents.total_matching} items in the window (exact counts, use these for totals, never count the rows shown): ${Object.entries(ents.by_status).map(([k, v]) => `${v} ${k}`).join(", ")}.`);
   if (ents) run.computed.launched = { level, window: `${win.since} to ${win.until}`, count: ents.total_matching, newest: ents.items?.[0] ? { name: ents.items[0].name, date: ents.items[0].created } : null };
   run.notes.push("Launch date = the day the entity was created in the account (a copy of an existing ad set gets the date of the copy). A date inside a name (for example '3 Nov') is a label, not a launch date. Match launches to the edit groups by name and day to say who made them; when a launch has no matching edit, give the date without a name. Newest first.");
   emit(2);
