@@ -53,9 +53,14 @@ export interface BulkAd {
   selected: boolean;
   launch: 'idle' | 'launching' | 'done' | 'failed';
   launchNote: string;
+  /** Live while launching: ad sets done / to do, and what happened (each note on its own line) */
+  launchDone?: number;
+  launchTotal?: number;
+  launchIssues?: string[];
+  launchAdded?: number;
 }
 
-export interface Run { active: boolean; total: number; finished: number; adsCreated: number; failedAds: number; label: string }
+export interface Run { active: boolean; total: number; finished: number; adsCreated: number; failedAds: number; label: string; startedAt?: number }
 
 export interface Draft {
   loaded: boolean;
@@ -341,11 +346,11 @@ function formFor(a: BulkAd, pageId: string, igId: string): FormState {
 export async function launchAds(acct: string, p: LaunchParams) {
   const ads = (state.drafts[acct]?.ads ?? []).filter((a) => p.adIds.includes(a.id) && adReady(a));
   const total = ads.length * p.targets.length;
-  update(acct, (d) => ({ ...d, run: { active: true, total, finished: 0, adsCreated: 0, failedAds: 0, label: '' } }));
+  update(acct, (d) => ({ ...d, run: { active: true, total, finished: 0, adsCreated: 0, failedAds: 0, label: '', startedAt: Date.now() } }));
   const bump = (n: number, created: number) => update(acct, (d) => (d.run ? { ...d, run: { ...d.run, finished: d.run.finished + n, adsCreated: d.run.adsCreated + created } } : d));
 
   const one = async (a: BulkAd) => {
-    patchAd(acct, a.id, { launch: 'launching', launchNote: '' });
+    patchAd(acct, a.id, { launch: 'launching', launchNote: '', launchDone: 0, launchTotal: p.targets.length, launchIssues: [], launchAdded: 0 });
     let added = 0;
     const issues: string[] = [];
     for (let i = 0; i < p.targets.length; i += ADSETS_PER_CALL) {
@@ -360,9 +365,10 @@ export async function launchAds(acct: string, p: LaunchParams) {
       } catch (e) { issues.push(errorText(e)); }
       added += created;
       bump(chunk.length, created);
+      patchAd(acct, a.id, { launchDone: Math.min(i + chunk.length, p.targets.length), launchAdded: added, launchIssues: [...issues] });
     }
     const ok = added > 0;
-    patchAd(acct, a.id, { launch: ok ? 'done' : 'failed', selected: ok ? false : true, launchNote: issues.length ? issues.join(' · ') : `Added to ${p.targets.length} ad ${p.targets.length === 1 ? 'set' : 'sets'}` });
+    patchAd(acct, a.id, { launchDone: p.targets.length, launchAdded: added, launchIssues: issues, launch: ok ? 'done' : 'failed', selected: ok ? false : true, launchNote: issues.length ? issues.join(' · ') : `Added to ${p.targets.length} ad ${p.targets.length === 1 ? 'set' : 'sets'}` });
     if (!ok) update(acct, (d) => (d.run ? { ...d, run: { ...d.run, failedAds: d.run.failedAds + 1 } } : d));
   };
 
