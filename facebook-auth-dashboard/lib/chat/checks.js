@@ -3,6 +3,7 @@ import { ASK_PATTERNS, BREAKDOWN_METRICS, GRID_METRICS, LOOKUP_METRICS, STAT_SPE
 import GOLDEN from "./golden";
 import { checkReplay, replayCapture } from "./replay";
 import { decideEntity, fatigueScore, premiseCheck } from "./engine/analyzers";
+import { NON_VIDEO_REFUSAL } from "../videoGoals";
 import { rankCandidates, decide, pickCandidate, quoteNames } from "./catalog";
 import { SPECS, specFor } from "./skillspec";
 import { skillMatches } from "./engine/matchers";
@@ -270,6 +271,12 @@ export const CHECKS = [
     const yes = ["pichle 7 din ka roas", "kal ka spend", "aaj ka spend", "pichle hafte ka cpa batao", "mera roas kya hai"];
     const no = ["What is the budget of Combos_ AOV Push?"];
     const bad = [...yes.filter((q) => !accountScalarFrame(q, "2026-12-09")), ...no.filter((q) => accountScalarFrame(q, "2026-12-09"))];
+    return bad.length ? `wrong: ${bad.join(" | ")}` : null;
+  } },
+  { name: "Meta's video-only refusals (ad set goal and campaign objective) are both recognised", run: () => {
+    const yes = ["Non-video post is not valid for Video Views performance goal (code 100, subcode 1815503)", "Invalid parameter \u2014 Ad format must be single video \u2014 If an ad campaign objective is \"video views\", the ad format must be \"single video\". \u2014 (code 100, subcode 1885873, trace AFa)"];
+    const no = ["Creative and objective mismatch (1815159)", "Invalid parameter"];
+    const bad = [...yes.filter((m) => !NON_VIDEO_REFUSAL.test(m)), ...no.filter((m) => NON_VIDEO_REFUSAL.test(m))];
     return bad.length ? `wrong: ${bad.join(" | ")}` : null;
   } },
   { name: "context corpus: every question continues, switches or stands alone as labelled", run: () => { const bad = []; for (const c of CONTEXT_CORPUS) { const got = contextShift(c.q, c.last).mode; if (got !== c.expect) bad.push(`"${c.q.slice(0, 60)}" expected ${c.expect}, got ${got}`); } return bad.length ? `${bad.length} of ${CONTEXT_CORPUS.length}: ${bad.slice(0, 6).join(" || ")}` : null; } },

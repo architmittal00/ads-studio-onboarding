@@ -97,10 +97,13 @@ export default async function handler(req, res) {
       // An image (or other non-video) ad in an ad set that optimizes for video views: no creative change can fix this.
       if (NON_VIDEO_REFUSAL.test(adErr.message || "")) {
         let adset = null;
-        try { adset = await graphGet(`/${destinationAdsetId}`, token, { fields: "name,optimization_goal" }); } catch { /* the message works without it */ }
+        try { adset = await graphGet(`/${destinationAdsetId}`, token, { fields: "name,optimization_goal,campaign{name,objective}" }); } catch { /* the message works without it */ }
+        const where = adset?.name ? `\u201c${adset.name}\u201d${adset.campaign?.name ? ` (in the campaign \u201c${adset.campaign.name}\u201d)` : ""}` : "that ad set";
+        // which of the two rules refused it: the campaign's objective or the ad set's performance goal
+        const byObjective = /1885873|ad format must be/i.test(adErr.message || "");
         return res.status(422).json({
           notVideo: true,
-          error: `“${source.name}” isn’t a video, but ${adset?.name ? `“${adset.name}”` : "that ad set"} optimizes for video views (ThruPlay), which only takes video ads. Use a video ad, or pick an ad set with another performance goal. (Meta: ${adErr.message})`,
+          error: `\u201c${source.name}\u201d isn\u2019t a single-video ad, but ${where} ${byObjective ? "is under a campaign whose objective is Video views" : "optimizes for video views (ThruPlay)"}, which only takes single-video ads. Use a single-video ad, or pick an ad set in a campaign with another objective (for example Traffic or Sales). (Meta: ${adErr.message})`,
         });
       }
       throw adErr;
