@@ -70,7 +70,7 @@ export function evidenceMessage({ question, intent, slots, run }) {
   return JSON.stringify(body);
 }
 
-export async function write({ meta, today, facts, question, intent, slots, run, history, signal, bill, feedback }) {
+export async function write({ meta, today, facts, question, intent, slots, run, history, signal, bill, feedback, timeoutMs = 80000 }) {
   const messages = [
     { role: "system", content: SYSTEM(meta, today, contextForPrompt(facts)) },
     ...history.slice(-4).map(({ role, content }) => ({ role, content })),
@@ -79,7 +79,7 @@ export async function write({ meta, today, facts, question, intent, slots, run, 
   const chain = [WRITER_MODEL, WRITER_MODEL.id === CHAT_MODEL.id ? FALLBACK_MODEL : CHAT_MODEL];
   for (const model of chain) {
     try {
-      const json = await chat({ messages, model: model.id, maxTokens: 4500, temperature: 0.3, signal, timeoutMs: 80000, fast: true });
+      const json = await chat({ messages, model: model.id, maxTokens: 4500, temperature: 0.3, signal, timeoutMs, fast: true });
       bill?.(json, model);
       const text = textOf(json.choices?.[0]?.message);
       if (text) return { text, model: model.id, messages, usage: json.usage || null };

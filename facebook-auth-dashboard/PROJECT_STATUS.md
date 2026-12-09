@@ -85,6 +85,11 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: run closed before the answer is sent; short fuse on rewrites (2026-12-09)
+- Regression of latency round 1 found live: the answer was sent before the run was closed, so a follow-up sent right away got "still working" (409) and waited 70-85 s in the battery. The run is now closed in parallel with saving the answer, BEFORE the `done` event; the trace, the spend and the allowance still follow.
+- Rewrites in the checks (coverage, unbound figures, draft talk, relevance) get a 9 s timeout (a 13 s rewrite was seen live); on timeout the answer is repaired in code as before.
+- Live battery #3 (18 conversations, 66 turns, latest deploy) before this fix: median 8.8 s to the answer, 90th percentile 19 s; "created since 10 Nov" 13 of 50 active (was 3 of 12); month names correct; "back to the account" correct.
+
 ### Ask Sentinel: latency round 2 (2026-12-09)
 - Live: "which ad sets were created since 10 Nov" took 40 s (27 s in the workflow): the edit log (thousands of edits) was read although the question was not about edits. It is read now only when the question is about edits / who / changes. "which of them are active?" after a launch list saw 12 of the 50 ad sets; a launch list now keeps up to 60 items for follow-ups.
 - Model rewrites in the checks (coverage, unbound figures, draft talk, relevance) are skipped once the answer is over 12 s old: the checks repair in code instead of asking the model again (a rewrite doubled the wait, 5-11 s seen live).
