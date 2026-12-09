@@ -43,7 +43,7 @@ export function entitiesFromResults(results, { max = 12, top = null } = {}) {
   }
   for (const r of results) {
     const d = r.data || {};
-    if (r.name === "list_entities" && d.items?.length) return { level: d.level, items: d.items.slice(0, max).map((x) => ({ id: String(x.id), name: x.name })) };
+    if (r.name === "list_entities" && d.items?.length) return { level: d.level, items: d.items.slice(0, d.created_window ? 60 : max).map((x) => ({ id: String(x.id), name: x.name })) };
     if (r.name === "compare_periods" && d.biggest_movers?.length && ["campaign", "adset", "ad"].includes(d.level) && d.breakdown === "none") return { level: d.level, items: d.biggest_movers.slice(0, max).map((x) => ({ name: x.name })) };
     if (r.name === "query_insights" && d.mode === "rows" && d.rows?.length && d.spec?.level && d.spec.level !== "account" && d.spec.breakdown === "none") return { level: d.spec.level, items: d.rows.slice(0, max).map((x) => ({ name: x.name })) };
   }
