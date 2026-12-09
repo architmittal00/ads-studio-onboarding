@@ -463,7 +463,7 @@ export default function BulkLaunchApp() {
               onClose={() => setLaunchOpen(false)}
             />
           ) : null}
-          {preview ? <BulkAdPreview ads={ads} startId={preview} pageName={page?.name || ''} igName={ig?.username ? `@${ig.username}` : ''} onClose={() => setPreview(null)} /> : null}
+          {preview ? <BulkAdPreview ads={ads} startId={preview} pageName={page?.name || ''} igName={ig?.username ? `@${ig.username}` : ''} accountId={accountId} pageId={pageId} igId={useIg && ig ? ig.id : ''} onClose={() => setPreview(null)} /> : null}
         </>
       )}
       <Toasts items={toasts} onClose={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />

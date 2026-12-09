@@ -4,7 +4,8 @@ import { aiStatus, generateCopy } from '@/launch-ad/lib/ai-copy';
 import { translateCopy } from '@/launch-ad/lib/ai-translate';
 import { searchDetailedTargeting } from '@/lib/metaInterestSearch';
 import { graph, graphLog, GraphError } from '@/launch-ad/lib/graph';
-import { buildTargeting, launch } from '@/launch-ad/lib/launch';
+import { buildTargeting, launch, previewCreative } from '@/launch-ad/lib/launch';
+import { PREVIEW_FORMATS, type PreviewFrame } from '@/launch-ad/lib/previews';
 import { getSession } from '@/launch-ad/lib/session';
 import type { FlowContext, FormState, GraphCall, LaunchRequest } from '@/launch-ad/lib/types';
 
@@ -372,6 +373,17 @@ async function handlePost(action: string, body: any, token: string): Promise<any
       return generateCopy(body as CopyRequest, token);
     case 'ai-translate':
       return translateCopy(body as TranslateRequest);
+    case 'preview': {
+      // Meta draws the preview itself from the creative a launch would create (nothing is created in the account).
+      const format = String(body.format || '');
+      if (!PREVIEW_FORMATS.includes(format)) throw new GraphError({ message: 'Unknown placement' });
+      const r = await graph.get<{ data?: { body?: string }[] }>(`${act(body.accountId)}/generatepreviews`, token, { creative: JSON.stringify(previewCreative(body.form as FormState)), ad_format: format });
+      const html = String(r.data?.[0]?.body || '');
+      const src = (html.match(/src="([^"]+)"/) || [])[1]?.replace(/&amp;/g, '&');
+      if (!src) throw new GraphError({ message: "Meta didn't return a preview for this placement" });
+      const num = (k: string) => Number((html.match(new RegExp(`${k}="(\\d+)"`)) || [])[1]) || 0;
+      return { src, width: num('width') || 320, height: num('height') || 480 } satisfies PreviewFrame;
+    }
     case 'launch':
       return launch(body as LaunchRequest, token);
   }
