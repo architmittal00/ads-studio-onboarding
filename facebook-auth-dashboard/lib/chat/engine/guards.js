@@ -386,12 +386,13 @@ const PLURAL_RANK = /\b(top|best|worst|highest|lowest|biggest|largest|most|least
  */
 export function plainRankingFrame(question, today, lastFrame = null) {
   const q = String(question || "");
-  if (rankFrameFromText(q) || DECIDE_Q.test(q) || ACCOUNT_WORDS.test(q) || CART_LEAK_RE.test(q)) return null;
+  if (rankFrameFromText(q) || DECIDE_Q.test(q) || (ACCOUNT_WORDS.test(q) && !/\b(which|what)\s+(\w+\s+){0,2}(campaigns|ad ?sets|adsets|ads)\b/i.test(q)) || CART_LEAK_RE.test(q)) return null;
   if (/\b(why|should|compare|vs|versus|trend|over time|week by week|landing|urls?|links?|pages?|audit|review|explain|mean|means)\b|\bby (device|age|gender|placement|region|country|hour|day|week|month)\b|\b(iphone|android|ipad|desktop|mobile)\b/i.test(q)) return null;
   const singular = SINGULAR_LEAD.test(q);
-  if (!singular && !PLURAL_RANK.test(q)) return null;
+  const onesOfLast = /\b(which|what)\s+(ones|of them)\b[^.?!]*\b(have|had|has)\b/i.test(q) && lastFrame?.slots?.level;
+  if (!singular && !PLURAL_RANK.test(q) && !onesOfLast) return null;
   if (!RANK_END.test(q) && !/\bby (spend|roas|cpm|ctr|purchases|reach|frequency|impressions|revenue|cost per purchase)\b/i.test(q)) return null;
-  const level = /\bad ?sets?\b|\badsets?\b/i.test(q) ? "adset" : /\bcampaigns?\b/i.test(q) ? "campaign" : /\b(ads?|creatives?)\b/i.test(q) ? "ad" : null;
+  const level = /\bad ?sets?\b|\badsets?\b/i.test(q) ? "adset" : /\bcampaigns?\b/i.test(q) ? "campaign" : /\b(ads?|creatives?)\b/i.test(q) ? "ad" : onesOfLast || null;
   if (!level) return null;
   let metric = metricsAsked(q).find((k) => LOOKUP_METRICS.includes(k));
   if (!metric && /\b(spent|spend|spending)\b/i.test(q)) metric = "spend";

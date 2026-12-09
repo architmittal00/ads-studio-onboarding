@@ -10,7 +10,8 @@ const LEVEL_NOUN = { campaign: "campaign", adset: "ad set", ad: "ad" };
 
 /** The memory after an answer. turn: { question, intent, slots, answer, entities (what the answer listed), results, facts, periods }. */
 export function updateMemory(prev, turn) {
-  const mem = { focus: prev?.focus || null, compare: prev?.compare || null, items: [...(prev?.items || [])], recall: [...(prev?.recall || [])], turn: (prev?.turn || 0) + 1 };
+  const mem = { focus: prev?.focus || null, compare: prev?.compare || null, items: [...(prev?.items || [])], recall: [...(prev?.recall || [])], period: prev?.period || null, turn: (prev?.turn || 0) + 1 };
+  if (turn.statedPeriod) mem.period = turn.statedPeriod; // a period the person STATED stays the conversation's period until they state another
   const s = turn.slots || {};
   const named = (e) => (e?.id && e?.name && e?.level ? { level: e.level, id: String(e.id), name: e.name } : null);
   // the focus follows the skill that resolved ONE item; the account skills put the conversation back on the account

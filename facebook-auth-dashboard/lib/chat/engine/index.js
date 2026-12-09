@@ -19,7 +19,7 @@ import { routeEntityQuestion } from "./entityRoute";
 import { rankOrderOf, resolveReference, updateMemory } from "./memory";
 import { DETAIL_Q, answerSize, shrinkAnswer } from "./size";
 import { skillMatches } from "./matchers";
-import { actionFromText, recallFrameFromText, trendFrameFromText, whyFrameFromText, breakdownFrameFromText, plainRankingFrame, patchFrame, accountScalarFrame, metaQuestion, countFrameFromText, landingFrameFromText, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { datesFromText, actionFromText, recallFrameFromText, trendFrameFromText, whyFrameFromText, breakdownFrameFromText, plainRankingFrame, patchFrame, accountScalarFrame, metaQuestion, countFrameFromText, landingFrameFromText, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -28,6 +28,7 @@ import { write } from "./writer";
 // The model is only ever asked a narrow question: classify this message / write this answer from this evidence / does it answer the question.
 
 const DRAWS_OWN = new Set(SPECS.map((x) => x.intent)); // skills that draw their own charts and quote facts
+const PERIOD_INTENTS = new Set(["performance_lookup", "account_metrics", "entity_metrics", "entity_compare", "entity_decision", "ranked_scope", "entity_followup", "count_items", "landing_pages", "breakdown_analysis", "why_changed", "metric_trend", "funnel_diagnosis", "segment_trend", "delivery_check", "creative_review", "account_health", "budget_advice", "decide_pause_or_scale", "rank_in_scope", "top_n_lookup"]);
 const INTENT_LABEL = { take_action: "a request to change something", site_audit: "a website audit", entity_followup: "a question about what I just showed", lifecycle: "a question about launches and changes", delivery_check: "a delivery and frequency question", why_changed: "a root-cause question", account_health: "an account review", funnel_diagnosis: "a funnel question", performance_lookup: "a ranking question", breakdown_analysis: "a breakdown by segment", segment_trend: "a trend over time", creative_review: "a creative review", budget_advice: "a budget question", what_if: "a what-if calculation", explain_concept: "a question about a concept", save_context: "a fact to remember", explore: "an open question" };
 
 const REWRITE_ON = new Set(["site_audit", "explore", "performance_lookup", "breakdown_analysis", "segment_trend", "funnel_diagnosis", "creative_review"]);
@@ -184,9 +185,19 @@ export async function runChatTurn(params) {
     return { ...reply(p.text, { intent: u.intent, ...(p.spec ? { pending: { intent: "take_action", ask: "confirm", spec: p.spec } } : {}), memo: p.spec ? `proposed to ${p.spec.kind} ${p.spec.name}; waiting for the person to confirm` : undefined }), blocks };
   }
 
+  // A period the person stated stays the period of the conversation until they state another one: "last 14 days", then "which ad sets have the highest cost per purchase?"
+  // is still the last 14 days, whatever the new question is about. (Only a question that states its own period, or has no data period at all, escapes this.)
+  const statedNow = datesFromText(message, today) ? { ...datesFromText(message, today), last_n_days: null } : periodFromText(message, today) ? { since: null, until: null, last_n_days: periodFromText(message, today) } : null;
+  let keptPeriod = null;
+  if (!statedNow && !patch && lastMemory?.period && !pending?.ask && PERIOD_INTENTS.has(u.intent)) {
+    const p = lastMemory.period;
+    u.slots = { ...u.slots, since: p.since || undefined, until: p.until || undefined, last_n_days: p.last_n_days || undefined };
+    keptPeriod = p.since ? `${p.since}${p.until ? ` to ${p.until}` : " onwards"}` : `the last ${p.last_n_days} days`;
+  }
   const wf = WORKFLOWS[u.intent];
   const size = detail ? "full" : answerSize({ intent: u.intent, slots: u.slots, message });
   const run = { size, results: [], ledger: [], act, seq: 0, question: message, tail, signal, billJson: (json) => bill(usage, json, CHAT_MODEL), ctx, trace: [], items: [], computed: {}, defaults: [], gaps: [], notes: [...(carried.inherited.length ? [`Carried over from the previous question because this one did not state its own: ${carried.inherited.join(", ")}. Say so in one short line so the person can correct it.`] : []), ...(ctxShift.mode === "switch" ? [`This question moves to a different scope than the previous answer (${ctxShift.switched.join(", ")}). Do not reuse the earlier items or their numbers.`] : [])], facts: accountFacts, slots: u.slots, events: u.events };
+  if (keptPeriod) run.notes.push(`The period is ${keptPeriod}, because the person stated it earlier in this conversation and this question does not state another.`);
   const emit = () => stopCheck();
   mark = Date.now();
   const res = await wf.run(run, { emit });
@@ -331,6 +342,6 @@ export async function runChatTurn(params) {
   // What this answer was built from, kept for replay (lib/chat/replay.js): never sent to the browser.
   const dropViz = (d) => { if (!d || typeof d !== "object" || Array.isArray(d)) return d; const { visuals, ...rest } = d; void visuals; return rest; };
   const capture = failed ? null : { v: 1, question: message, today, account: meta.name, currency: meta.currency, intent: u.intent, slots: u.slots, results: run.results.map((r) => ({ name: r.name, args: r.args, data: dropViz(r.data) })), visuals: ctx.visuals, items: run.items, gaps: run.gaps, notes: run.notes, computed: run.computed, ledger: run.ledger, answer, verdict: gistOut?.verdict || null, widgets: (gistOut?.items || []).map((v) => ({ type: v.type, title: v.title || "" })), checks, qframe, context: ctxShift, route: skillMatches(message, today, lastFrame).map((m) => m.id) };
-  const memory = updateMemory(lastMemory, { question: message, intent: u.intent, slots: u.slots, answer, entities, facts: run.facts, periods: periodsOf(run.results) });
+  const memory = updateMemory(lastMemory, { statedPeriod: statedNow, question: message, intent: u.intent, slots: u.slots, answer, entities, facts: run.facts, periods: periodsOf(run.results) });
   return { memory, provenance: u.intent === "explain_previous" ? lastProvenance : failed ? null : buildProvenance({ question: message, intent: u.intent, slots: u.slots, results: run.results, gaps: run.gaps, facts: run.facts, notes: run.notes, defaults: run.defaults, size }), capture, memo, entities, frame: u.intent === "entity_followup" ? undefined : frameOf(u), answer, blocks: report.blocks, followups: report.followups, intent: u.intent, trace: run.trace, failed, stopped: w.model !== WRITER_MODEL.id ? "backup-model" : undefined, checks: checks.length ? checks : undefined, timings: { writerTokens: w.usage ? { completion: w.usage.completion_tokens, reasoning: w.usage.completion_tokens_details?.reasoning_tokens ?? null } : undefined, understand: tUnderstand, workflow: tWorkflow, write: tWrite, check: Date.now() - mark }, ms: Date.now() - started, account: meta.name, skills: [u.intent] };
 }
