@@ -3,7 +3,7 @@ import { ASK_PATTERNS, BREAKDOWN_METRICS, GRID_METRICS, LOOKUP_METRICS, STAT_SPE
 import GOLDEN from "./golden";
 import { checkReplay, replayCapture } from "./replay";
 import { decideEntity, fatigueScore, premiseCheck } from "./engine/analyzers";
-import { NON_VIDEO_REFUSAL } from "../videoGoals";
+import { NON_VIDEO_REFUSAL, singleVideoFit } from "../videoGoals";
 import { rankCandidates, decide, pickCandidate, quoteNames } from "./catalog";
 import { SPECS, specFor } from "./skillspec";
 import { skillMatches } from "./engine/matchers";
@@ -278,6 +278,15 @@ export const CHECKS = [
     const no = ["Creative and objective mismatch (1815159)", "Invalid parameter"];
     const bad = [...yes.filter((m) => !NON_VIDEO_REFUSAL.test(m)), ...no.filter((m) => NON_VIDEO_REFUSAL.test(m))];
     return bad.length ? `wrong: ${bad.join(" | ")}` : null;
+  } },
+  { name: "which creatives fit a single-video-only destination", run: () => {
+    const cases = [
+      [{ object_story_spec: { video_data: {} } }, true], [{ video_id: "1" }, true], [{ asset_feed_spec: { videos: [{}], images: [] } }, true],
+      [{ asset_feed_spec: { videos: [{}, {}], images: [] } }, false], [{ asset_feed_spec: { videos: [{}], images: [{}] } }, false], [{ object_story_spec: { link_data: {} } }, false],
+      [{ object_type: "SHARE", object_story_spec: { page_id: "1" }, asset_feed_spec: { videos: [{}, {}], images: [] } }, false], [{}, null],
+    ];
+    const bad = cases.filter(([c, want]) => singleVideoFit(c).fits !== want).map(([c, want]) => `${JSON.stringify(c)} wanted ${want}`);
+    return bad.length ? bad.join(" | ") : null;
   } },
   { name: "context corpus: every question continues, switches or stands alone as labelled", run: () => { const bad = []; for (const c of CONTEXT_CORPUS) { const got = contextShift(c.q, c.last).mode; if (got !== c.expect) bad.push(`"${c.q.slice(0, 60)}" expected ${c.expect}, got ${got}`); } return bad.length ? `${bad.length} of ${CONTEXT_CORPUS.length}: ${bad.slice(0, 6).join(" || ")}` : null; } },
   { name: "period corpus: written periods and dates are read as labelled", run: () => { const bad = []; for (const c of PERIOD_CORPUS) { if (c.dates) { const d = datesFromText(c.q, "2026-12-09"); if (!d || d.since !== c.dates[0] || d.until !== c.dates[1]) bad.push(`"${c.q}" dates ${bag(d)}`); } else { const n = periodFromText(c.q, c.today || null); if (n !== c.days) bad.push(`"${c.q}" days ${n}, expected ${c.days}`); } } return bad.length ? `${bad.length} of ${PERIOD_CORPUS.length}: ${bad.join(" || ")}` : null; } },
