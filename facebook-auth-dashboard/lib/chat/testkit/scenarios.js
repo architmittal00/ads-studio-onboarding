@@ -128,6 +128,12 @@ export function buildScenarios(c) {
       { q: "ROAS for 29 Nov to 5 Dec", expect: { intent: "account_metrics", check: (r) => (periodOf(r) === `${d(0).slice(0, 4)}-11-29 to ${d(0).slice(0, 4)}-12-05` ? null : `period ${periodOf(r)}`) } },
       { q: "and this month?", expect: { intent: "account_metrics" } },
     ] },
+    // ── from the live battery: "which campaign has the best ROAS IN the last 30 days" is a ranking, not "which campaign is it in?" ──
+    { name: "'in the last 30 days' does not make a ranking a parent lookup", turns: [
+      { q: "How is the Interest ABO 3 NOV campaign doing?", expect: { intent: "entity_metrics" } },
+      { q: "Which campaign has the best ROAS in the last 30 days?", expect: { intent: "performance_lookup", check: (r) => ((cap(r).results || []).some((x) => x.name === "rank_entities") ? null : `tools ${(cap(r).results || []).map((x) => x.name).join(",")}; text ${r.text.slice(0, 100)}`) } },
+      { q: "which campaign was best in that period?", expect: { intent: "performance_lookup" } },
+    ] },
     { name: "number, then another period: the metric stays", turns: [
       { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
       { q: "and for the last 30 days?", expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-30)} to ${d(-1)}` ? ((cap(r).results || [])[0]?.args?.metrics?.[0] === "roas" ? null : "metric lost") : `period ${periodOf(r)}`) } },
