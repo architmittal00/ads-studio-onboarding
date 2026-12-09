@@ -270,6 +270,9 @@ export function variantCreativeParams(form: FormState) {
   return { name: `${ad.name.trim() || form.adset.name.trim()} - Creative`, object_story_spec: story, asset_feed_spec: feed, ...(urlTags ? { url_tags: urlTags } : {}) };
 }
 
+/** More than one description in the ad's text versions (they cannot go with separate Stories / Reels media). */
+export const extraDescriptionsDropped = (form: FormState) => textLists(form.ad, true).descriptions.length > 1;
+
 export function placementCreativeParams(form: FormState, withVariants = true) {
   const ad = form.ad;
   const urlTags = buildUrlTags(ad.urlTags || {});
@@ -305,8 +308,9 @@ export function placementCreativeParams(form: FormState, withVariants = true) {
   const shared = (items: { text: string }[], name: string) => (items.length > 1 ? items.map((x) => ({ ...x, adlabels: [{ name }] })) : items);
   const bodyLabel = lists.bodies.length > 1 ? { body_label: { name: 'text_versions' } } : {};
   const titleLabel = lists.titles.length > 1 ? { title_label: { name: 'headline_versions' } } : {};
-  const descLabel = lists.descriptions.length > 1 ? { description_label: { name: 'description_versions' } } : {};
-  const textLabels = { ...bodyLabel, ...titleLabel, ...descLabel };
+  // Several DESCRIPTIONS are refused by Meta whenever placement rules exist (checked in validate-only mode: bodies and headlines are fine, descriptions are not,
+  // with or without a label), so only the first description is used here; the launch result says so.
+  const textLabels = { ...bodyLabel, ...titleLabel };
   const feed: any = {
     ...(images.length ? { images } : {}),
     ...(videos.length ? { videos } : {}),
@@ -320,7 +324,7 @@ export function placementCreativeParams(form: FormState, withVariants = true) {
     ],
   };
   if (lists.titles.length) feed.titles = shared(lists.titles, 'headline_versions');
-  if (lists.descriptions.length) feed.descriptions = shared(lists.descriptions, 'description_versions');
+  if (lists.descriptions.length) feed.descriptions = lists.descriptions.slice(0, 1);
   const story: any = { page_id: ad.pageId };
   if (ad.instagramUserId) story.instagram_user_id = ad.instagramUserId;
   const name = `${ad.name.trim() || form.adset.name.trim()} - Creative`;
@@ -337,7 +341,9 @@ async function createStandardCreative(act: string, token: string, form: FormStat
   const reason = (e: unknown) => String(e instanceof GraphError ? e.meta.userMessage || e.meta.message : (e as Error).message).slice(0, 300);
   if (separate || several) {
     try {
-      return await graph.post<{ id: string }>(`${act}/adcreatives`, token, separate ? placementCreativeParams(form) : variantCreativeParams(form));
+      const made = await graph.post<{ id: string }>(`${act}/adcreatives`, token, separate ? placementCreativeParams(form) : variantCreativeParams(form));
+      if (separate && several && extraDescriptionsDropped(form)) result.warning = "Meta doesn't take several descriptions together with separate Stories / Reels media, so this ad uses the first description. All the text versions and headlines are kept.";
+      return made;
     } catch (e) {
       const why = reason(e);
       // Several text versions together with separate Stories / Reels media: if that was refused, keep the media and drop the extra versions.

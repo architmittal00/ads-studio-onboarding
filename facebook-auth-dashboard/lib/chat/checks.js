@@ -5,7 +5,7 @@ import { checkReplay, replayCapture } from "./replay";
 import { decideEntity, fatigueScore, premiseCheck } from "./engine/analyzers";
 import { NON_VIDEO_REFUSAL, singleVideoFit } from "../videoGoals";
 import { planCompatibleCreative } from "../adCreativeClone";
-import { placementCreativeParams } from "../../launch-ad/lib/launch";
+import { extraDescriptionsDropped, placementCreativeParams } from "../../launch-ad/lib/launch";
 import { rankCandidates, decide, pickCandidate, quoteNames } from "./catalog";
 import { SPECS, specFor } from "./skillspec";
 import { skillMatches } from "./engine/matchers";
@@ -298,7 +298,9 @@ export const CHECKS = [
   } },
   { name: "Bulk Launch: several text versions with separate Stories/Reels media share one label that both placement rules name", run: () => {
     const form = { ad: { kind: "UPLOAD", name: "Ad", message: "Text 1", headline: "Head 1", description: "", extraTexts: [{ message: "Text 2", headline: "Head 2", description: "" }, { message: "Text 3", headline: "Head 3", description: "" }], ratio: "1:1", storyRatio: "9:16", videoId: "v1", imageHash: "h1", storyVideoId: "v2", storyImageHash: "h2", link: "https://x.example", cta: "SHOP_NOW", pageId: "p", urlTags: {} }, adset: { name: "Set", placement: "AUTO", platforms: [] } };
+    form.ad.extraTexts[0].description = "D2"; form.ad.extraTexts[1].description = "D3"; form.ad.description = "D1";
     const f = placementCreativeParams(form, true).asset_feed_spec;
+    if (f.descriptions.length !== 1 || f.descriptions[0].text !== "D1" || f.asset_customization_rules.some((r) => r.description_label) || !extraDescriptionsDropped(form)) return `descriptions: ${JSON.stringify(f.descriptions)}`;
     const labelled = (items, name) => items.length === 3 && items.every((x) => (x.adlabels || []).some((l) => l.name === name));
     const rulesNameThem = f.asset_customization_rules.length === 2 && f.asset_customization_rules.every((r) => r.body_label?.name === "text_versions" && r.title_label?.name === "headline_versions");
     const single = placementCreativeParams(form, false).asset_feed_spec;
