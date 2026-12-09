@@ -107,6 +107,11 @@ export function buildScenarios(c) {
       { q: "What was changed in the account this week?", expect: { check: (r) => { const mon = (() => { const t = new Date(`${d(0)}T00:00:00Z`); const dow = ((t.getUTCDay() + 6) % 7); t.setUTCDate(t.getUTCDate() - dow); return t.toISOString().slice(0, 10); })(); const a = (cap(r).results || []).find((x) => x.name === "get_changes")?.args; return a?.since === mon ? null : `edits window starts ${a?.since}, wanted Monday ${mon}`; } } },
       { q: "and what was launched in the last 14 days?", expect: { check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "list_entities")?.args; return a?.created_since === d(-13) || a?.created_since === d(-14) ? null : `launch window starts ${a?.created_since}; tools ${(cap(r).results || []).map((x) => x.name + JSON.stringify(x.args)).join(" ").slice(0, 300)} intent ${r.intent}`; } } },
     ] },
+    // ── a date the person writes is the window, even when the question also says "the 50 ad sets" (found live: "of the 50 ad sets created since 10 Nov" became the previous 12 rows over 14 days) ──
+    { name: "a written start date is the window, and 'of the 50 ad sets' is not a pointer", turns: [
+      { q: "Which ad sets were created in the last 7 days?", expect: {} },
+      { q: "Which of the 50 ad sets created since 10 Nov are still active, and which are paused?", expect: { check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "list_entities")?.args; return a?.created_since === `${d(0).slice(0, 4)}-11-10` && r.intent !== "entity_followup" ? null : `intent ${r.intent}, created_since ${a?.created_since}`; } } },
+    ] },
     { name: "number, then another period: the metric stays", turns: [
       { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
       { q: "and for the last 30 days?", expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-30)} to ${d(-1)}` ? ((cap(r).results || [])[0]?.args?.metrics?.[0] === "roas" ? null : "metric lost") : `period ${periodOf(r)}`) } },
