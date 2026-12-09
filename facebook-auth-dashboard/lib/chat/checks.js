@@ -4,6 +4,7 @@ import GOLDEN from "./golden";
 import { checkReplay, replayCapture } from "./replay";
 import { decideEntity, fatigueScore, premiseCheck } from "./engine/analyzers";
 import { NON_VIDEO_REFUSAL, singleVideoFit } from "../videoGoals";
+import { planCompatibleCreative } from "../adCreativeClone";
 import { rankCandidates, decide, pickCandidate, quoteNames } from "./catalog";
 import { SPECS, specFor } from "./skillspec";
 import { skillMatches } from "./engine/matchers";
@@ -287,6 +288,12 @@ export const CHECKS = [
     ];
     const bad = cases.filter(([c, want]) => singleVideoFit(c).fits !== want).map(([c, want]) => `${JSON.stringify(c)} wanted ${want}`);
     return bad.length ? bad.join(" | ") : null;
+  } },
+  { name: "a flexible ad with 2 videos can be rebuilt as one single-video ad (first video, first text, headline, button, link)", run: () => {
+    const src = { object_story_spec: { page_id: "1", instagram_user_id: "2" }, url_tags: "utm_source=x", asset_feed_spec: { videos: [{ video_id: "v1", thumbnail_url: "https://t/1.jpg" }, { video_id: "v2", thumbnail_url: "https://t/2.jpg" }], bodies: [{ text: "Body" }], titles: [{ text: "Title" }], descriptions: [{ text: "Desc" }], link_urls: [{ website_url: "https://shop.example/p" }], call_to_action_types: ["SHOP_NOW"] } };
+    const plan = planCompatibleCreative(src, "Ad - Copy");
+    const v = plan?.payload?.object_story_spec?.video_data;
+    return plan?.kind === "video" && v?.video_id === "v1" && v?.message === "Body" && v?.title === "Title" && v?.call_to_action?.type === "SHOP_NOW" && v?.call_to_action?.value?.link === "https://shop.example/p" && plan.payload.url_tags === "utm_source=x" ? null : JSON.stringify(plan).slice(0, 300);
   } },
   { name: "context corpus: every question continues, switches or stands alone as labelled", run: () => { const bad = []; for (const c of CONTEXT_CORPUS) { const got = contextShift(c.q, c.last).mode; if (got !== c.expect) bad.push(`"${c.q.slice(0, 60)}" expected ${c.expect}, got ${got}`); } return bad.length ? `${bad.length} of ${CONTEXT_CORPUS.length}: ${bad.slice(0, 6).join(" || ")}` : null; } },
   { name: "period corpus: written periods and dates are read as labelled", run: () => { const bad = []; for (const c of PERIOD_CORPUS) { if (c.dates) { const d = datesFromText(c.q, "2026-12-09"); if (!d || d.since !== c.dates[0] || d.until !== c.dates[1]) bad.push(`"${c.q}" dates ${bag(d)}`); } else { const n = periodFromText(c.q, c.today || null); if (n !== c.days) bad.push(`"${c.q}" days ${n}, expected ${c.days}`); } } return bad.length ? `${bad.length} of ${PERIOD_CORPUS.length}: ${bad.join(" || ")}` : null; } },

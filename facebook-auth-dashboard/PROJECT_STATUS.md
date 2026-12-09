@@ -85,6 +85,10 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Duplicate ad: offer a single-video copy for a multi-video flexible ad (2026-12-09)
+- For ad 120252400012420425 (asset feed: 2 videos, 1 body, 1 headline, 1 description, 1 link, SHOP_NOW, page + Instagram identity, 2 placement customization rules), Meta refuses it under a Video views campaign. The existing "make a replacement creative" flow (`lib/adCreativeClone.js`: first video + first text / headline / button / link, URL tags kept; the person confirms first; `BulkDuplicateAdsModal` handles the 409 `needsNewCreative`) was only wired to the objective-mismatch error (1815159). `pages/api/fb/duplicate-ad.js` now returns that offer for the video-views refusal (1885873 / 1815503) when the source is a flexible ad with more than one video. Check in `lib/chat/checks.js`.
+- Limits: it uses the FIRST video; the ad's 2 placement rules (which video shows where) are not carried, so one video is used everywhere (a vertical video in Feed gets cropped). A "pick which video" choice is not built. Not tested against Meta (no ad was created).
+
 ### Duplicate ad: "Ad format must be single video" (Video views campaign) (2026-12-09)
 - Reported: duplicating "prs_NiliniHaircolor_pre_cis_SRA2537_cie_1Dec - Copy" into the ad set "Viral Content_AI Videos_EXC WV" failed with Meta's raw "Ad format must be single video ... objective is video views (code 100, subcode 1885873)". That ad set sits in the Video views / awareness campaign (SR1503_Awareness_NOV STG_TOF_5DEC in the account data), which only takes single-video ads; the source ad is not a single video.
 - The app already explained the AD SET goal refusal (subcode 1815503, ThruPlay) but not the CAMPAIGN objective one (1885873). `NON_VIDEO_REFUSAL` (`lib/videoGoals.js`) now matches both, and `pages/api/fb/duplicate-ad.js` says which rule refused it, names the ad set and its campaign, and suggests a single-video ad or a Traffic / Sales campaign (HTTP 422, `notVideo`). Check in `lib/chat/checks.js`.

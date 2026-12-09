@@ -3,7 +3,7 @@ import { authOptions } from "../auth/[...nextauth]";
 import { graphGet, graphPost } from "@/lib/facebookGraph";
 import { cleanRec, recordRecActions } from "@/lib/recLogDb";
 import { NON_VIDEO_REFUSAL, singleVideoFit } from "@/lib/videoGoals";
-import { CREATIVE_MISMATCH, createCompatibleCreative, describeMismatch, readSourceCreative } from "@/lib/adCreativeClone";
+import { CREATIVE_MISMATCH, createCompatibleCreative, describeMismatch, planCompatibleCreative, readSourceCreative } from "@/lib/adCreativeClone";
 
 // Same id-format guard as entity-action.js — both ids below land directly in
 // a Graph API URL path or POST body.
@@ -96,6 +96,23 @@ export default async function handler(req, res) {
       }
       // An image (or other non-video) ad in an ad set that optimizes for video views: no creative change can fix this.
       if (NON_VIDEO_REFUSAL.test(adErr.message || "")) {
+        // A flexible ad that holds several videos can be offered as a single-video ad: the first video with the first text, headline, button and link
+        // (the person confirms first; the others are not carried over). Anything else that is not a single video cannot be fixed by a new creative.
+        if (newCreative !== true && !reuseCreativeId) {
+          let src = null;
+          try { src = await readSourceCreative(token, source.creative.id); } catch { /* falls through to the plain refusal */ }
+          const plan = src?.asset_feed_spec && (src.asset_feed_spec.videos || []).length > 1 ? planCompatibleCreative(src, adName) : null;
+          if (plan?.kind === "video") {
+            let adsetInfo = null;
+            try { adsetInfo = await graphGet(`/${destinationAdsetId}`, token, { fields: "name,campaign{name,objective}" }); } catch { /* the message works without it */ }
+            const where = adsetInfo?.name ? `\u201c${adsetInfo.name}\u201d${adsetInfo.campaign?.name ? ` (in the campaign \u201c${adsetInfo.campaign.name}\u201d)` : ""}` : "that ad set";
+            return res.status(409).json({
+              error: `Meta won\u2019t take this ad in ${where}: it holds ${src.asset_feed_spec.videos.length} videos in one flexible ad, and a Video views campaign only takes a single video. (Meta: ${adErr.message})`,
+              needsNewCreative: true, reason: `This ad holds ${src.asset_feed_spec.videos.length} videos in one flexible ad, but ${where} is under a Video views campaign, which only takes a single video.`,
+              canRebuild: true, plan: plan.summary, adsetName: adsetInfo?.name || "", objective: adsetInfo?.campaign?.objective || "",
+            });
+          }
+        }
         let adset = null;
         try { adset = await graphGet(`/${destinationAdsetId}`, token, { fields: "name,optimization_goal,campaign{name,objective}" }); } catch { /* the message works without it */ }
         // what the source really is: "2 videos in one flexible ad" is not a single video even though it is all video
