@@ -178,10 +178,21 @@ export function TagSearch<T>({ type, account, placeholder, selected, onAdd, onRe
 }
 
 /** Dropdown with a search box: type to filter by label, extra text (e.g. an ID) or key. */
+/** A round picture (a Page's or an Instagram account's) with the first letter as a fallback when there is none or it fails to load. */
+export function Avatar({ src, name, size = 32 }: { src?: string; name: string; size?: number }) {
+  const [bad, setBad] = useState(false);
+  const letter = (name || '?').trim().charAt(0).toUpperCase() || '?';
+  return (
+    <span className="la-avatar" style={{ width: size, height: size, fontSize: Math.round(size * 0.42) }} aria-hidden="true">
+      {src && !bad ? <img src={src} alt="" width={size} height={size} onError={() => setBad(true)} referrerPolicy="no-referrer" /> : letter}
+    </span>
+  );
+}
+
 export function SearchSelect({ value, onChange, options, placeholder, searchPlaceholder, ariaLabel, noun = 'options' }: {
   value: string;
   onChange: (v: string) => void;
-  options: { key: string; label: string; meta?: string }[];
+  options: { key: string; label: string; meta?: string; image?: string }[];
   placeholder?: string;
   searchPlaceholder?: string;
   ariaLabel?: string;
@@ -214,7 +225,8 @@ export function SearchSelect({ value, onChange, options, placeholder, searchPlac
   };
 
   return (
-    <div className="tag-search select-wrap" ref={boxRef}>
+    <div className={`tag-search select-wrap${selected && 'image' in selected && options.some((o) => o.image !== undefined) ? ' has-avatar' : ''}`} ref={boxRef}>
+      {selected && options.some((o) => o.image !== undefined) ? <span className="select-avatar"><Avatar src={selected.image} name={selected.label} size={24} /></span> : null}
       <input
         ref={inputRef}
         className="input"
@@ -248,8 +260,9 @@ export function SearchSelect({ value, onChange, options, placeholder, searchPlac
               onMouseEnter={() => setActive(i)}
               onClick={() => pick(o.key)}
             >
-              <span style={{ fontWeight: o.key === value ? 700 : 400 }}>{o.label}</span>
-              {o.meta ? <span className="meta">{o.meta}</span> : null}
+              {options.some((x) => x.image !== undefined) ? <Avatar src={o.image} name={o.label} size={28} /> : null}
+              <span className="opt-text"><span style={{ fontWeight: o.key === value ? 700 : 400 }}>{o.label}</span>
+              {o.meta ? <span className="meta">{o.meta}</span> : null}</span>
             </button>
           ))}
           {matches.length > LIMIT ? <div className="empty">Showing {LIMIT} of {matches.length.toLocaleString('en-IN')}. Keep typing to narrow down.</div> : null}

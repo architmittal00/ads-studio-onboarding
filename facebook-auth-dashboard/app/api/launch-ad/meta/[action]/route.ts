@@ -123,7 +123,7 @@ async function handleGet(action: string, q: URLSearchParams, token: string): Pro
     }
 
     case 'pages':
-      return graph.list('me/accounts', token, { fields: 'id,name,website,link,instagram_business_account{id,username}', limit: 100 });
+      return graph.list('me/accounts', token, { fields: 'id,name,website,link,picture.width(96).height(96){url},instagram_business_account{id,username,profile_picture_url}', limit: 100 });
 
     case 'catalogs': {
       // Meta has no ad-account catalog edge: catalogs belong to a business. Scope them to this ad account by
