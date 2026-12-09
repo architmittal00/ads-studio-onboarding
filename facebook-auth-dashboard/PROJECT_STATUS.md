@@ -85,6 +85,13 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: code-first routing, no understanding model call for plain questions (2026-12-09)
+- Why: a turn made two model calls in a row (understand, then write) and the first one ran even when plain code already knew the route; live answers took 15-20 s.
+- `confidentRoute` (`engine/guards.js`) runs first: if the words alone give a certain route (meta question, recall, action, ranking, account number, count, landing pages, trend, why, breakdown, a one-thing patch of the last question) and the message does not TELL us something (site change, target, launch), the understanding model is not called. Messages that tell us something, and anything the code is unsure about, still go to the model, which also reads business facts and events.
+- `timings` in the trace/response now carry `total` and `model_skipped` (the route that skipped the model) next to understand / workflow / write / check, so real latency per stage can be read from the owner traces.
+- Tests: "plain questions are routed by code, without the understanding model" (and a message that tells us something must still reach the model). Real-world latency not yet measured after this change.
+- Next (not done): a short candidate list for the model when the code is unsure, no writer call for one-line answers, parallel fetch + insight cache, streaming, a hard time budget.
+
 ### Ask Sentinel: a stated period stays until another is stated (2026-12-09)
 - Found live: "Which ad sets wasted money in the last 14 days?" then "Which ad sets have the highest cost per purchase across the whole account?" answered for the last 7 days. The period was only carried when the new question looked like a continuation of the last one; any scope change ("whole account", another level) dropped it.
 - Now the conversation memory keeps the last period the person STATED (`memory.period`); a question that states none uses it, whatever it is about (`engine/index.js`, before the workflow). A question that states its own period wins; a patch ("and last 30?") keeps its own. The answer's "How I got this" says the period came from earlier, never "no period was named".
