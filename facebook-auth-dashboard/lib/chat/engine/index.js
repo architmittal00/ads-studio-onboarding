@@ -88,7 +88,8 @@ export async function runChatTurn(params) {
   const pending = pendingIn?.ask === "which_entity" && newQuestionNotReply(rawMessage) ? null : pendingIn;
   // "Show the numbers behind this" after a short answer: the same question again, at full size.
   const detail = DETAIL_Q.test(String(rawMessage || "")) && lastProvenance?.size && lastProvenance.size !== "full" && lastProvenance.question ? lastProvenance : null;
-  let message = detail ? detail.question : rawMessage;
+  // "ok what was my spend yesterday?": a filler word in front is not part of the question
+  let message = (detail ? detail.question : String(rawMessage || "").replace(/^\s*(?:ok(?:ay)?|so|well|hey|hi|please|alright|right|cool|great|thanks|thank you)[,.!:\s]+(?=\S)/i, ""));
   const started = Date.now();
   const stopCheck = () => { if (shouldStop()) throw new Cancelled(); };
   // The live activity log: every step that really runs is announced with what it does, and finished with how long it took.
@@ -205,7 +206,7 @@ export async function runChatTurn(params) {
   // Dates the person WROTE are the window, whatever the model or an earlier turn said.
   if (statedNow?.since && PERIOD_INTENTS.has(u.intent) && !patch) u.slots = { ...u.slots, since: statedNow.since, until: statedNow.until, last_n_days: null };
   let keptPeriod = null;
-  if (!statedNow && !patch && lastMemory?.period && !pending?.ask && PERIOD_INTENTS.has(u.intent)) {
+  if (!statedNow && (!(u.slots?.since || u.slots?.last_n_days) || u.slots?.period_defaulted) && lastMemory?.period && !pending?.ask && PERIOD_INTENTS.has(u.intent)) {
     const p = lastMemory.period;
     u.slots = { ...u.slots, since: p.since || undefined, until: p.until || undefined, last_n_days: p.last_n_days || undefined };
     keptPeriod = p.since ? `${p.since}${p.until ? ` to ${p.until}` : " onwards"}` : `the last ${p.last_n_days} days`;

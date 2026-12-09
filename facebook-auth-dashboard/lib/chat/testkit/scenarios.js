@@ -139,6 +139,12 @@ export function buildScenarios(c) {
       { q: "Which ad sets wasted money in the last 14 days?", expect: { intent: "performance_lookup", check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "rank_entities")?.args; return a?.metric === "cost_per_purchase" && a?.level === "adset" && a?.order === "desc" && a?.last_n_days === 14 ? null : `args ${JSON.stringify(a)}`; } } },
       { q: "and campaigns?", expect: { check: (r) => { const a = (cap(r).results || []).find((x) => x.name === "rank_entities")?.args; return a?.metric === "cost_per_purchase" && a?.level === "campaign" ? null : `args ${JSON.stringify(a)}`; } } },
     ] },
+    // ── from the live battery ──
+    { name: "a filler word before the question, and a stated period kept for 'its reach?'", turns: [
+      { q: "ok what was my spend yesterday?", expect: { intent: "account_metrics", check: (r) => (String(periodOf(r)).startsWith(d(-1)) ? null : `period ${periodOf(r)}`) } },
+      { q: "Which campaign has the highest frequency in the last 30 days?", expect: {} },
+      { q: "its reach?", expect: { check: (r) => (periodOf(r) === `${d(-30)} to ${d(-1)}` ? null : `the stated 30 days did not carry: ${periodOf(r)}`) } },
+    ] },
     { name: "number, then another period: the metric stays", turns: [
       { q: "What was my ROAS last week?", expect: { intent: "account_metrics" } },
       { q: "and for the last 30 days?", expect: { intent: "account_metrics", size: "one_line", check: (r) => (periodOf(r) === `${d(-30)} to ${d(-1)}` ? ((cap(r).results || [])[0]?.args?.metrics?.[0] === "roas" ? null : "metric lost") : `period ${periodOf(r)}`) } },

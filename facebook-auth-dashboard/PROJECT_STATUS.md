@@ -85,6 +85,11 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: live battery #4 results and round 6 (2026-12-09)
+- Battery #4 on production (132 turns, 40 conversations; the waste/tool-limit fixes landed during the run): median 6.6 s to the answer, 90th percentile 14.8 s, 6 turns over 20 s, 1 timeout (a "why" question, before the 35 s tool limit); 61 of 128 turns skipped the understanding model. The first battery was median 9.9 s, p90 25.6 s, 3 timeouts.
+- Fixed from it: a filler word before a question ("ok what was my spend yesterday?") no longer sends it to the wrong skill; a stated period now also applies to routes that left it open (a patch with no period, an entity question with a defaulted one): "frequency of my top campaign last 30 days" then "its reach?" is still 30 days.
+- Still open / seen in the read-through: "which of its ad sets is the worst?" can name a ₹28 ad set with no purchases (volume floor not applied inside a scope); "and this week?" after an open-ended account question can go to the heavy account review (20-30 s); "show the numbers behind this" after a meta answer is not a detail request; 38 turns of the hypothetical conversations are known gaps.
+
 ### Ask Sentinel: "wasted money" questions (2026-12-09)
 - "Which ad sets wasted money in the last 14 days?" ranked the five biggest SPENDERS and concluded nothing was wasted. Waste words (wasted, burning, bleeding, losing money, inefficient, overspending, not converting, no purchases) now route to a ranking by cost per purchase, worst first, at the level named (ad sets by default), over the period stated, against the account's own cost per purchase; the writer is told to say which spent far more per purchase than the account and that an item with spend and no purchase has no cost per purchase.
 - Every data tool a workflow calls now has a 35 s limit (`TOOL_LIMIT_MS`, `workflows.js`): a source that takes longer is left out and the answer lists it under what could not be checked (live: a "why" question ran past 110 s).
