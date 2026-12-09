@@ -85,6 +85,10 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel: account reach / frequency (2026-12-09)
+- Live: "the account has no reach data" and "I can't give you a frequency figure". Reach cannot be added across rows, so the account's own single row now carries reach and frequency in `get_account_metrics` (as `rank_entities` already did).
+- Live battery #1 numbers (132 turns, before fixes 745-751 were all deployed): median 9.9 s, 90th percentile 25.6 s, 19 turns over 20 s, 3 timeouts at 110 s; 53 of 132 turns skipped the understanding model. Battery #2 (after the fixes) records per-stage timings per turn.
+
 ### Ask Sentinel: live battery round 4 (2026-12-09)
 - "ROAS for 29 Nov to 5 Dec" was read as a campaign called "29 Nov to 5 Dec": a date or period is never a name now. "this month?" / "yesterday?" alone patch the previous question's period. Launch/edit routing leaves "which campaigns launched ... are performing worst" to the ranking. Hinglish periods ("pichle 7 din", "pichle hafte") and leads ("kya tha", "kitna") are read. `[[v2]]` visual markers no longer appear in the plain answer text.
 - Known gaps in the hypothetical conversations: 45 turns.
