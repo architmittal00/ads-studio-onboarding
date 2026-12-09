@@ -320,7 +320,9 @@ export function placementCreativeParams(form: FormState, withVariants = true) {
     ad_formats: [images.length && videos.length ? 'AUTOMATIC_FORMAT' : videos.length ? 'SINGLE_VIDEO' : 'SINGLE_IMAGE'],
     asset_customization_rules: [
       { customization_spec: storySpec, ...labelOf(storyMedia.video, STORY), ...textLabels, priority: 1 },
-      { customization_spec: { publisher_platforms: platforms }, ...labelOf(baseMedia.video, MAIN), ...textLabels, priority: 2 },
+      // The catch-all rule has NO placement list, only an age range (what Ads Manager itself writes). With publisher_platforms and no positions Meta
+      // matched no placement to it: Ads Manager then said "Your ad won't deliver to 16 placements" (every one except Stories and Reels).
+      { customization_spec: { age_min: 13, age_max: 65 }, ...labelOf(baseMedia.video, MAIN), ...textLabels, priority: 2 },
     ],
   };
   if (lists.titles.length) feed.titles = shared(lists.titles, 'headline_versions');

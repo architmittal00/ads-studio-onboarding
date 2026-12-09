@@ -303,6 +303,8 @@ export const CHECKS = [
     if (f.descriptions.length !== 1 || f.descriptions[0].text !== "D1" || f.asset_customization_rules.some((r) => r.description_label) || !extraDescriptionsDropped(form)) return `descriptions: ${JSON.stringify(f.descriptions)}`;
     const labelled = (items, name) => items.length === 3 && items.every((x) => (x.adlabels || []).some((l) => l.name === name));
     const rulesNameThem = f.asset_customization_rules.length === 2 && f.asset_customization_rules.every((r) => r.body_label?.name === "text_versions" && r.title_label?.name === "headline_versions");
+    const base = f.asset_customization_rules.find((r) => r.priority === 2);
+    if (!base || base.customization_spec.publisher_platforms || base.customization_spec.facebook_positions) return `the catch-all rule must have no placement list: ${JSON.stringify(base?.customization_spec)}`;
     const single = placementCreativeParams(form, false).asset_feed_spec;
     const singleOk = single.bodies.length === 1 && !single.bodies[0].adlabels && single.asset_customization_rules.every((r) => !r.body_label && !r.title_label);
     return labelled(f.bodies, "text_versions") && labelled(f.titles, "headline_versions") && rulesNameThem && singleOk ? null : JSON.stringify({ bodies: f.bodies, rules: f.asset_customization_rules }).slice(0, 400);
