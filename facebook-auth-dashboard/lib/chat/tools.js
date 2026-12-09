@@ -608,7 +608,9 @@ async function runToolInner(name, args, ctx) {
     const pa = periodOf({ last_n_days: a.last_n_days || 7, since: a.since, until: a.until }, ctx.today, "a");
     const pb = periodOf({ last_n_days: a.last_n_days || 7, since: a.since, until: a.until }, ctx.today, "b");
     const [A, B] = await Promise.all([insightRows(ctx, "account", pa, { keys: FUNNEL_KEYS }), insightRows(ctx, "account", pb, { keys: FUNNEL_KEYS })]);
-    const tA = totalsOf(A, FUNNEL_KEYS); const tB = totalsOf(B, FUNNEL_KEYS);
+    // reach is not additive (the same person is counted once): the account's own row carries it, with the frequency Meta computed for that period
+    const delivery = (t, raws) => (raws.length === 1 ? { ...t, reach: Number(raws[0].reach) || null, frequency: Number(raws[0].frequency) || (Number(raws[0].reach) ? Number(t.impressions) / Number(raws[0].reach) : null) } : t);
+    const tA = delivery(totalsOf(A, FUNNEL_KEYS), A); const tB = delivery(totalsOf(B, FUNNEL_KEYS), B);
     const cur = ctx.currency;
     const round2 = (v) => (v === null ? null : Math.round(v * 100) / 100);
     const metrics = asked.map((m) => { const now = round2(valueOf(m.id, tA)); const before = round2(valueOf(m.id, tB)); return { id: m.id, label: m.label, now, before, change_pct: now !== null && before ? Math.round(((now - before) / Math.abs(before)) * 1000) / 10 : null }; });
