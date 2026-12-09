@@ -220,7 +220,7 @@ const SIZE_WORDS = /[\s_.\-]*(\b|_)(1[x:×]1|4[x:×]5|9[x:×]16|16[x:×]9|1080[x
 const pairKey = (fileName: string) => fileName.replace(/\.[^.]+$/, '').replace(SIZE_WORDS, '').replace(/[\s_.\-]+/g, ' ').trim().toLowerCase();
 
 export const siteKey = (acct: string) => `bulk-launch:site:${acct}`;
-const lastSite = (acct: string) => { try { return localStorage.getItem(siteKey(acct)) || ''; } catch { return ''; } };
+export const lastSite = (acct: string) => { try { return localStorage.getItem(siteKey(acct)) || ''; } catch { return ''; } };
 export const rememberSite = (acct: string, url: string) => { try { if (url) localStorage.setItem(siteKey(acct), url); } catch { /* optional */ } };
 
 const newItem = (file: File, w: number, h: number): Item => ({
@@ -257,7 +257,7 @@ export async function addFiles(acct: string, files: File[], defaultSite = '') {
   if (paired) notes.push(`${paired} ${paired === 1 ? 'ad was' : 'ads were'} made from files with the same name: each file went to the placement that fits its shape (9:16 to Stories and Reels, 4:5 or 1:1 to Feeds, 16:9 to the right column).`);
   update(acct, (d) => ({ ...d, notes, ads: [...d.ads, ...ads] }));
   for (const a of ads) { void uploadItem(acct, a.main.id); if (a.story) void uploadItem(acct, a.story.id); if (a.wide) void uploadItem(acct, a.wide.id); }
-  return ads.length;
+  return ads.map((a) => a.id);
 }
 
 /**

@@ -3,7 +3,7 @@ import { Check, ChevronLeft, Copy as CopyIcon, Eye, Globe, Image as ImageIcon, M
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAiStatus } from '@/launch-ad/lib/ai-client';
 import { COPY_LIMITS } from '@/launch-ad/lib/ai-types';
-import { type BulkAd, type Copy, type Version, EMPTY_COPY, MAX_VERSIONS, adNeeds, adReady, addExtra, validUrl, addFiles, clearDraft, launchAds, loadDraft, patchAd, patchDraft, rememberSite, removeAds, removeLaunched, removeExtra, removeSlot, setCopy, setExtra, addSizes, uploadItem, useDraft, writeAdCopy } from '@/launch-ad/lib/bulk-store';
+import { type BulkAd, type Copy, type Version, EMPTY_COPY, MAX_VERSIONS, adNeeds, adReady, addExtra, validUrl, addFiles, clearDraft, launchAds, loadDraft, patchAd, patchDraft, lastSite, rememberSite, removeAds, removeLaunched, removeExtra, removeSlot, setCopy, setExtra, addSizes, uploadItem, useDraft, writeAdCopy } from '@/launch-ad/lib/bulk-store';
 import { apiGet, errorText } from '@/launch-ad/lib/client-api';
 import { SLOT_HINT, SLOT_NAME, slotOf, type Slot } from '@/launch-ad/lib/sizes';
 import { CTAS } from '@/launch-ad/lib/constants';
@@ -102,6 +102,46 @@ function BulkEmpty({ over, setOver, onFiles, pick, drive, driveNote }: {
   );
 }
 
+type Toast = { id: number; tone: 'ok' | 'warn' | 'info'; text: string };
+
+/** Short messages that fade by themselves (and can be closed): they never push the page down. */
+function Toasts({ items, onClose }: { items: Toast[]; onClose: (id: number) => void }) {
+  if (!items.length) return null;
+  return (
+    <div className="bulk-toasts" role="status" aria-live="polite">
+      {items.map((t) => (
+        <div key={t.id} className={`bulk-toast ${t.tone}`}>
+          <span>{t.text}</span>
+          <button type="button" aria-label="Dismiss" onClick={() => onClose(t.id)}><X size={12} /></button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Asked right after files are added (and from "Set website for all"): where the ads send people. One click when the last website is already filled in. */
+function SiteDialog({ count, initial, upload, onUse, onSkip }: { count: number; initial: string; upload: boolean; onUse: (url: string) => void; onSkip: () => void }) {
+  const [url, setUrl] = useState(initial);
+  const ok = validUrl(url);
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-label="Website for the ads" onClick={(e) => { if (e.target === e.currentTarget) onSkip(); }}>
+      <div className="modal bulk-site-modal">
+        <span className="bulk-site-badge"><Globe size={20} /></span>
+        <h2 className="section-title" style={{ margin: '10px 0 4px' }}>Where should {count === 1 ? 'this ad' : `these ${count} ads`} send people?</h2>
+        <p className="hint" style={{ margin: 0 }}>{upload ? 'The AI uses this page to write the text, so it is asked before the text is written. You can change the website of any single ad later.' : 'This replaces the website of every ad that has not launched yet.'}</p>
+        <div className="bulk-site-input">
+          <TextInput autoFocus value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://yourstore.com/product" onKeyDown={(e) => { if (e.key === 'Enter' && ok) onUse(url.trim()); }} aria-label="Website URL" />
+          {url.trim() && !ok ? <span className="hint bulk-bad" style={{ margin: 0 }}>Start with https://</span> : null}
+        </div>
+        <div className="modal-actions">
+          <button type="button" className="btn-ghost" onClick={onSkip}>{upload ? 'Skip for now' : 'Cancel'}</button>
+          <button type="button" className="btn-primary" disabled={!ok} onClick={() => onUse(url.trim())}>Use for {count === 1 ? 'this ad' : `all ${count} ads`}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Bulk Launch Ads: upload many images and videos, finish the text, pick the ads that are ready, then choose ad sets in a pop-up and launch. */
 export default function BulkLaunchApp() {
   const accounts = useLaunchAccounts();
@@ -126,7 +166,15 @@ export default function BulkLaunchApp() {
   const [driveNote, setDriveNote] = useState<string | null>(null);
   const [allOpen, setAllOpen] = useState(false);
   const [all, setAll] = useState<Copy>(EMPTY_COPY);
-  const [applied, setApplied] = useState('');
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const toastSeq = useRef(0);
+  const toast = (tone: Toast['tone'], text: string) => {
+    const id = ++toastSeq.current;
+    setToasts((t) => [...t.slice(-3), { id, tone, text }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), tone === 'warn' ? 10000 : 6000);
+  };
+  const [askSite, setAskSite] = useState<{ ids: string[]; upload: boolean } | null>(null);
+  const [offerOpen, setOfferOpen] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [launchOpen, setLaunchOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -145,8 +193,8 @@ export default function BulkLaunchApp() {
 
   const add = async (files: File[]) => {
     if (!account || !files.length) return;
-    const n = await addFiles(accountId, files, siteOf(page));
-    if (n) track('bulk_ads_files_added', { count: files.length, ads: n });
+    const ids = await addFiles(accountId, files, siteOf(page));
+    if (ids.length) { track('bulk_ads_files_added', { count: files.length, ads: ids.length }); setAskSite({ ids, upload: true }); }
   };
   const fromDrive = async () => {
     if (!account) return;
@@ -174,7 +222,7 @@ export default function BulkLaunchApp() {
     const targets = ads.filter((a) => a.launch !== 'done');
     targets.forEach((a) => setCopy(accountId, a.id, Object.fromEntries(fields.map((k) => [k, all[k]]))));
     if (all.link.trim()) rememberSite(accountId, all.link.trim());
-    setApplied(`Applied to ${targets.length} ${targets.length === 1 ? 'ad' : 'ads'}.`);
+    toast('ok', `Applied to ${targets.length} ${targets.length === 1 ? 'ad' : 'ads'}. You can still change any single ad.`);
     track('bulk_ads_apply_to_all', { ads: targets.length, fields: fields.length });
     setAll(EMPTY_COPY); setAllOpen(false);
   };
@@ -188,35 +236,42 @@ export default function BulkLaunchApp() {
   const aiContextRef = useRef(aiContext);
   aiContextRef.current = aiContext;
   useEffect(() => {
-    if (!aiOn || !autoAi || !draft.loaded) return;
+    if (!aiOn || !autoAi || !draft.loaded || askSite) return; // the AI uses the website, so it waits until it has been asked
     ads.forEach((a) => {
       if (a.main.phase === 'ready' && !a.aiTried && !a.aiBusy && !a.copy.message.trim() && a.launch === 'idle') void writeAdCopy(accountId, a.id, aiContextRef.current);
     });
-  }, [ads, aiOn, autoAi, draft.loaded, accountId]);
+  }, [ads, aiOn, autoAi, draft.loaded, accountId, askSite]);
   const writeWithAi = (a: BulkAd) => void writeAdCopy(accountId, a.id, aiContext);
   const writeAll = () => {
     const todo = ads.filter((a) => a.main.phase === 'ready' && a.launch !== 'done');
     track('bulk_ads_ai_write_all', { count: todo.length });
     todo.forEach((a) => void writeAdCopy(accountId, a.id, aiContext));
   };
-  // What the AI is doing, said out loud: how many ads it is writing for, and when it is done.
+  // What the AI is doing, said out loud: a small pill while it writes, and a toast when it is done.
   const aiBusyCount = ads.filter((a) => a.aiBusy).length;
   const aiDone = ads.filter((a) => a.aiTried && !a.aiBusy && a.copy.message.trim() && a.launch === 'idle').length;
-  const [aiDismissed, setAiDismissed] = useState(false);
-  useEffect(() => { if (aiBusyCount > 0) setAiDismissed(false); }, [aiBusyCount]);
-  // One website for every ad.
-  const [siteAll, setSiteAll] = useState('');
-  const [siteApplied, setSiteApplied] = useState('');
-  const noSite = ads.filter((a) => a.launch !== 'done' && !validUrl(a.copy.link)).length;
-  const applySiteToAll = () => {
-    const url = siteAll.trim();
-    if (!validUrl(url)) return;
-    const targets = ads.filter((a) => a.launch !== 'done');
+  const wasBusy = useRef(0);
+  useEffect(() => {
+    if (wasBusy.current > 0 && aiBusyCount === 0 && aiDone > 0) toast('ok', `The AI wrote the text for ${aiDone} ${aiDone === 1 ? 'ad' : 'ads'}. Read it before you launch.`);
+    wasBusy.current = aiBusyCount;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the change from writing to done matters
+  }, [aiBusyCount]);
+  const applyAskedSite = (url: string) => {
+    const ids = askSite?.ids ?? [];
+    const targets = ads.filter((a) => ids.includes(a.id) && a.launch !== 'done');
     targets.forEach((a) => setCopy(accountId, a.id, { link: url }));
     rememberSite(accountId, url);
-    setSiteApplied(`Website set on ${targets.length} ${targets.length === 1 ? 'ad' : 'ads'}.`);
-    track('bulk_ads_site_for_all', { ads: targets.length });
+    track('bulk_ads_site_for_all', { ads: targets.length, from: askSite?.upload ? 'upload' : 'button' });
+    toast('ok', `Website set on ${targets.length} ${targets.length === 1 ? 'ad' : 'ads'}.`);
+    setAskSite(null);
   };
+  // The page's notes (what was added, what was refused, where a file went) are toasts: they fade by themselves and never push the page down.
+  useEffect(() => {
+    if (!notes.length) return;
+    notes.slice(0, 3).forEach((n) => toast('warn', n));
+    patchDraft(accountId, { notes: [] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new set of notes is the trigger
+  }, [notes]);
   const [ver, setVer] = useState<Record<string, number>>({});
 
   return (
@@ -251,58 +306,25 @@ export default function BulkLaunchApp() {
               </div>
             </div>
           )}
-          {notes.length ? (
-            <div className="notice warn" style={{ marginTop: 10 }}>
-              {notes.map((n) => <div key={n}>{n}</div>)}
-              <button type="button" className="btn-link" onClick={() => patchDraft(accountId, { notes: [] })}>Dismiss</button>
-            </div>
-          ) : null}
-
           {ads.length ? (
             <>
-              {aiBusyCount > 0 ? (
-                <div className="bulk-ai-strip" role="status" aria-live="polite">
-                  <span className="spinner" />
-                  <div>
-                    <b>The AI is writing the text for {aiBusyCount} {aiBusyCount === 1 ? 'ad' : 'ads'}…</b>
-                    <span>Three versions each, from the image or video. Anything you type in the meantime stays as it is.</span>
-                  </div>
-                </div>
-              ) : aiDone && !aiDismissed ? (
-                <div className="bulk-ai-strip done" role="status">
-                  <Sparkles size={16} />
-                  <div>
-                    <b>The AI wrote the text for {aiDone} {aiDone === 1 ? 'ad' : 'ads'}.</b>
-                    <span>Read it before you launch: you can change any word, or write 3 new versions. Nothing goes live until you launch.</span>
-                  </div>
-                  <button type="button" className="btn-link" onClick={() => setAiDismissed(true)}>Got it</button>
-                </div>
-              ) : null}
-              <div className="bulk-site">
-                <span className="bulk-site-icon"><Globe size={16} /></span>
-                <div className="bulk-site-field">
-                  <label htmlFor="bulk-site-all">Website for all ads</label>
-                  <TextInput id="bulk-site-all" value={siteAll} onChange={(e) => { setSiteAll(e.target.value); setSiteApplied(''); }} placeholder="https://yourstore.com" />
-                </div>
-                <button type="button" className="btn-primary sm" disabled={!validUrl(siteAll) || busy} onClick={applySiteToAll}>Use for all {ads.filter((a) => a.launch !== 'done').length} ads</button>
-                <span className="hint" style={{ margin: 0 }}>{siteApplied || (noSite ? `${noSite} ${noSite === 1 ? 'ad has' : 'ads have'} no website yet` : 'Every ad has a website. You can still change one.')}</span>
-              </div>
-
               <div className="bulk-head">
                 <label className="bulk-all-check">
                   <input type="checkbox" disabled={!ready.length || busy} checked={ready.length > 0 && selected.length === ready.length} onChange={(e) => selectAllReady(e.target.checked)} />
                   <span><b>{selected.length}</b> of {ready.length} ready {ready.length === 1 ? 'ad' : 'ads'} selected</span>
                 </label>
                 <span className="hint bulk-counts">{ads.length} {ads.length === 1 ? 'ad' : 'ads'}{working ? ` · ${working} uploading` : ''}{failed ? ` · ${failed} failed` : ''}{launched ? ` · ${launched} launched` : ''}</span>
+                {aiBusyCount > 0 ? <span className="bulk-ai-pill" role="status"><span className="spinner" /> The AI is writing the text for {aiBusyCount} {aiBusyCount === 1 ? 'ad' : 'ads'}…</span> : null}
                 <span className="bulk-head-actions">
-                  <button type="button" className="btn-ghost sm" aria-expanded={allOpen} onClick={() => { setAllOpen(!allOpen); setApplied(''); }}><CopyIcon size={13} /> Fill the same details in every ad</button>
+                  <button type="button" className="btn-ghost sm" disabled={busy} onClick={() => setAskSite({ ids: ads.filter((a) => a.launch !== 'done').map((a) => a.id), upload: false })}><Globe size={13} /> Website for all</button>
+                  {aiOn ? <button type="button" className="btn-ghost sm" onClick={() => setOfferOpen(!offerOpen)}><Sparkles size={13} /> Offer for the AI</button> : null}
+                  <button type="button" className="btn-ghost sm" aria-expanded={allOpen} onClick={() => setAllOpen(!allOpen)}><CopyIcon size={13} /> Fill the same details in every ad</button>
                   {aiOn ? <button type="button" className="btn-ghost sm" disabled={!ads.some((a) => a.main.phase === 'ready') || ads.some((a) => a.aiBusy)} onClick={writeAll}><Sparkles size={13} /> Write 3 versions with AI for all</button> : null}
                   {aiOn ? <label className="bulk-auto-ai" title="Write three versions of each ad's text as soon as its file is ready"><input type="checkbox" checked={autoAi} onChange={(e) => changeAutoAi(e.target.checked)} /> Write text with AI automatically</label> : null}
                   <button type="button" className="btn-ghost sm" disabled={busy} onClick={() => { if (confirmClear()) clearDraft(accountId); }}><X size={13} /> Clear all</button>
                 </span>
               </div>
 
-              {applied ? <div className="notice ok" style={{ marginBottom: 10 }}>{applied} You can still change any single ad.</div> : null}
               {allOpen ? (
                 <div className="card bulk-all">
                   <p className="note">Only the boxes you fill in are written, and they replace what each ad has now. Leave a box empty to keep each ad&apos;s own.</p>
@@ -322,9 +344,11 @@ export default function BulkLaunchApp() {
                 </div>
               ) : null}
               {aiOn ? (
-                <Field label="Offer or details for the AI (optional)" hint="The AI writes each ad’s text from its image or video. It only mentions an offer if you write it here.">
-                  <TextInput value={offer} onChange={(e) => patchDraft(accountId, { offer: e.target.value })} placeholder="e.g. Free shipping on prepaid orders" />
-                </Field>
+                offerOpen || offer.trim() ? (
+                  <Field label="Offer or details for the AI (optional)" hint="The AI only mentions an offer if you write it here.">
+                    <TextInput value={offer} onChange={(e) => patchDraft(accountId, { offer: e.target.value })} placeholder="e.g. Free shipping on prepaid orders" />
+                  </Field>
+                ) : null
               ) : null}
 
               <div className="bulk-list">
@@ -442,6 +466,8 @@ export default function BulkLaunchApp() {
           {preview ? <BulkAdPreview ads={ads} startId={preview} pageName={page?.name || ''} igName={ig?.username ? `@${ig.username}` : ''} onClose={() => setPreview(null)} /> : null}
         </>
       )}
+      <Toasts items={toasts} onClose={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
+      {askSite ? <SiteDialog count={askSite.ids.length} initial={lastSite(accountId) || siteOf(page)} upload={askSite.upload} onUse={applyAskedSite} onSkip={() => setAskSite(null)} /> : null}
       <LegalLinks style={{ marginTop: 48 }} />
     </div>
   );
