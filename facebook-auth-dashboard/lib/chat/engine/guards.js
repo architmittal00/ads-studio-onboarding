@@ -70,9 +70,10 @@ export function frameOf(u) {
   if (!u || !FRAME_INTENTS.has(u.intent)) return null;
   const s = u.slots || {};
   const slots = {};
-  for (const k of ["last_n_days", "since", "until", "metric", "level", "dimension", "name_contains", "mode", "order", "top_n", "orderBy", "bucket", "entity"]) if (s[k]) slots[k] = s[k];
+  for (const k of ["last_n_days", "since", "until", "metric", "level", "dimension", "name_contains", "mode", "order", "top_n", "orderBy", "bucket", "entity", "scope", "rank"]) if (s[k]) slots[k] = s[k];
   if (s.metrics?.length) slots.metric = s.metrics[0];
   if (s.dimensions?.length) slots.dimension = s.dimensions[0];
+  if (u.intent === "entity_compare" && (s.entities || []).length >= 2) slots.compared = true; // the pair itself lives in the conversation memory
   return Object.keys(slots).length ? { intent: u.intent, slots } : null;
 }
 /**
@@ -239,6 +240,8 @@ const NOT_SCALAR = /\b(campaigns?|ad ?sets?|ads|creatives?|top|best|worst|rank\w
  */
 export function accountScalarFrame(question, today, lastFrame = null) {
   const q = String(question || "");
+  // "how does that compare to the account?": the item the conversation is on, set against the account (the entity numbers skill), not the account's own number
+  if (/\b(compare[sd]?|vs\.?|versus|against|relative to)\b[^.?!]*\baccount\b/i.test(q) && /\b(that|it|this|its|them|those|these)\b/i.test(q) && /^\s*(how|what|and|is|are|does|do)\b/i.test(q)) return null;
   // "what is its CPA?", "and that one's reach?": a question about an ITEM the conversation pointed at, never the account's number
   if (/\b(its|it|his|her|their|that one|this one|that (campaign|ad ?set|ad)|this (campaign|ad ?set|ad))\b/i.test(q) && !ACCOUNT_WORDS.test(q) && !/\b(is|was) it\b.*\b(account)\b/i.test(q)) return null;
   if (NOT_SCALAR.test(q) && !ACCOUNT_WORDS.test(q)) return null;
@@ -468,7 +471,7 @@ export function isElliptical(question) {
   if (/^\s*(?:the )?(?:whole |entire )?(?:last|past)?\s*(?:\d+\s*(?:days?|weeks?|months?)?|week|month|day)\s*\??\s*$/i.test(q) || (words <= 3 && metricsAsked(q).length && !/\b(what|why|how|which|should)\b/i.test(q))) return true;
   return ELLIPTICAL_LEAD.test(q) || (continuesLast(q) && words <= 6);
 }
-const FRAME_PATCHABLE = new Set(["performance_lookup", "account_metrics", "count_items", "metric_trend", "breakdown_analysis", "landing_pages", "why_changed"]);
+const FRAME_PATCHABLE = new Set(["performance_lookup", "account_metrics", "count_items", "metric_trend", "breakdown_analysis", "landing_pages", "why_changed", "ranked_scope"]);
 /**
  * Applies the change a short follow-up names (period, metric, level, which end, how many, delivered / active now) to the last answer's frame.
  * -> { intent, slots, changed: [what] } | null when the message names nothing to change, or the last answer cannot be re-asked this way.
@@ -502,6 +505,18 @@ export function patchFrame(question, lastFrame, today) {
     const keep = changed.filter((c) => c === "metric" || c === "period");
     if (!keep.length) return null;
     return { intent: "metric_trend", slots: { metric: canonicalMetric(slots.metric), ...(lastFrame.slots.entity ? { entity: lastFrame.slots.entity } : {}), ...(lastFrame.slots.bucket ? { bucket: lastFrame.slots.bucket } : {}), ...(slots.since ? { since: slots.since, until: slots.until } : { last_n_days: slots.last_n_days || null }) }, changed: keep };
+  }
+  // "and the best?", "and the worst?", "what about CTR?" inside the same scope: the same ranking inside the same item, one thing changed
+  if (lastFrame.intent === "ranked_scope" && lastFrame.slots.scope && lastFrame.slots.rank) {
+    const r0 = lastFrame.slots.rank;
+    const metric2 = slots.metric ? canonicalMetric(slots.metric) : r0.metric;
+    const def2 = metricById(metric2);
+    const worst2 = /\b(worst|lowest|least|bottom|weakest|smallest)\b/i.test(q); const best2 = /\b(best|highest|most|top|biggest|largest|strongest)\b/i.test(q);
+    let order2 = r0.order;
+    if (worst2 || best2) { const lit = /\b(highest|most|biggest|largest)\b/i.test(q) ? 1 : /\b(lowest|least|smallest|fewest|cheapest)\b/i.test(q) ? -1 : 0; const d = lit || (def2.dir === 0 ? (worst2 ? -1 : 1) : (worst2 ? -def2.dir : def2.dir)); order2 = d === 1 ? "desc" : "asc"; }
+    const keepR = changed.filter((c) => c === "metric" || c === "order" || c === "period" || c === "how many");
+    if (!keepR.length || level) return null;
+    return { intent: "ranked_scope", slots: { scope: lastFrame.slots.scope, rank: { ...r0, metric: metric2, order: order2, ...(slots.top_n ? { top_n: slots.top_n } : {}) }, ...(slots.since ? { since: slots.since, until: slots.until } : { last_n_days: slots.last_n_days || lastFrame.slots.last_n_days || null }) }, changed: keepR };
   }
   if (lastFrame.intent === "landing_pages" || lastFrame.intent === "why_changed") {
     const keep = changed.filter((c) => c === "period" || (lastFrame.intent === "why_changed" && c === "metric"));

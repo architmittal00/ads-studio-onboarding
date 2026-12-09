@@ -1,5 +1,6 @@
 import { resolveEntity, pickCandidate } from "../catalog";
-import { DECIDE_Q, PAUSE_Q, claimsFromText, mentionsFromText, periodFromText, rankFrameFromText } from "./guards";
+import { DECIDE_Q, PAUSE_Q, claimsFromText, datesFromText, mentionsFromText, metricsAsked, periodFromText, rankFrameFromText } from "./guards";
+import { canonicalMetric } from "../metrics";
 import { entityMetricsFrame, resolveReference } from "./memory";
 
 // Questions about ONE named or referred-to item: a decision ("Should I pause X? / it?"), a ranking inside it ("which ads inside X / inside it ..."), its numbers ("How is X doing?",
@@ -15,6 +16,19 @@ export async function routeEntityQuestion({ message, u, ctx, pending, today, mem
   const picking = pending?.ask === "which_entity" ? pending : null;
   if (!picking && SKIP.includes(u.intent)) return null;
   const asked = picking ? picking.question : message;
+
+  // 00. two items were just compared: "which is better?", "what about ROAS?", "and for the last 30 days?" re-ask the same comparison with one thing changed
+  if (!picking && memory?.compare?.length >= 2 && lastFrame?.intent === "entity_compare" && !mentionsFromText(message).length) {
+    const asked = metricsAsked(message).map(canonicalMetric);
+    const which = /^\s*(which|who)\b[^.?!]*\b(better|worse|best|worst|wins|higher|lower|more|less|cheaper|stronger|weaker)\b/i.test(message);
+    const elliptical = /^\s*(and|also|what about|how about)\b/i.test(message) && (asked.length || periodFromText(message, today) || datesFromText(message, today));
+    if (which || elliptical) {
+      const dates = datesFromText(message, today); const days = periodFromText(message, today);
+      const period = dates ? { since: dates.since, until: dates.until } : days ? { last_n_days: days } : carried.since ? { since: carried.since, until: carried.until } : { last_n_days: carried.last_n_days || lastFrame.slots?.last_n_days || null };
+      const metrics = asked.length ? asked : lastFrame.slots?.metric ? [canonicalMetric(lastFrame.slots.metric)] : null;
+      return { apply: { intent: "entity_compare", slots: { entities: memory.compare, metrics, ...period, period_defaulted: false }, qframe: { task: "compare", status: "found", mention: null } } };
+    }
+  }
 
   // 0. "which campaign is it in?", "which ad set is that ad in?": where an item sits, answered from the account's own list (never guessed)
   if (!picking && PARENT_Q.test(message)) {

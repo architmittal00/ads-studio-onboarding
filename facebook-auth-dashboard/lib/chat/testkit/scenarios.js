@@ -18,7 +18,7 @@ const periodOf = (r) => (r.out.provenance?.periods || [])[0];
 
 // The model is the least reliable part, so the same conversations also run against two BAD models: one that understands nothing ("explore" for everything) and one that
 // answers every question as a campaign ranking over one day. Code that routes by wording must still get the right skill, period and answer size.
-const MODELS = {
+export const MODELS = {
   sloppy: {},
   blank: { understand: () => ({ off_topic: false, intent: "explore", slots: {}, events: [], facts: [] }) },
   wild: { understand: () => ({ off_topic: false, intent: "performance_lookup", slots: { level: "campaign", metric: "spend", order: "top", top_n: 5, last_n_days: 1 }, events: [], facts: [] }) },

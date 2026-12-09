@@ -17,7 +17,7 @@ export function updateMemory(prev, turn) {
   // the focus follows the skill that resolved ONE item; the account skills put the conversation back on the account
   if (turn.intent === "entity_metrics" || turn.intent === "entity_decision" || turn.intent === "metric_trend") mem.focus = named(s.entity) || (turn.intent === "metric_trend" ? null : mem.focus);
   if (turn.intent === "entity_compare") { mem.compare = (s.entities || []).map(named).filter(Boolean); mem.focus = null; } else if (turn.intent !== "recall" && turn.intent !== "explain_previous") mem.compare = null;
-  else if (turn.intent === "ranked_scope") mem.focus = named(s.scope) || mem.focus;
+  if (turn.intent === "ranked_scope") mem.focus = named(s.scope) || mem.focus;
   else if (turn.intent === "account_metrics") mem.focus = null;
   else if (turn.intent === "performance_lookup" && s.top_n === 1) { const top = (turn.entities?.items || [])[0]; mem.focus = named({ ...top, level: turn.entities?.level }) || mem.focus; }
   else if (turn.intent === "entity_followup" && (turn.entities?.items || []).length === 1) mem.focus = named({ ...turn.entities.items[0], level: turn.entities.level }) || mem.focus;
@@ -38,7 +38,7 @@ const PRONOUN = /\b(it|its|that one|this one|that (campaign|ad ?set|ad)|this (ca
  */
 export function resolveReference(question, memory, lastEntities) {
   const q = String(question || "");
-  if (ACCOUNT_WORDS.test(q) && /\b(whole|entire|overall|account)\b/i.test(q)) return { account: true };
+  if (ACCOUNT_WORDS.test(q) && /\b(whole|entire|overall|account)\b/i.test(q) && !/\b(compare[sd]?|vs\.?|versus|against|relative to)\b[^.?!]*\baccount\b/i.test(q)) return { account: true };
   const items = lastEntities?.items || [];
   const level = lastEntities?.level;
   const asEntity = (x) => (x ? { entity: { level: x.level || level, id: String(x.id || ""), name: x.name } } : null);
