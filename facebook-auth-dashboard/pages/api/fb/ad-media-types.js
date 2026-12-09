@@ -12,15 +12,17 @@ export default async function handler(req, res) {
   if (!ids.length || ids.length > 50 || !ids.every((id) => /^\d+$/.test(id))) return res.status(400).json({ error: "ids (up to 50 ad ids) required" });
   try {
     const data = await graphGet("", session.accessToken, { ids: ids.join(","), fields: "creative{object_type,video_id,object_story_spec,asset_feed_spec{videos,images}}" });
-    const types = {};
+    const types = {}; const multiVideo = {};
     for (const id of ids) {
       const c = data?.[id]?.creative;
       if (!c) { types[id] = null; continue; }
-      const isVideo = singleVideoFit(c).fits;
+      const fit = singleVideoFit(c);
+      const isVideo = fit.fits;
+      if (fit.videos > 1) multiVideo[id] = fit.videos; // several videos in one flexible ad: can be offered as a single-video copy
       types[id] = isVideo;
     }
     res.setHeader("Cache-Control", "private, max-age=60");
-    res.status(200).json({ types });
+    res.status(200).json({ types, multiVideo });
   } catch (err) {
     res.status(err.graphResponse ? 400 : 500).json({ error: err.message });
   }
