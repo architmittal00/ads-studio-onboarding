@@ -17,6 +17,7 @@ export function valueOf(metricId, base) {
   if (id === "cost_per_purchase") return num(b.purchases) ? num(b.spend) / num(b.purchases) : null;
   if (id === "ctr") return num(b.impressions) ? (num(b.inline_link_clicks) / num(b.impressions)) * 100 : null;
   if (id === "cpm") return num(b.impressions) ? (num(b.spend) / num(b.impressions)) * 1000 : null;
+  if (id === "frequency") return num(b.reach) ? num(b.impressions) / num(b.reach) : null;
   return null;
 }
 

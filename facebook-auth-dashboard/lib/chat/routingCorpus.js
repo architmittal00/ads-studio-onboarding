@@ -1020,6 +1020,8 @@ export const CONTEXT_CORPUS = [
 
 // Periods written in a question, and the end of a ranking the words ask for.
 export const PERIOD_CORPUS = [
+  { q: "What was my ROAS in November?", dates: ["2026-11-01", "2026-11-30"] }, { q: "and December so far?", dates: ["2026-12-01", "2026-12-09"] }, { q: "spend in October 2025", dates: ["2025-10-01", "2025-10-31"] },
+  { q: "Which ad sets were created since 10 Nov?", dates: ["2026-11-10", "2026-12-09"] }, { q: "I may pause it", days: null }, { q: "Interest_ABO_3_NOV_2026 campaign", days: null },
   { q: "over the last 7 days", days: 7 }, { q: "in the past two weeks", days: 14 }, { q: "for the last fortnight", days: 14 }, { q: "last month", days: 30 },
   { q: "past 3 weeks", days: 21 }, { q: "last week", days: 7 }, { q: "yesterday", days: 1 }, { q: "for the last quarter", days: 90 },
   { q: "so far this month", days: 8, today: "2026-12-09" }, { q: "which campaigns created 3 Nov have the best ROAS", days: null }, { q: "Interest ABO 3 NOV campaign", days: null },

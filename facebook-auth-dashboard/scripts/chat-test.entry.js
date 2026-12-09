@@ -19,7 +19,7 @@ import { runScenarios } from "../lib/chat/testkit/scenarios";
   const key = (f) => `${f.scenario} | turn ${f.turn}`;
   const gaps = [];
   for (const f of sc.failures) {
-    if (f.scenario.startsWith("H:") && known.has(key(f))) { gaps.push(f); continue; }
+    if (f.scenario.startsWith("H:") && known.has(key(f))) { gaps.push(f); if (process.env.SHOW_GAPS) console.log(`  GAP ${f.scenario} | turn ${f.turn}\n       ${String(f.problem).slice(0, 400)}`); continue; }
     failed += 1; console.log(`  FAIL ${f.scenario} | turn ${f.turn}\n       ${String(f.problem).slice(0, 600)}`);
   }
   if (gaps.length) console.log(`known gaps in the hypothetical conversations: ${gaps.length} turns (listed in ${BASE})`);
