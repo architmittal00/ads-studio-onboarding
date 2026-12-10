@@ -1,6 +1,6 @@
 import { testHooks as graphHooks } from "../../facebookGraph";
 import { testHooks as llmHooks } from "../llm";
-import { launchFromText, runLaunchTurn } from "../launchChat";
+import { audienceListFromText, launchFromText, runLaunchTurn } from "../launchChat";
 import { runConversation } from "./conversation";
 import { buildPayloads, cleanPlan, findByName, reviewPlan } from "../launchPlan";
 
@@ -35,6 +35,8 @@ export async function runLaunchTests() {
   for (const q of ["launch a campaign with 3 ad sets", "Create a new campaign for diwali", "can you set up a campaign with custom audiences", "build 2 ad sets", "I want to launch with the name of Ambience should be test canteen, name of AdSense should be new users and all users, daily budget of 3000 in paused state. CBO"]) ok(`"${q}" is a launch request`, launchFromText(q));
   for (const q of ["which campaigns were launched last week?", "how is my campaign doing", "when was this ad set created?", "pause the campaign"]) ok(`"${q}" is not`, !launchFromText(q));
 
+  for (const q of ["can you share custom audience that is available to use in the account?", "yes can you share list of existing custom audiences", "show me my audiences", "which custom audiences do I have"]) ok(`"${q}" asks for the audience list`, audienceListFromText(q));
+  for (const q of ["which audiences have the best ROAS", "cost per purchase by audience last 30 days", "are any of my custom audiences large enough for a lookalike", "how do I create a custom audience", "which campaigns target custom audiences"]) ok(`"${q}" is not a list request`, !audienceListFromText(q));
   // names
   ok("exact audience name, any case", findByName(AUDIENCES, "buyers 180D").hit?.id === "111111");
   ok("one containing match", findByName(AUDIENCES, "visitors").hit?.id === "222222");

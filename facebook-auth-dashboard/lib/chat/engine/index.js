@@ -10,7 +10,7 @@ import { parseReport } from "../report";
 import { SPECS, specFor } from "../skillspec";
 import { pickCandidate, quoteKnownNames, resolveEntity } from "../catalog";
 import { cleanDo, executeAction, proposeFromChat, resolveActions } from "../actions";
-import { launchFromText, runLaunchTurn } from "../launchChat";
+import { audienceAnswer, audienceListFromText, launchFromText, runLaunchTurn } from "../launchChat";
 import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
@@ -104,6 +104,12 @@ export async function runChatTurn(params) {
   const ctx = { userText, allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], seen: "", bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
   const reply = (text, extra = {}) => ({ answer: text, blocks: [{ type: "markdown", text }], followups: [], trace: [], ms: Date.now() - started, account: meta.name, ...extra });
 
+  // "share the custom audiences in this account": read from the account (they are not in the performance data), in any conversation.
+  if (!launchDraft && audienceListFromText(message)) {
+    onStatus("Reading the audiences of this ad account…");
+    const text = await audienceAnswer(message, { token, accountId });
+    return reply(text, { intent: "list_audiences" });
+  }
   // "launch a campaign with 3 ad sets on custom audiences": built step by step, confirmed once, created paused (lib/chat/launchChat.js). A message that is not about it drops the draft.
   if (launchDraft || launchFromText(message)) {
     onStatus("Setting up the campaign…");
