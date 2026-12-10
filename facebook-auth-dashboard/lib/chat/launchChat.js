@@ -12,8 +12,16 @@ const NO = /^\W*(no|nope|cancel|stop|never ?mind|forget it|abort|don'?t)\b/i;
 const START = /\b(launch|create|set ?up|build|make|start|run)\b[^?.!]{0,60}\b(campaigns?|ad ?sets?)\b/i;
 const QUESTION = /^\W*(when|what|which|who|why|how|where|show|list|compare|did|do|does|is|are|was|were)\b/i;
 
-/** A message that asks to launch / build a campaign (not a question about one that was launched). */
-export const launchFromText = (m) => { const q = String(m || "").trim(); return q.length > 8 && START.test(q) && !QUESTION.test(q) && !/\b(launched|created|built)\b/i.test(q); };
+/**
+ * A message that asks to launch / build a campaign (not a question about one that was launched). The words "campaign" or "ad set" are not always there (voice typing turns
+ * them into "ambience" and "adsense"), so a launch verb together with the vocabulary of a launch (CBO, daily budget, paused, audience...) counts too.
+ */
+const LAUNCH_WORDS = /\b(cbo|abo|daily budget|lifetime budget|ad ?sets?|ad ?sense|campaigns?|ambience|ambiance|custom audience|lookalike|paused state)\b/i;
+export const launchFromText = (m) => {
+  const q = String(m || "").trim();
+  if (q.length < 9 || QUESTION.test(q) || /\b(launched|created|built)\b/i.test(q)) return false;
+  return START.test(q) || (/\b(launch|create|set ?up|build|make)\b/i.test(q) && LAUNCH_WORDS.test(q));
+};
 
 const SYSTEM = `You turn a conversation into a plan for a Meta (Facebook / Instagram) ad campaign. Reply with ONLY JSON: {"talk": "plan" | "confirm" | "cancel" | "unrelated", "plan": {...}}.
 - "plan": the person describes or changes the campaign. Return the COMPLETE plan: keep everything from CURRENT PLAN unless the person changed it. Fill only what they said or clearly implied; leave the rest null (never invent names, audiences, budgets or goals).
@@ -21,7 +29,7 @@ const SYSTEM = `You turn a conversation into a plan for a Meta (Facebook / Insta
 Plan shape: {"campaign": {"name": string|null, "objective": "SALES"|"TRAFFIC"|"AWARENESS"|null, "budget_mode": "ABO"|"CBO"|null, "budget_period": "DAILY"|"LIFETIME"|null, "budget_amount": number|null},
 "adsets": [{"name": string|null, "audience": {"kind": "custom"|"interests"|"broad"|"advantage_plus"|null, "names": [custom audience names or interest words, exactly as the person said them], "exclude": [custom audience names to exclude]}, "countries": [ISO codes] , "age_min": number|null, "age_max": number|null, "gender": "all"|"male"|"female"|null, "goal": "purchases"|"add_to_cart"|"initiate_checkout"|"landing_page_views"|"link_clicks"|"reach"|"impressions"|null, "budget_amount": number|null, "pixel": string|null}],
 "ads": [{"name": string|null, "copy_from_ad": "name of an existing ad whose creative is reused"}], "unsupported": [things they asked for that this plan shape cannot hold: lead forms, app installs, engagement goals, manual placements, schedules, special ad categories]}
-Rules: ABO = the budget is on each ad set (budget_amount on every ad set); CBO = one campaign budget (campaign.budget_amount). "CPO" or "Advantage+ campaign budget" means CBO. Budgets are in the account currency, as plain numbers; a budget without "lifetime" is DAILY. "N ad sets" means N entries in adsets (copy the shared settings into each); "same budget for all" means the same amount on each. A named custom audience (or lookalike) goes in audience.names with kind "custom". Countries default to nothing (the code uses India).`;
+Rules: ABO = the budget is on each ad set (budget_amount on every ad set); CBO = one campaign budget (campaign.budget_amount). "CPO" or "Advantage+ campaign budget" means CBO. Budgets are in the account currency, as plain numbers; a budget without "lifetime" is DAILY. "N ad sets" means N entries in adsets (copy the shared settings into each); "same budget for all" means the same amount on each. A named custom audience (or lookalike) goes in audience.names with kind "custom". Countries default to nothing (the code uses India). The message may be dictated by voice: "ambience" / "ambiance" usually means campaign, "adsense" / "ad sense" means ad set; read it that way. "Paused" / "in paused state" is how the campaign is to be created (it always is), not a request to pause something. "Test" in a name is part of the name.`;
 
 /**
  * One turn of a launch conversation. -> null when the message is not about the launch (the caller answers it normally and the draft is dropped), or
