@@ -67,19 +67,21 @@ export async function runLaunchTurn({ message, draft, history, token, accountId,
   const current = draft?.plan ? cleanPlan(draft.plan) : cleanPlan({});
   const audiences = await fetchAudiences(env);
   const seenNames = new Set();
-  const table = audiences.filter((a) => { const k = a.name.trim().toLowerCase(); return seenNames.has(k) ? false : (seenNames.add(k), true); }).slice(0, 150).map((a) => `${a.name.slice(0, 80)} | ${TYPE_WORDS[a.subtype] || a.subtype} | ${sizeText(a)}`).join("\n");
+  const table = audiences.filter((a) => { const k = a.name.trim().toLowerCase(); return seenNames.has(k) ? false : (seenNames.add(k), true); }).slice(0, 120).map((a) => `${a.name.slice(0, 60)} | ${TYPE_WORDS[a.subtype] || a.subtype} | ${sizeText(a)}`).join("\n");
   let obj = null;
   try {
     const recent = (history || []).slice(-4).map((h) => `${h.role}: ${String(h.content).slice(0, h.role === "assistant" ? 1600 : 500)}`).join("\n");
     const r = await chatJson({
-      model: CHAT_MODEL.id, maxTokens: 1800, temperature: 0, signal, timeoutMs: 40000,
+      model: CHAT_MODEL.id, maxTokens: 1800, temperature: 0, signal, timeoutMs: 40000, fast: true,
       messages: [{ role: "system", content: SYSTEM }, { role: "user", content: `Today: ${today}. Account currency: ${currency}.\nACCOUNT AUDIENCES (name | type | size):\n${table || "(none found)"}\nRECENT MESSAGES:\n${recent || "(none)"}\nCURRENT PLAN: ${JSON.stringify(current)}\nSUMMARY JUST SHOWN: ${draft?.ask === "confirm" ? "yes" : "no"}\nNEW MESSAGE: ${message}` }],
     }, bill);
     obj = r.obj;
   } catch (e) { if (e?.name === "Cancelled") throw e; obj = null; }
   if (lookup) {
     // not in a launch conversation: only an answer about the audiences, everything else goes to the normal chat
-    if (obj?.talk !== "show") return null;
+    // the model did not answer (slow or unreadable): a plain list of the audiences is still better than "I cannot see audiences"
+    if (!obj) { const plain = showAudiences({ names: audiences.map((a) => a.name) }, audiences); return plain ? { text: `The assistant was slow, so here is the plain list (first 30):\n\n${plain}`, pending: null } : null; }
+    if (obj.talk !== "show") return null;
     const text = showAudiences(obj.show, audiences);
     return text ? { text, pending: null } : null;
   }
