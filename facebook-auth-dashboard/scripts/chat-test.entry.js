@@ -3,12 +3,16 @@
 import { runChecks } from "../lib/chat/checks";
 import fs from "fs";
 import { runScenarios } from "../lib/chat/testkit/scenarios";
+import { runLaunchTests } from "../lib/chat/testkit/launch";
 
 (async () => {
   let failed = 0;
   const checks = runChecks();
   console.log(`checks: ${checks.passed}/${checks.total}`);
   for (const f of checks.failures) { failed += 1; console.log(`  FAIL ${f.check}\n       ${String(f.problem).slice(0, 600)}`); }
+  const lt = await runLaunchTests();
+  console.log(`campaign launch: ${lt.passed}/${lt.total}`);
+  for (const f of lt.failures) { failed += 1; console.log(`  FAIL ${f.check}\n       ${String(f.problem).slice(0, 600)}`); }
   const only = process.env.SCENARIO || null;
   const sc = await runScenarios({ only });
   console.log(`conversations: ${sc.passed}/${sc.total} turns`);

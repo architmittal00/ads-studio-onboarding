@@ -85,6 +85,13 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Ask Sentinel can launch a campaign (2026-12-10)
+Say "launch a sales campaign with 3 ad sets on my custom audience, ABO, 500 a day each" in the chat. A model turns the words into a PLAN (`lib/chat/launchChat.js`); code does the rest (`lib/chat/launchPlan.js`): `cleanPlan` (only values the launcher accepts), `reviewPlan` (finds custom/lookalike audiences, pixel, interests and the ad to copy by NAME in the ad account; defaults; turns what is missing into questions, asked by code, never guessed), `describePlan` (the exact summary the person confirms), `executePlan` (the Launch tab's own payload builders in `lib/campaignLaunch.js`; campaign, then each ad set, then ads, ALL PAUSED, nothing activated or deleted; a failed ad set is reported and the others go on). Confirm = typed yes or the card's button; the plan is re-checked in Meta at that moment. The draft lives in the thread's `pending` (`intent: launch_campaign`); a message that is not about it drops the draft.
+- Supported: objectives Sales / Traffic / Awareness; ABO (budget on each ad set) or CBO (campaign budget, daily or lifetime); 1 to 10 ad sets; audiences = custom or lookalike by name (with exclusions), interests (Meta's top match is shown for correction), broad, Advantage+; countries, age, gender; goals purchases / add to cart / initiate checkout / landing page views / link clicks / reach / impressions (pixel found or asked); ads = the creative of an existing ad, copied into every ad set (or none: empty ad sets).
+- Not yet (the chat says so and points to the Launch tab): lead, engagement and app-install objectives, manual placements, schedules, special ad categories, bid caps, uploading new creatives (use Launch Ad / Bulk Launch Ads).
+- UI reuse: `POST /api/fb/launch-plan` ({op: "review" | "run", accountId, plan}) runs the same review/describe/execute, so a screen in the app can post a plan from a form with no chat code. Tests: `lib/chat/testkit/launch.js` (in `npm run test:chat`).
+- Not yet live-verified against Meta (the offline tests use a fake account); the first real launches may show Meta rejections for some goal/objective combinations: they come back per step in plain words.
+
 ### Text versions: remove any, up to 5, a "Versions per ad" setting, same in both flows (2026-12-10)
 - Every version tab has a cross (shared `VersionTabs`); Version 1 can be removed too (the next version moves into the ad's own boxes, `withoutVersion` in `lib/versions.ts`). The last version can't be removed.
 - Cap raised from 3 to 5 (`MAX_VERSIONS`, and the AI route's `versions` limit, now 1 to 5).

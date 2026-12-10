@@ -1,0 +1,257 @@
+import { graphGet, graphPost } from "../facebookGraph";
+import { buildGenericAdsetPayload, buildGenericCampaignPayload, toMinorUnits } from "../campaignLaunch";
+import { listAudiences } from "../audienceManager";
+import { searchDetailedTargeting } from "../metaInterestSearch";
+
+// Launching a campaign from the chat. The person describes it in words; a model turns the words into a PLAN (this file's shape), and everything after that is code:
+//  - cleanPlan: the model's plan reduced to values the launcher accepts (nothing is trusted as it came);
+//  - reviewPlan: names found in the ad account (custom audiences, pixel, the ad whose creative is reused), defaults applied, and what is still missing turned into questions;
+//  - describePlan: the exact thing that would be created, in words, for the person to confirm;
+//  - executePlan: the same payload builders the Launch tab uses (lib/campaignLaunch.js), everything created PAUSED, nothing activated, nothing deleted.
+// What is not supported yet is said so, never silently left out.
+
+export const MAX_ADSETS = 10;
+export const MAX_ADS = 5;
+const ID = /^\d{5,}$/;
+
+/** Objectives the chat can build, with the performance goals each allows (the first goal is the default). */
+export const OBJECTIVES = {
+  SALES: { meta: "OUTCOME_SALES", label: "Sales", goals: { purchases: { opt: "OFFSITE_CONVERSIONS", event: "PURCHASE", pixel: true, label: "purchases" }, add_to_cart: { opt: "OFFSITE_CONVERSIONS", event: "ADD_TO_CART", pixel: true, label: "add to cart" }, initiate_checkout: { opt: "OFFSITE_CONVERSIONS", event: "INITIATE_CHECKOUT", pixel: true, label: "initiate checkout" }, landing_page_views: { opt: "LANDING_PAGE_VIEWS", pixel: true, label: "landing page views" }, link_clicks: { opt: "LINK_CLICKS", label: "link clicks" } } },
+  TRAFFIC: { meta: "OUTCOME_TRAFFIC", label: "Traffic", goals: { landing_page_views: { opt: "LANDING_PAGE_VIEWS", pixel: true, label: "landing page views" }, link_clicks: { opt: "LINK_CLICKS", label: "link clicks" } } },
+  AWARENESS: { meta: "OUTCOME_AWARENESS", label: "Awareness", goals: { reach: { opt: "REACH", label: "reach" }, impressions: { opt: "IMPRESSIONS", label: "impressions" } } },
+};
+
+const str = (v, max) => (typeof v === "string" && v.trim() ? v.trim().replace(/\s+/g, " ").slice(0, max) : null);
+const num = (v, lo, hi) => { const n = Number(v); return Number.isFinite(n) && n >= lo && n <= hi ? n : null; };
+const list = (v, max, each = 120) => (Array.isArray(v) ? [...new Set(v.map((x) => str(typeof x === "string" ? x : x?.name, each)).filter(Boolean))].slice(0, max) : []);
+const pick = (v, allowed) => { const k = String(v || "").trim().toLowerCase().replace(/[\s-]+/g, "_"); return allowed.find((a) => a.toLowerCase() === k) || null; };
+
+/** The model's plan, reduced to what the launcher understands. Anything else is dropped. */
+export function cleanPlan(raw) {
+  const p = raw && typeof raw === "object" ? raw : {};
+  const c = p.campaign && typeof p.campaign === "object" ? p.campaign : {};
+  const objective = pick(c.objective, Object.keys(OBJECTIVES));
+  const mode = pick(c.budget_mode, ["ABO", "CBO"]);
+  const adsets = (Array.isArray(p.adsets) ? p.adsets : []).slice(0, MAX_ADSETS).map((a) => {
+    const x = a && typeof a === "object" ? a : {};
+    const au = x.audience && typeof x.audience === "object" ? x.audience : {};
+    const kind = pick(au.kind, ["custom", "interests", "broad", "advantage_plus"]);
+    const countries = (Array.isArray(x.countries) ? x.countries : []).map((k) => String(k || "").trim().toUpperCase()).filter((k) => /^[A-Z]{2}$/.test(k));
+    const ageMin = num(x.age_min, 13, 65); const ageMax = num(x.age_max, 13, 65);
+    return {
+      name: str(x.name, 120),
+      audience: { kind, names: list(au.names, 10), exclude: list(au.exclude, 10) },
+      countries: [...new Set(countries)].slice(0, 10),
+      age_min: ageMin, age_max: ageMax && (!ageMin || ageMax >= ageMin) ? ageMax : null,
+      gender: pick(x.gender, ["all", "male", "female"]),
+      goal: pick(x.goal, ["purchases", "add_to_cart", "initiate_checkout", "landing_page_views", "link_clicks", "reach", "impressions"]),
+      budget_amount: num(x.budget_amount, 1, 100000000),
+      pixel: str(x.pixel, 120),
+    };
+  });
+  const ads = (Array.isArray(p.ads) ? p.ads : []).slice(0, MAX_ADS).map((a) => ({ name: str(a?.name, 120), copy_from_ad: str(a?.copy_from_ad, 200) })).filter((a) => a.copy_from_ad);
+  return {
+    campaign: { name: str(c.name, 120), objective, budget_mode: mode, budget_period: pick(c.budget_period, ["DAILY", "LIFETIME"]), budget_amount: num(c.budget_amount, 1, 100000000) },
+    adsets, ads,
+    unsupported: list(p.unsupported, 6, 200),
+  };
+}
+
+const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** One item of `items` for a typed name: the exact name, else the only one that contains it (or is contained in it). { hit } or { options } (none or several). */
+export function findByName(items, typed) {
+  const k = norm(typed);
+  if (!k) return { options: [] };
+  const exact = items.filter((i) => norm(i.name) === k);
+  if (exact.length === 1) return { hit: exact[0] };
+  const near = exact.length ? exact : items.filter((i) => norm(i.name).includes(k) || (norm(i.name).length >= 4 && k.includes(norm(i.name))));
+  return near.length === 1 ? { hit: near[0] } : { options: near.slice(0, 5) };
+}
+
+const money = (currency, n) => { try { return new Intl.NumberFormat("en-IN", { style: "currency", currency: currency || "INR", maximumFractionDigits: 2 }).format(n); } catch { return `${n}`; } };
+const dateTag = (d = new Date()) => d.toISOString().slice(0, 10);
+
+/**
+ * Looks the plan up in the ad account and fills in the obvious. -> { plan (with ids and defaults), questions: [text], notes: [text], ready }
+ * `env` = { token, accountId, currency, cache } (cache keeps the account's audiences / pixels between turns of one request).
+ */
+export async function reviewPlan(rawPlan, env) {
+  const plan = cleanPlan(rawPlan);
+  const questions = []; const notes = [];
+  const c = plan.campaign;
+  const obj = c.objective ? OBJECTIVES[c.objective] : null;
+  if (!obj) questions.push("What is the goal of the campaign: **Sales**, **Traffic** or **Awareness**? (Leads, app installs and engagement campaigns are not available in the chat yet: use the Launch tab for those.)");
+  if (!c.budget_mode) questions.push("Where should the budget sit: on **each ad set** (ABO) or on the **campaign** (CBO)?");
+  if (c.budget_mode === "CBO") {
+    if (!c.budget_amount) questions.push("What is the campaign budget, and is it daily or lifetime? (for example ₹3,000 a day)");
+    else c.budget_period ||= "DAILY";
+  }
+  if (!plan.adsets.length) questions.push("How many ad sets should it have, and who should each one target? (for example: 3 ad sets, each a custom audience)");
+
+  const needAudiences = plan.adsets.some((a) => a.audience.kind === "custom" || a.audience.exclude.length);
+  const audiences = needAudiences ? await (env.cache.audiences ||= listAudiences(env.accountId, env.token).catch(() => [])) : [];
+  const needPixel = obj && plan.adsets.some((a) => (OBJECTIVES[c.objective].goals[a.goal || Object.keys(obj.goals)[0]] || {}).pixel);
+  const pixels = needPixel ? await (env.cache.pixels ||= graphGet(`/${env.accountId}/adspixels`, env.token, { fields: "id,name", limit: 100 }).then((r) => r.data || []).catch(() => [])) : [];
+
+  plan.adsets.forEach((a, i) => {
+    const n = i + 1; const who = plan.adsets.length > 1 ? `Ad set ${n}` : "The ad set";
+    a.countries = a.countries.length ? a.countries : ["IN"];
+    if (!a.name) a.name = null; // named below, once the audience is known
+    // audience
+    const au = a.audience;
+    if (!au.kind) questions.push(`${who}: who should it target? A **custom audience** (tell me which), **interests**, or **broad** (Advantage+)?`);
+    au.resolved = []; au.excluded = [];
+    if (au.kind === "custom") {
+      if (!au.names.length) questions.push(`${who}: which custom audience? ${audiences.length ? `Some in this account: ${audiences.slice(0, 6).map((x) => x.name).join(", ")}.` : ""}`);
+      for (const typed of au.names) {
+        const f = findByName(audiences, typed);
+        if (f.hit) au.resolved.push({ id: f.hit.id, name: f.hit.name });
+        else questions.push(`${who}: ${f.options.length ? `"${typed}" matches more than one audience (${f.options.map((x) => x.name).join(", ")}). Which one?` : `I could not find a custom audience called "${typed}" in this ad account. What is it called?`}`);
+      }
+    }
+    if (au.kind === "interests" && !au.names.length) questions.push(`${who}: which interests?`);
+    for (const typed of au.exclude) {
+      const f = findByName(audiences, typed);
+      if (f.hit) au.excluded.push({ id: f.hit.id, name: f.hit.name });
+      else questions.push(`${who}: I could not find an audience to exclude called "${typed}". What is it called?`);
+    }
+    // goal
+    const goalKey = a.goal || Object.keys(obj?.goals || {})[0] || null;
+    const goal = obj && goalKey ? obj.goals[goalKey] : null;
+    if (obj && a.goal && !goal) { notes.push(`${who}: "${a.goal.replace(/_/g, " ")}" is not a goal for a ${obj.label} campaign, so I used ${Object.values(obj.goals)[0].label}.`); a.goal = null; }
+    a.goal = obj ? (goal ? goalKey : Object.keys(obj.goals)[0]) : a.goal;
+    // pixel
+    const g = obj && a.goal ? obj.goals[a.goal] : null;
+    if (g?.pixel) {
+      if (a.pixel) {
+        const f = findByName(pixels, a.pixel);
+        if (f.hit) a.pixelId = f.hit.id; else questions.push(`${who}: I could not find a pixel called "${a.pixel}". ${pixels.length ? `This account has: ${pixels.map((x) => x.name).join(", ")}.` : ""}`);
+      } else if (pixels.length === 1) a.pixelId = pixels[0].id;
+      else if (pixels.length > 1) questions.push(`${who}: which pixel should it track conversions with? This account has: ${pixels.map((x) => x.name).join(", ")}.`);
+      else questions.push(`${who}: this goal needs a pixel and the account has none I can use. Pick a goal that does not need one (link clicks), or set a pixel up first.`);
+    }
+    // budget
+    if (c.budget_mode === "ABO" && !a.budget_amount) questions.push(`${who}: what daily budget? (for example ₹500 a day)`);
+  });
+  // "all the same" budget, asked once instead of once per ad set
+  if (c.budget_mode === "ABO") {
+    const missing = plan.adsets.filter((a) => !a.budget_amount);
+    if (missing.length > 1) {
+      for (let k = questions.length - 1; k >= 0; k--) if (/what daily budget\?/.test(questions[k])) questions.splice(k, 1);
+      questions.push("What daily budget for each ad set? (one amount for all of them, or one per ad set)");
+    }
+  }
+  // ads whose creative is reused
+  for (const ad of plan.ads) {
+    try {
+      const r = await graphGet(`/${env.accountId}/ads`, env.token, { fields: "id,name,creative{id}", filtering: JSON.stringify([{ field: "name", operator: "CONTAIN", value: ad.copy_from_ad }]), limit: 25 });
+      const f = findByName((r.data || []).filter((x) => x.creative?.id), ad.copy_from_ad);
+      if (f.hit) { ad.creativeId = f.hit.creative.id; ad.sourceName = f.hit.name; ad.sourceId = f.hit.id; ad.name ||= f.hit.name; }
+      else questions.push(f.options.length ? `"${ad.copy_from_ad}" matches more than one ad (${f.options.map((x) => x.name).join(", ")}). Which one should I copy?` : `I could not find an ad called "${ad.copy_from_ad}" to copy. What is it called? (or say "no ads" and add them later)`);
+    } catch { questions.push(`I could not look up the ad "${ad.copy_from_ad}" in Meta just now. Try again in a moment.`); }
+  }
+  // interests are looked up in Meta's own search; the top result is shown in the summary so the person can correct it
+  for (const a of plan.adsets) {
+    if (a.audience.kind !== "interests") continue;
+    a.audience.interests = [];
+    for (const typed of a.audience.names) {
+      try {
+        const found = await searchDetailedTargeting(env.token, env.accountId, typed, { limit: 5 });
+        const best = findByName(found, typed).hit || found[0];
+        if (best) a.audience.interests.push({ id: best.id, name: best.name, type: best.type || "interests" });
+        else questions.push(`I could not find an interest called "${typed}". Try another word for it.`);
+      } catch { questions.push(`I could not search Meta for "${typed}" just now. Try again in a moment.`); }
+    }
+  }
+  // names
+  if (obj) c.name ||= `${obj.label} - ${dateTag()}`;
+  plan.adsets.forEach((a, i) => {
+    const tag = a.audience.kind === "custom" ? a.audience.resolved.map((x) => x.name).join(" + ") : a.audience.kind === "interests" ? (a.audience.interests || []).map((x) => x.name).join(" + ") : a.audience.kind === "advantage_plus" ? "Advantage+" : a.audience.kind === "broad" ? "Broad" : "";
+    a.name ||= `${c.name || "Campaign"} - Ad set ${i + 1}${tag ? ` - ${tag}` : ""}`.slice(0, 120);
+  });
+  if (plan.unsupported.length) notes.push(`Not available in the chat yet, so left out: ${plan.unsupported.join("; ")}.`);
+  return { plan, questions, notes, ready: !questions.length && !!obj && plan.adsets.length > 0 };
+}
+
+const budgetText = (plan, currency) => {
+  const c = plan.campaign;
+  if (c.budget_mode === "CBO") return `${money(currency, c.budget_amount)} ${c.budget_period === "LIFETIME" ? "lifetime" : "a day"}, shared across the ad sets by Meta`;
+  const total = plan.adsets.reduce((s, a) => s + (a.budget_amount || 0), 0);
+  return `${money(currency, total)} a day in total, set on each ad set`;
+};
+
+/** The thing that would be created, in words. */
+export function describePlan(plan, currency) {
+  const c = plan.campaign; const obj = OBJECTIVES[c.objective];
+  const lines = [`**Campaign:** ${c.name}`, `- Goal: ${obj.label} · budget on ${c.budget_mode === "CBO" ? "the campaign (CBO)" : "each ad set (ABO)"} · ${budgetText(plan, currency)}`];
+  plan.adsets.forEach((a, i) => {
+    const au = a.audience;
+    const who = au.kind === "custom" ? `custom audience ${au.resolved.map((x) => x.name).join(" + ")}` : au.kind === "interests" ? `interests ${(au.interests || []).map((x) => x.name).join(", ")}` : au.kind === "advantage_plus" ? "Advantage+ audience" : "broad (no audience set)";
+    const ex = au.excluded.length ? `, excluding ${au.excluded.map((x) => x.name).join(" + ")}` : "";
+    const g = obj.goals[a.goal];
+    lines.push(`${i + 1}. **${a.name}** · ${who}${ex} · ${a.countries.join(", ")} · ages ${a.age_min || 18}–${a.age_max || 65}${a.gender && a.gender !== "all" ? ` · ${a.gender}` : ""} · optimised for ${g.label}${a.pixelId ? " (pixel set)" : ""}${c.budget_mode === "ABO" ? ` · ${money(currency, a.budget_amount)} a day` : ""}`);
+  });
+  lines.push(plan.ads.length ? `- Ads in every ad set: ${plan.ads.map((x) => `"${x.name}" (the creative of the existing ad "${x.sourceName}")`).join(", ")}` : "- No ads yet: the ad sets are created empty (add ads with Launch Ad or Bulk Launch Ads).");
+  lines.push("- Everything is created **paused**, so nothing spends until you turn it on.");
+  return lines.join("\n");
+}
+
+const fieldsFor = (plan, a, currency) => {
+  const au = a.audience; const obj = OBJECTIVES[plan.campaign.objective]; const g = obj.goals[a.goal];
+  return {
+    name: a.name, optimizationGoal: g.opt, pixelId: a.pixelId, customEventType: g.event,
+    countries: a.countries.map((k) => ({ key: k, type: "country" })), ageMin: a.age_min || 18, ageMax: a.age_max || 65, gender: a.gender || "all",
+    audienceType: au.kind === "custom" ? "custom_audience" : au.kind === "interests" ? "interest" : au.kind === "advantage_plus" ? "advantage_plus" : "broad",
+    customAudiences: au.resolved, interests: au.interests || [],
+    budgetStrategy: plan.campaign.budget_mode, budgetType: "DAILY", budgetAmountMinorUnits: plan.campaign.budget_mode === "ABO" ? toMinorUnits(a.budget_amount) : undefined,
+  };
+};
+
+/** The payloads that would be sent, in order (campaign, then each ad set; ads need the ids so they are made later). Pure: used to run and to test. */
+export function buildPayloads(plan, currency) {
+  const c = plan.campaign; const obj = OBJECTIVES[c.objective];
+  const campaign = buildGenericCampaignPayload({ name: c.name, objective: obj.meta, budgetStrategy: c.budget_mode, budgetType: c.budget_period || "DAILY", budgetAmountMinorUnits: c.budget_mode === "CBO" ? toMinorUnits(c.budget_amount) : undefined });
+  const adsets = plan.adsets.map((a) => {
+    const p = buildGenericAdsetPayload({ ...fieldsFor(plan, a, currency), campaignId: "{campaign}", bidStrategy: campaign.bid_strategy });
+    if (a.audience.excluded.length) p.targeting.excluded_custom_audiences = a.audience.excluded.map((x) => ({ id: x.id }));
+    // awareness goals take no destination
+    if (obj.meta === "OUTCOME_AWARENESS") delete p.destination_type;
+    return p;
+  });
+  return { campaign, adsets };
+}
+
+/** Creates the plan in Meta, everything paused. A step that fails is reported and does not stop the others; nothing is deleted or switched on. */
+export async function executePlan({ token, accountId, plan: rawPlan, currency }) {
+  const env = { token, accountId, currency, cache: {} };
+  const reviewed = await reviewPlan(rawPlan, env);
+  if (!reviewed.ready) return { ok: false, error: `This plan is not complete yet: ${reviewed.questions[0] || "something is missing"}`.replace(/\*\*/g, "") };
+  const { plan } = reviewed;
+  const { campaign, adsets } = buildPayloads(plan, currency);
+  const steps = [];
+  let campaignId;
+  try {
+    campaignId = (await graphPost(`/${accountId}/campaigns`, token, campaign)).id;
+    steps.push({ type: "campaign", name: campaign.name, success: true, id: campaignId });
+  } catch (err) {
+    return { ok: false, steps: [{ type: "campaign", name: campaign.name, success: false, error: err.message }], error: `Meta did not accept the campaign: ${err.message}. Nothing was created.` };
+  }
+  for (let i = 0; i < adsets.length; i++) {
+    const payload = { ...adsets[i], campaign_id: campaignId };
+    let adsetId = null;
+    try {
+      adsetId = (await graphPost(`/${accountId}/adsets`, token, payload)).id;
+      steps.push({ type: "adset", name: payload.name, success: true, id: adsetId });
+    } catch (err) { steps.push({ type: "adset", name: payload.name, success: false, error: err.message }); continue; }
+    for (const ad of plan.ads) {
+      try {
+        const made = await graphPost(`/${accountId}/ads`, token, { name: ad.name, adset_id: adsetId, creative: { creative_id: ad.creativeId }, status: "PAUSED" });
+        steps.push({ type: "ad", name: ad.name, success: true, id: made.id });
+      } catch (err) { steps.push({ type: "ad", name: ad.name, success: false, error: err.message }); }
+    }
+  }
+  const okSets = steps.filter((s) => s.type === "adset" && s.success).length;
+  const failed = steps.filter((s) => !s.success);
+  const done = `Created, paused: the campaign "${campaign.name}" with ${okSets} of ${adsets.length} ad set${adsets.length === 1 ? "" : "s"}${plan.ads.length ? ` and ${steps.filter((s) => s.type === "ad" && s.success).length} ad${steps.filter((s) => s.type === "ad" && s.success).length === 1 ? "" : "s"}` : ""}. Nothing is switched on: review it in Ads Manager, or tell me to turn it on.${failed.length ? `\n\nDid not go through:\n${failed.map((s) => `- ${s.type === "adset" ? "Ad set" : "Ad"} "${s.name}": ${s.error}`).join("\n")}` : ""}`;
+  return { ok: okSets > 0, steps, campaignId, done, error: okSets ? undefined : `The campaign was created (paused) but Meta did not accept any ad set: ${failed[0]?.error || "unknown error"}` };
+}

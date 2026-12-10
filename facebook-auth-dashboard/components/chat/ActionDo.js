@@ -3,7 +3,7 @@ import styles from "@/styles/Chat.module.css";
 
 // The "do it" button of an action card: preview the exact change, Confirm, then Done with Undo. Nothing changes in the account before Confirm.
 const LABEL = { campaign: "campaign", adset: "ad set", ad: "ad" };
-const cta = (d) => (d.kind === "pause" ? `Pause this ${LABEL[d.level]}` : d.kind === "resume" ? `Turn this ${LABEL[d.level]} back on` : `${d.pct > 0 ? "Raise" : "Cut"} budget ${d.pct > 0 ? "+" : ""}${d.pct}%`);
+const cta = (d) => (d.kind === "launch" ? "Review and create this campaign (paused)" : d.kind === "pause" ? `Pause this ${LABEL[d.level]}` : d.kind === "resume" ? `Turn this ${LABEL[d.level]} back on` : `${d.pct > 0 ? "Raise" : "Cut"} budget ${d.pct > 0 ? "+" : ""}${d.pct}%`);
 
 const history = new Map(); // account -> Promise of what was already done there
 const loadHistory = (accountId, force) => {
@@ -60,13 +60,13 @@ export default function ActionDo({ d, accountId, auto }) {
       {state === "preview" && pv && (
         <div className={styles.doPanel} role="group" aria-label="Confirm the change">
           <div className={styles.doTitle}>{pv.entity.name}</div>
-          <div className={styles.doText}>{pv.change.text}</div>
+          <div className={styles.doText} style={{ whiteSpace: "pre-line" }}>{pv.change.text}</div>
           {pv.change.fromText && <div className={styles.doDiff}><s>{pv.change.fromText}</s> → <b>{pv.change.toText}</b></div>}
           <div className={styles.doRow}>
             <button type="button" className={styles.doBtn} onClick={run}>Confirm</button>
             <button type="button" className={styles.actionBtn} onClick={() => setState("idle")}>Cancel</button>
           </div>
-          <div className={styles.doNote}>Changes this {LABEL[d.level]} in your Meta ad account now. You can undo it afterwards.</div>
+          <div className={styles.doNote}>{d.kind === "launch" ? "Creates this in your Meta ad account, paused. Nothing spends until you turn it on." : `Changes this ${LABEL[d.level]} in your Meta ad account now. You can undo it afterwards.`}</div>
         </div>
       )}
       {state === "running" && <span className={styles.doNote}>Working…</span>}
