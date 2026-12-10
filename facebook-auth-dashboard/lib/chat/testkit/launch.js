@@ -90,6 +90,17 @@ export async function runLaunchTests() {
       ok("no cancels", /Cancelled/.test(t3.text) && t3.pending === null);
     } finally { teardown(); }
   }
+  // "show me the audiences" in the middle of a draft: listed from the account, draft kept, nothing written
+  {
+    const writes = setup([{}]);
+    try {
+      const draft = { intent: "launch_campaign", ask: "details", plan: cleanPlan({ campaign: { objective: "SALES" } }) };
+      const t = await runLaunchTurn({ ...base, message: "can you share custom audience that is available to use in the account?", draft });
+      ok("lists the account's audiences and keeps the draft", /Buyers 180d/.test(t.text) && /Website visitors 30d/.test(t.text) && t.pending === draft && writes.length === 0, t.text);
+      const t2 = await runLaunchTurn({ ...base, message: "show audiences with buyers", draft });
+      ok("can narrow the list", /Buyers 180d/.test(t2.text) && !/Website visitors/.test(t2.text), t2.text);
+    } finally { teardown(); }
+  }
   // the payloads, without the model
   {
     const r = await (async () => { setup([{}]); try { return await reviewPlan({ campaign: { objective: "AWARENESS", budget_mode: "ABO" }, adsets: [{ audience: { kind: "advantage_plus" }, budget_amount: 100 }] }, { token: "t", accountId: "act_1", currency: "INR", cache: {} }); } finally { teardown(); } })();

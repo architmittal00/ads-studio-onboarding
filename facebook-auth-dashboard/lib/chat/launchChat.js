@@ -1,5 +1,6 @@
 import { chatJson } from "./llm";
 import { CHAT_MODEL } from "./models";
+import { listAudiences } from "../audienceManager";
 import { cleanPlan, describePlan, executePlan, reviewPlan } from "./launchPlan";
 
 // The chat side of launching a campaign: one conversation turn at a time, the plan kept in the thread's `pending` (so it survives between messages).
@@ -23,6 +24,21 @@ export const launchFromText = (m) => {
   return START.test(q) || (/\b(launch|create|set ?up|build|make)\b/i.test(q) && LAUNCH_WORDS.test(q));
 };
 
+/** "which custom audiences can I use?", "show audiences with purchasers": answered from the account, in the middle of setting a campaign up. */
+const LIST_AUDIENCES = /\b(share|show|list|see|give|tell|what|which|available|options?)\b[^?.!]*\b(custom )?audiences?\b/i;
+const KIND = { WEBSITE: "website visitors", ENGAGEMENT: "engagement", LOOKALIKE: "lookalike", CUSTOM: "customer list", IG_BUSINESS: "Instagram", CLAIM: "catalog" };
+async function audienceAnswer(message, { token, accountId }) {
+  const all = await listAudiences(accountId, token).catch(() => []);
+  if (!all.length) return "I could not read the custom audiences of this ad account just now. Try again in a moment, or tell me an audience name.";
+  const filter = (message.match(/\b(?:with|containing|named|called|like|matching|for)\s+["“']?([\w][\w .|%()+-]{1,40})["”']?\s*$/i) || [])[1];
+  const words = filter ? filter.toLowerCase().split(/\s+/).filter((w) => w.length > 2) : [];
+  const hits = (words.length ? all.filter((a) => words.every((w) => a.name.toLowerCase().includes(w))) : all);
+  const seen = new Set(); const uniq = hits.filter((a) => { const k = a.name.toLowerCase(); return seen.has(k) ? false : (seen.add(k), true); });
+  const shown = uniq.slice(0, 30);
+  const lines = shown.map((a) => `- ${a.name} (${KIND[a.subtype] || String(a.subtype || "audience").toLowerCase()})`);
+  return `${words.length ? `${uniq.length} audience${uniq.length === 1 ? "" : "s"} with "${filter}"` : `This ad account has ${uniq.length} custom audiences`}${uniq.length > shown.length ? `, here are the first ${shown.length}` : ""}:\n\n${lines.join("\n") || "- none"}\n\nTell me which one each ad set should use, or say "broad" / "Advantage+" for no custom audience. To narrow the list, ask for example "show audiences with purchasers".`;
+}
+
 const SYSTEM = `You turn a conversation into a plan for a Meta (Facebook / Instagram) ad campaign. Reply with ONLY JSON: {"talk": "plan" | "confirm" | "cancel" | "unrelated", "plan": {...}}.
 - "plan": the person describes or changes the campaign. Return the COMPLETE plan: keep everything from CURRENT PLAN unless the person changed it. Fill only what they said or clearly implied; leave the rest null (never invent names, audiences, budgets or goals).
 - "confirm": they agree to the summary that was just shown. "cancel": they drop it. "unrelated": the message is not about launching this campaign (a question about performance, another topic).
@@ -45,6 +61,8 @@ export async function runLaunchTurn({ message, draft, history, token, accountId,
       return { text: out.ok ? out.done : out.error, pending: null, memo: out.ok ? `created a paused campaign from the plan the person confirmed: ${out.campaignId}` : undefined };
     }
   }
+  // A question about what audiences exist is answered from the account, and the draft stays as it is.
+  if (draft && LIST_AUDIENCES.test(message) && !/\b(use|using|target|each|every|ad ?set)\b.*\b(budget|\d{3,})/i.test(message)) return { text: await audienceAnswer(message, { token, accountId }), pending: draft };
   const current = draft?.plan ? cleanPlan(draft.plan) : cleanPlan({});
   let obj = null;
   try {
