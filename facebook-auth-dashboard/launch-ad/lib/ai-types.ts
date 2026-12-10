@@ -19,7 +19,7 @@ export interface CopyRequest {
   offer: string;
   /** What is already written; the AI improves on it instead of ignoring it */
   draft: { message: string; headline: string; description: string };
-  /** How many different versions to write (1 to 3, default 1) */
+  /** How many different versions to write (1 to 5, default 1) */
   versions?: number;
 }
 

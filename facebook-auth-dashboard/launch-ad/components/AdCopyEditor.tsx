@@ -6,8 +6,10 @@ import { type CopyLang, type CopyResult, type CopyText, type TranslateLanguage, 
 import { apiPost, errorText } from '@/launch-ad/lib/client-api';
 import { CTAS } from '@/launch-ad/lib/constants';
 import type { FormState } from '@/launch-ad/lib/types';
+import { setDefaultVersions, useDefaultVersions, withoutVersion } from '@/launch-ad/lib/versions';
 import { useProxy } from '@/launch-ad/lib/video-proxy';
 import ImportCopy from './ImportCopy';
+import VersionTabs, { VersionsSetting } from './VersionTabs';
 import { Field, Segmented, TextInput } from './ui';
 
 type Ad = FormState['ad'];
@@ -41,7 +43,9 @@ export default function AdCopyEditor({ ad, setAd, accountId, pageName }: {
   const [writing, setWriting] = useState(false);
   const [translating, setTranslating] = useState<TranslateLanguage | null>(null);
   const [error, setError] = useState('');
-  const [wrote, setWrote] = useState<{ r: CopyResult; before: CopyText } | null>(null);
+  const [wrote, setWrote] = useState<{ r: CopyResult; before: CopyText; beforeExtras: CopyText[] } | null>(null);
+  const wanted = useDefaultVersions();
+  const [ver, setVer] = useState(0);
   const [importing, setImporting] = useState(false);
   const [imported, setImported] = useState<{ before: CopyText; name: string } | null>(null);
   // A language chosen before the English was confirmed as final: asks first, translates on "yes".
@@ -50,6 +54,10 @@ export default function AdCopyEditor({ ad, setAd, accountId, pageName }: {
 
   const lang = ad.copyLang;
   const regional = lang !== 'EN';
+  // More text versions (English only: a regional ad uses the language that is showing). Version 1 is the ad's own boxes.
+  const extras: CopyText[] = ad.extraTexts || [];
+  const v = regional ? 0 : Math.min(ver, extras.length);
+  const cur: CopyText = v === 0 ? textOf(ad) : extras[v - 1];
   // English lives in the fields while it is showing, and in the saved versions while another language is.
   const english: CopyText = lang === 'EN' ? textOf(ad) : ad.copyVersions.EN || EMPTY;
   const stale = regional && !!ad.copyFrom[lang as TranslateLanguage] && !same(ad.copyFrom[lang as TranslateLanguage], english);
@@ -59,6 +67,7 @@ export default function AdCopyEditor({ ad, setAd, accountId, pageName }: {
   const saved = () => ({ ...latest.current.copyVersions, [latest.current.copyLang]: textOf(latest.current) });
 
   const edit = (patch: Partial<CopyText>) => {
+    if (v > 0) { setAd({ extraTexts: extras.map((x, k) => (k === v - 1 ? { ...x, ...patch } : x)) }); return; }
     const next = { ...textOf(ad), ...patch };
     setAd({ ...patch, copyVersions: { ...ad.copyVersions, [lang]: next } });
   };
@@ -118,16 +127,20 @@ export default function AdCopyEditor({ ad, setAd, accountId, pageName }: {
   const write = async () => {
     setWriting(true); setError('');
     const before = textOf(ad);
+    const beforeExtras = extras;
     try {
       const r = await apiPost<CopyResult>('ai-copy', {
         accountId, kind: isVideo ? 'VIDEO' : 'IMAGE', imageHash: ad.imageHash, videoId: isVideo ? ad.videoId : '',
         proxy: copyReady ? proxy?.base64 : undefined,
         pageName, link: ad.link, cta: CTAS.find((c) => c.key === ad.cta)?.label || '', language: 'EN', offer,
-        draft: before,
+        draft: before, versions: wanted,
       });
-      const out: CopyText = { message: r.copy.primary_text, headline: r.copy.headline, description: r.copy.description };
-      setAd({ ...out, copyVersions: { ...latest.current.copyVersions, EN: out } });
-      setWrote({ r, before });
+      const all = r.copies?.length ? r.copies : [r.copy];
+      const asText = (o: (typeof all)[number]): CopyText => ({ message: o.primary_text, headline: o.headline, description: o.description });
+      const out = asText(all[0]);
+      setAd({ ...out, extraTexts: all.slice(1, wanted).map(asText), copyVersions: { ...latest.current.copyVersions, EN: out } });
+      setVer(0);
+      setWrote({ r, before, beforeExtras });
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -171,8 +184,9 @@ export default function AdCopyEditor({ ad, setAd, accountId, pageName }: {
         <>
           <div className="ai-actions" style={{ marginTop: 10 }}>
             <button type="button" className="btn-ghost" disabled={!ready || writing} onClick={write}>
-              {writing ? <><span className="spinner" />{isVideo ? 'Watching the video and writing…' : 'Looking at the image and writing…'}</> : <><Sparkles size={13} /> {filled(english) ? 'Write again with AI' : 'Write with AI'}</>}
+              {writing ? <><span className="spinner" />{isVideo ? 'Watching the video and writing…' : 'Looking at the image and writing…'}</> : <><Sparkles size={13} /> {filled(english) ? 'Write again with AI' : 'Write with AI'}{wanted > 1 ? ` (${wanted} versions)` : ''}</>}
             </button>
+            <VersionsSetting value={wanted} onChange={setDefaultVersions} />
             <button type="button" className="btn-link" onClick={() => setOfferOpen(!offerOpen)}>{offerOpen ? 'Hide offer' : 'Add an offer or details'}</button>
             {!ready && waiting ? <span className="hint" style={{ margin: 0 }}>{waiting}</span> : null}
             {writing && isVideo ? <span className="hint" style={{ margin: 0 }}>Longer videos can take up to a minute.</span> : null}
@@ -217,12 +231,27 @@ export default function AdCopyEditor({ ad, setAd, accountId, pageName }: {
       ) : null}
 
       <div style={{ marginTop: 12, opacity: busyTranslating ? 0.5 : 1 }}>
+        {!regional ? (
+          <div style={{ marginBottom: 10 }}>
+            <VersionTabs
+              count={extras.length + 1} active={v} disabled={busyTranslating}
+              onSelect={setVer}
+              onAdd={() => { setAd({ extraTexts: [...extras, { ...EMPTY }] }); setVer(extras.length + 1); }}
+              onRemove={(n) => {
+                const r = withoutVersion(textOf(ad), extras, n);
+                setAd({ ...r.first, extraTexts: r.extras, copyVersions: { ...ad.copyVersions, EN: r.first } });
+                setVer(0); setWrote(null);
+              }}
+              note={extras.some((x) => x.message.trim()) ? `${1 + extras.filter((x) => x.message.trim()).length} versions go to Meta, which tests them against each other.` : undefined}
+            />
+          </div>
+        ) : extras.some((x) => x.message.trim()) ? <div className="hint" style={{ marginBottom: 8 }}>The other English text versions aren’t used while a language is chosen. Go back to English to use them.</div> : null}
         <Field label="Primary text">
-          <textarea className="input" value={ad.message} onChange={(e) => edit({ message: e.target.value })} rows={3} disabled={busyTranslating} placeholder={regional ? '' : 'Tell people what your ad is about'} />
+          <textarea className="input" value={cur.message} onChange={(e) => edit({ message: e.target.value })} rows={3} disabled={busyTranslating} placeholder={regional ? '' : 'Tell people what your ad is about'} />
         </Field>
         <div className="row field">
-          <Field label="Headline"><TextInput value={ad.headline} onChange={(e) => edit({ headline: e.target.value })} disabled={busyTranslating} placeholder={regional ? '' : 'Write a short headline'} /></Field>
-          <Field label="Description"><TextInput value={ad.description} onChange={(e) => edit({ description: e.target.value })} disabled={busyTranslating} placeholder="Optional" /></Field>
+          <Field label="Headline"><TextInput value={cur.headline} onChange={(e) => edit({ headline: e.target.value })} disabled={busyTranslating} placeholder={regional ? '' : 'Write a short headline'} /></Field>
+          <Field label="Description"><TextInput value={cur.description} onChange={(e) => edit({ description: e.target.value })} disabled={busyTranslating} placeholder="Optional" /></Field>
         </div>
       </div>
 
@@ -237,7 +266,7 @@ export default function AdCopyEditor({ ad, setAd, accountId, pageName }: {
           {wrote.r.copy.warnings.map((w, k) => <div className="ai-warn" key={k}>{w}</div>)}
           <div className="ai-used">
             AI wrote this text.{' '}
-            <button type="button" className="btn-link" onClick={() => { setAd({ ...wrote.before, copyVersions: { ...latest.current.copyVersions, EN: wrote.before } }); setWrote(null); }}><Undo2 size={12} style={{ verticalAlign: '-2px' }} /> Undo</button>
+            <button type="button" className="btn-link" onClick={() => { setAd({ ...wrote.before, extraTexts: wrote.beforeExtras, copyVersions: { ...latest.current.copyVersions, EN: wrote.before } }); setWrote(null); }}><Undo2 size={12} style={{ verticalAlign: '-2px' }} /> Undo</button>
           </div>
           <div className="hint" style={{ marginTop: 6 }}>The creative and these details are sent to an AI service ({wrote.r.model}) to write the text. AI can get facts wrong: check every claim before you launch.</div>
         </>

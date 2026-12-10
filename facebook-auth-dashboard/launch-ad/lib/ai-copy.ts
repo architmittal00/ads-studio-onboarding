@@ -248,7 +248,7 @@ async function ask(content: any[], ms: number, versions = 1): Promise<string> {
         model: model(),
         messages: [{ role: 'system', content: system(versions) }, { role: 'user', content }],
         temperature: 0.8,
-        max_tokens: versions > 1 ? 3000 : 2000,
+        max_tokens: versions > 3 ? 4500 : versions > 1 ? 3000 : 2000,
         response_format: { type: 'json_object' },
         // Plain copywriting doesn't need the model's long thinking mode: it only adds wait.
         reasoning: { enabled: false },
@@ -332,7 +332,7 @@ export async function generateCopy(req: CopyRequest, token: string): Promise<Cop
   };
   const [page, image] = await Promise.all([pageContext(input.link), imageUrl()]);
   const offerGiven = !!input.offer.trim();
-  const versions = Math.min(3, Math.max(1, Math.floor(Number(req.versions) || 1)));
+  const versions = Math.min(5, Math.max(1, Math.floor(Number(req.versions) || 1)));
   const finish = (text: string, saw: CopyResult['saw'], via?: CopyResult['via'], note?: string): CopyResult => {
     try { const copies = parseCopies(text, offerGiven); return { copy: copies[0], ...(versions > 1 ? { copies } : {}), saw, via, note, model: model() }; }
     catch { throw new GraphError({ message: 'The AI’s answer couldn’t be read. Try again.' }, 502); }

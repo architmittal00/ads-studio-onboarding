@@ -3,7 +3,9 @@ import { Check, ChevronLeft, Copy as CopyIcon, Eye, Globe, Image as ImageIcon, M
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAiStatus } from '@/launch-ad/lib/ai-client';
 import { COPY_LIMITS } from '@/launch-ad/lib/ai-types';
-import { type BulkAd, type Copy, type Version, EMPTY_COPY, MAX_VERSIONS, adNeeds, adReady, addExtra, validUrl, addFiles, clearDraft, launchAds, loadDraft, patchAd, patchDraft, lastSite, rememberSite, removeAds, removeLaunched, removeExtra, removeSlot, setCopy, setExtra, addSizes, uploadItem, useDraft, writeAdCopy } from '@/launch-ad/lib/bulk-store';
+import { type BulkAd, type Copy, type Version, EMPTY_COPY, adNeeds, adReady, addExtra, validUrl, addFiles, clearDraft, launchAds, loadDraft, patchAd, patchDraft, lastSite, rememberSite, removeAds, removeLaunched, removeVersion, removeSlot, setCopy, setExtra, addSizes, uploadItem, useDraft, writeAdCopy } from '@/launch-ad/lib/bulk-store';
+import { setDefaultVersions, useDefaultVersions } from '@/launch-ad/lib/versions';
+import VersionTabs, { VersionsSetting } from './VersionTabs';
 import { apiGet, errorText } from '@/launch-ad/lib/client-api';
 import { SLOT_HINT, SLOT_NAME, slotOf, type Slot } from '@/launch-ad/lib/sizes';
 import { CTAS } from '@/launch-ad/lib/constants';
@@ -227,7 +229,7 @@ export default function BulkLaunchApp() {
     setAll(EMPTY_COPY); setAllOpen(false);
   };
 
-  // The AI writes three versions of every ad's text as soon as its file is ready, unless switched off. It only does this once per
+  // The AI writes the chosen number of versions (default 3) of every ad's text as soon as its file is ready, unless switched off. It only does this once per
   // ad and only for an ad with no text yet, so it never overwrites what a person wrote.
   const [autoAi, setAutoAi] = useState(true);
   useEffect(() => { try { if (localStorage.getItem(AUTO_AI_KEY) === 'off') setAutoAi(false); } catch { /* optional */ } }, []);
@@ -273,6 +275,7 @@ export default function BulkLaunchApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new set of notes is the trigger
   }, [notes]);
   const [ver, setVer] = useState<Record<string, number>>({});
+  const defVers = useDefaultVersions();
 
   return (
     <div className="content wide">
@@ -319,8 +322,9 @@ export default function BulkLaunchApp() {
                   <button type="button" className="btn-ghost sm" disabled={busy} onClick={() => setAskSite({ ids: ads.filter((a) => a.launch !== 'done').map((a) => a.id), upload: false })}><Globe size={13} /> Website for all</button>
                   {aiOn ? <button type="button" className="btn-ghost sm" onClick={() => setOfferOpen(!offerOpen)}><Sparkles size={13} /> Offer for the AI</button> : null}
                   <button type="button" className="btn-ghost sm" aria-expanded={allOpen} onClick={() => setAllOpen(!allOpen)}><CopyIcon size={13} /> Fill the same details in every ad</button>
-                  {aiOn ? <button type="button" className="btn-ghost sm" disabled={!ads.some((a) => a.main.phase === 'ready') || ads.some((a) => a.aiBusy)} onClick={writeAll}><Sparkles size={13} /> Write 3 versions with AI for all</button> : null}
-                  {aiOn ? <label className="bulk-auto-ai" title="Write three versions of each ad's text as soon as its file is ready"><input type="checkbox" checked={autoAi} onChange={(e) => changeAutoAi(e.target.checked)} /> Write text with AI automatically</label> : null}
+                  {aiOn ? <button type="button" className="btn-ghost sm" disabled={!ads.some((a) => a.main.phase === 'ready') || ads.some((a) => a.aiBusy)} onClick={writeAll}><Sparkles size={13} /> {defVers === 1 ? 'Write with AI for all' : `Write ${defVers} versions with AI for all`}</button> : null}
+                  {aiOn ? <label className="bulk-auto-ai" title={`Write ${defVers === 1 ? 'the text' : `${defVers} versions`} of each ad as soon as its file is ready`}><input type="checkbox" checked={autoAi} onChange={(e) => changeAutoAi(e.target.checked)} /> Write text with AI automatically</label> : null}
+                  <VersionsSetting value={defVers} onChange={setDefaultVersions} />
                   <button type="button" className="btn-ghost sm" disabled={busy} onClick={() => { if (confirmClear()) clearDraft(accountId); }}><X size={13} /> Clear all</button>
                 </span>
               </div>
@@ -388,15 +392,14 @@ export default function BulkLaunchApp() {
                         </div>
                         {editable ? (
                           <>
-                            <div className="bulk-versions" role="tablist" aria-label="Text versions">
-                              {[0, ...a.extras.map((_, k) => k + 1)].map((n) => (
-                                <button key={n} type="button" role="tab" aria-selected={v === n} className={v === n ? 'on' : ''} onClick={() => setVer({ ...ver, [a.id]: n })}>Version {n + 1}</button>
-                              ))}
-                              {a.extras.length + 1 < MAX_VERSIONS ? <button type="button" className="add" disabled={locked} onClick={() => { addExtra(accountId, a.id); setVer({ ...ver, [a.id]: a.extras.length + 1 }); }}>+ Add version</button> : null}
-                              {v > 0 ? <button type="button" className="btn-link" disabled={locked} onClick={() => { removeExtra(accountId, a.id, v - 1); setVer({ ...ver, [a.id]: 0 }); }}>Remove this version</button> : null}
-                              {a.extras.some((x) => x.message.trim()) ? <span className="hint bulk-ver-note">{1 + a.extras.filter((x) => x.message.trim()).length} versions go to Meta, which tests them against each other.</span> : null}
-                            </div>
-                            {a.aiBusy ? <div className="bulk-ai-row"><span className="spinner" /> <b>The AI is writing 3 versions…</b> <span>You can type here; your words are kept.</span></div> : null}
+                            <VersionTabs
+                              count={a.extras.length + 1} active={v} disabled={locked}
+                              onSelect={(n) => setVer({ ...ver, [a.id]: n })}
+                              onAdd={() => { addExtra(accountId, a.id); setVer({ ...ver, [a.id]: a.extras.length + 1 }); }}
+                              onRemove={(n) => { removeVersion(accountId, a.id, n); setVer({ ...ver, [a.id]: 0 }); }}
+                              note={a.extras.some((x) => x.message.trim()) ? `${1 + a.extras.filter((x) => x.message.trim()).length} versions go to Meta, which tests them against each other.` : undefined}
+                            />
+                            {a.aiBusy ? <div className="bulk-ai-row"><span className="spinner" /> <b>The AI is writing {defVers === 1 ? 'the text' : `${defVers} versions`}…</b> <span>You can type here; your words are kept.</span></div> : null}
                             <textarea className="input" rows={2} disabled={locked} value={t.message} onChange={(e) => setText({ message: e.target.value })} placeholder="Primary text" aria-label="Primary text" />
                             <div className="row bulk-two">
                               <TextInput value={t.headline} disabled={locked} onChange={(e) => setText({ headline: e.target.value })} placeholder="Headline" aria-label="Headline" />
@@ -408,7 +411,7 @@ export default function BulkLaunchApp() {
                             </div>
                             <div className="bulk-actions">
                               <button type="button" className="btn-ghost sm" onClick={() => setPreview(a.id)}><Eye size={13} /> Preview</button>
-                              {aiOn ? <button type="button" className="btn-ghost sm" disabled={locked || a.main.phase !== 'ready' || a.aiBusy} onClick={() => void writeWithAi(a)}>{a.aiBusy ? <><span className="spinner" /> Writing 3 versions…</> : <><Sparkles size={13} /> Write 3 versions with AI</>}</button> : null}
+                              {aiOn ? <button type="button" className="btn-ghost sm" disabled={locked || a.main.phase !== 'ready' || a.aiBusy} onClick={() => void writeWithAi(a)}>{a.aiBusy ? <><span className="spinner" /> {defVers === 1 ? 'Writing…' : `Writing ${defVers} versions…`}</> : <><Sparkles size={13} /> {defVers === 1 ? 'Write with AI' : `Write ${defVers} versions with AI`}</>}</button> : null}
                               <button type="button" className="btn-ghost sm" disabled={locked} onClick={() => { storyFor.current = a.id; storyInput.current?.click(); }} title="Add other sizes of this ad. Each file goes to the placement that fits its shape."><Smartphone size={13} /> Add sizes</button>
                               {needs.length && a.launch === 'idle' ? <span className="bulk-needs">Needs {needs.join(', ')}</span> : null}
                             </div>
