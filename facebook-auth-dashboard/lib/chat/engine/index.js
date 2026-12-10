@@ -10,6 +10,7 @@ import { parseReport } from "../report";
 import { SPECS, specFor } from "../skillspec";
 import { pickCandidate, quoteKnownNames, resolveEntity } from "../catalog";
 import { cleanDo, executeAction, proposeFromChat, resolveActions } from "../actions";
+import { launchFromText, runLaunchTurn } from "../launchChat";
 import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
@@ -85,7 +86,8 @@ const metaIsOn = (u) => u.intent === "explain_previous";
 export async function runChatTurn(params) {
   const { token, accountId, email, threadId, accountFacts = [], history = [], pending: pendingIn = null, lastEntities = null, lastFrame = null, lastProvenance = null, lastMemory = null, message: rawMessage, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
   // A pending "which one did you mean?" is answered only by a REPLY ("2", "the second", part of a name), never by a new full question: that question is simply asked, and the old clarification is dropped.
-  const pending = pendingIn?.ask === "which_entity" && newQuestionNotReply(rawMessage) ? null : pendingIn;
+  const launchDraft = pendingIn?.intent === "launch_campaign" ? pendingIn : null; // a campaign being set up in this conversation
+  const pending = launchDraft ? null : pendingIn?.ask === "which_entity" && newQuestionNotReply(rawMessage) ? null : pendingIn;
   // "Show the numbers behind this" after a short answer: the same question again, at full size.
   const detail = DETAIL_Q.test(String(rawMessage || "")) && lastProvenance?.size && lastProvenance.size !== "full" && lastProvenance.question ? lastProvenance : null;
   // "ok what was my spend yesterday?": a filler word in front is not part of the question
@@ -101,6 +103,17 @@ export async function runChatTurn(params) {
   const userText = [...history.filter((h) => h.role === "user").map((h) => h.content), message].join("\n");
   const ctx = { userText, allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], seen: "", bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
   const reply = (text, extra = {}) => ({ answer: text, blocks: [{ type: "markdown", text }], followups: [], trace: [], ms: Date.now() - started, account: meta.name, ...extra });
+
+  // "launch a campaign with 3 ad sets on custom audiences": built step by step, confirmed once, created paused (lib/chat/launchChat.js). A message that is not about it drops the draft.
+  if (launchDraft || launchFromText(message)) {
+    onStatus("Setting up the campaign…");
+    const out = await runLaunchTurn({ message, draft: launchDraft, history, token, accountId, currency: meta.currency, today, signal, bill: (json) => bill(usage, json, CHAT_MODEL) });
+    stopCheck();
+    if (out) {
+      const blocks = [{ type: "markdown", text: out.text }, ...(out.item ? [{ type: "actions", items: [out.item] }] : [])];
+      return { ...reply(out.text, { intent: "launch_campaign", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}) }), blocks };
+    }
+  }
 
   onStatus("Understanding your question…");
   const tail = history.slice(-4).map((h) => `${h.role}: ${h.content.slice(0, 300)}`).join("\n");

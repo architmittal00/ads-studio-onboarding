@@ -3,6 +3,7 @@ import { authOptions } from "../auth/[...nextauth]";
 import { chatConfigured, getChatAction, listChatActions, logChatAction, markChatActionUndone } from "@/lib/chat/chatDb";
 import { cleanDo, executeAction, previewAction, undoAction } from "@/lib/chat/actions";
 import { accountMeta } from "@/lib/chat/tools";
+import { describePlan, executePlan, reviewPlan } from "@/lib/chat/launchPlan";
 
 // Actions from the chat. The browser sends WHAT to do (kind, level, entity id, percent); the server checks the item belongs to the ad account,
 // recomputes the change from Meta's current values, and only then writes.
@@ -40,6 +41,16 @@ export default async function handler(req, res) {
       return res.status(200).json(out);
     }
     if (!/^act_\d+$/.test(String(accountId || ""))) return res.status(400).json({ ok: false, error: "Pick an ad account first" });
+    // Launching a campaign from a confirmed plan (lib/chat/launchPlan.js): the plan is checked and looked up in Meta again here, never trusted from the browser.
+    if (req.body?.do?.kind === "launch") {
+      const { currency } = await accountMeta(accountId, token);
+      if (op === "preview") {
+        const r = await reviewPlan(req.body.do.plan, { token, accountId, currency, cache: {} });
+        return res.status(200).json(r.ready ? { ok: true, entity: { name: r.plan.campaign.name }, change: { text: describePlan(r.plan, currency).replace(/\*\*/g, "") } } : { ok: false, error: r.questions[0]?.replace(/\*\*/g, "") || "This plan is not complete yet." });
+      }
+      if (op === "run") return res.status(200).json(await executePlan({ token, accountId, plan: req.body.do.plan, currency }));
+      return res.status(400).json({ ok: false, error: "Unknown operation" });
+    }
     const spec = cleanDo(req.body?.do);
     if (!spec) return res.status(400).json({ ok: false, error: "This action cannot be run" });
     const { currency } = await accountMeta(accountId, token);
