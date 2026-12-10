@@ -1,4 +1,5 @@
 'use client';
+import { MAX_VERSIONS, getDefaultVersions, withoutVersion } from './versions';
 import { useSyncExternalStore } from 'react';
 import type { CopyResult } from './ai-types';
 import { apiGet, apiPost, errorText } from './client-api';
@@ -17,7 +18,7 @@ export type Copy = { message: string; headline: string; description: string; lin
 export const EMPTY_COPY: Copy = { message: '', headline: '', description: '', link: '', cta: '' };
 /** An extra text version: the same ad, a different way of saying it. Sent to Meta together with the first (`copy`). */
 export type Version = { message: string; headline: string; description: string };
-export const MAX_VERSIONS = 3;
+export { MAX_VERSIONS };
 
 export interface Item {
   id: string;
@@ -47,7 +48,7 @@ export interface BulkAd {
   /** An optional 16:9 version for the right column and search */
   wide?: Item | null;
   copy: Copy;
-  /** Text versions 2 and 3 (the website and button are shared with the first) */
+  /** Text versions 2 and up (the website and button are shared with the first) */
   extras: Version[];
   aiBusy: boolean;
   /** The AI has been asked for this ad's text (automatically, once, so it never overwrites what a person writes later) */
@@ -96,7 +97,11 @@ export const patchAd = (acct: string, adId: string, p: Partial<BulkAd>) => mapAd
 export const setCopy = (acct: string, adId: string, p: Partial<Copy>) => mapAd(acct, adId, (a) => ({ ...a, copy: { ...a.copy, ...p } }));
 export const setExtra = (acct: string, adId: string, i: number, p: Partial<Version>) => mapAd(acct, adId, (a) => ({ ...a, extras: a.extras.map((x, k) => (k === i ? { ...x, ...p } : x)) }));
 export const addExtra = (acct: string, adId: string) => mapAd(acct, adId, (a) => (a.extras.length + 1 >= MAX_VERSIONS ? a : { ...a, extras: [...a.extras, { message: '', headline: '', description: '' }] }));
-export const removeExtra = (acct: string, adId: string, i: number) => mapAd(acct, adId, (a) => ({ ...a, extras: a.extras.filter((_, k) => k !== i) }));
+/** Removes text version `n` (0 is the first one, in the ad's own boxes: the next version takes its place). The last version stays. */
+export const removeVersion = (acct: string, adId: string, n: number) => mapAd(acct, adId, (a) => {
+  const r = withoutVersion(a.copy, a.extras, n);
+  return { ...a, copy: { ...a.copy, ...r.first }, extras: r.extras };
+});
 export const patchDraft = (acct: string, p: Partial<Draft>) => update(acct, (d) => ({ ...d, ...p }));
 function patchItem(acct: string, itemId: string, p: Partial<Item>) {
   update(acct, (d) => ({ ...d, ads: d.ads.map((a) => (a.main.id === itemId ? { ...a, main: { ...a.main, ...p } } : a.story?.id === itemId ? { ...a, story: { ...a.story, ...p } } : a.wide?.id === itemId ? { ...a, wide: { ...a.wide, ...p } } : a)) }));
@@ -301,8 +306,8 @@ async function aiSlot<T>(fn: () => Promise<T>): Promise<T> {
 
 export interface AiContext { brand: string; offer: string }
 
-/** Asks the AI for three different versions of an ad's text from its image or video. The first goes in the ad's own boxes, the others become versions 2 and 3. */
-export async function writeAdCopy(acct: string, adId: string, ctx: AiContext) {
+/** Asks the AI for different versions of an ad's text from its image or video (as many as the person set, 1 to 5). The first goes in the ad's own boxes, the others become versions 2 and up. */
+export async function writeAdCopy(acct: string, adId: string, ctx: AiContext, count = getDefaultVersions()) {
   const a = state.drafts[acct]?.ads.find((x) => x.id === adId);
   const m = a?.main.media;
   if (!a || !m || a.aiBusy) return;
@@ -311,7 +316,7 @@ export async function writeAdCopy(acct: string, adId: string, ctx: AiContext) {
   const asked = { message: a.copy.message, headline: a.copy.headline, description: a.copy.description };
   try {
     const r = await aiSlot(() => apiPost<CopyResult>('ai-copy', {
-      accountId: acct, kind: m.videoId ? 'VIDEO' : 'IMAGE', imageHash: m.imageHash, videoId: m.videoId, versions: MAX_VERSIONS,
+      accountId: acct, kind: m.videoId ? 'VIDEO' : 'IMAGE', imageHash: m.imageHash, videoId: m.videoId, versions: count,
       pageName: ctx.brand, link: a.copy.link.trim(), cta: CTAS.find((c) => c.key === a.copy.cta)?.label || '', language: 'EN', offer: ctx.offer,
       draft: { message: a.copy.message, headline: a.copy.headline, description: a.copy.description },
     }));
@@ -322,12 +327,12 @@ export async function writeAdCopy(acct: string, adId: string, ctx: AiContext) {
       const typed = x.copy.message !== asked.message || x.copy.headline !== asked.headline || x.copy.description !== asked.description;
       if (typed) {
         // The person typed while the AI was writing: their text is version 1 and stays as it is; the AI's versions come after it.
-        return { ...x, extras: all.slice(0, MAX_VERSIONS - 1).map(toVersion), aiBusy: false, aiNote: `You typed while the AI was writing, so your text stays as Version 1 and the AI's versions were added after it. ${warn}`.trim() };
+        return { ...x, extras: all.slice(0, count - 1).map(toVersion), aiBusy: false, aiNote: `You typed while the AI was writing, so your text stays as Version 1 and the AI's versions were added after it. ${warn}`.trim() };
       }
       return {
         ...x,
         copy: { ...x.copy, message: all[0].primary_text, headline: all[0].headline, description: all[0].description },
-        extras: all.slice(1, MAX_VERSIONS).map(toVersion),
+        extras: all.slice(1, count).map(toVersion),
         aiBusy: false,
         aiNote: warn,
       };

@@ -85,6 +85,13 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Text versions: remove any, up to 5, a "Versions per ad" setting, same in both flows (2026-12-10)
+- Every version tab has a cross (shared `VersionTabs`); Version 1 can be removed too (the next version moves into the ad's own boxes, `withoutVersion` in `lib/versions.ts`). The last version can't be removed.
+- Cap raised from 3 to 5 (`MAX_VERSIONS`, and the AI route's `versions` limit, now 1 to 5).
+- Setting: "Versions per ad" (1 to 5, default 3 as before), stored per browser in localStorage (`fb-dashboard:launch-versions`), not per account. It sets how many versions the AI writes, including the automatic write in Bulk Launch. Control sits in the Bulk Launch header and next to "Write with AI" in the single-ad flow.
+- Single-ad flow now has text versions too (it had none, only languages): the same tabs in `AdCopyEditor`, English only. `launch.ts` `textVersions` ignores extra versions when the ad's text language isn't English.
+- Bulk vs single audit: both already launch through the same server `launch()` (mode AD_ONLY, `createStandardCreative`, same creative builders), so creatives and tracking can't drift. Still different: Bulk has no language tabs / translation, no "Import from another ad", no URL-parameter editing (it uses the same default UTM tags); the single flow has no 16:9 "wide" size slot; for videos the single flow sends a low-resolution copy to the AI (Bulk lets the server fetch the video from Meta, up to 5 minutes).
+
 ### Images up to 30 MB, single and bulk (2026-12-10)
 The old 3 MB image cap came from this app's server (Vercel takes request bodies up to 4.5 MB), not from Meta (about 30 MB). Images over ~3.3 MB now go like videos do: the browser sends them to temporary storage (`/api/launch-ad/media-token`, which now also allows JPG/PNG), then the new `upload-image-from-url` action fetches the file, posts it to the ad account's `adimages`, and deletes the temporary copy. Full quality is kept. Without `BLOB_READ_WRITE_TOKEN`, or if that route fails, an over-limit image is shrunk to fit (the earlier Bulk Launch behaviour). The single-ad page now uses `uploadMedia` from `media-upload.ts` for images too. Limit shown to people: 30 MB. Not yet live-tested with a real >4.5 MB image.
 

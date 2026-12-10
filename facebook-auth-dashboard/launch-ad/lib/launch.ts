@@ -241,7 +241,9 @@ export const hasPlacementMedia = (ad: FormState['ad']): boolean => hasStoryMedia
  */
 /** The text versions of an ad: the main one first, then the extra ones that have a primary text. */
 export function textVersions(ad: FormState['ad']): { message: string; headline: string; description: string }[] {
-  const all = [{ message: ad.message, headline: ad.headline, description: ad.description }, ...(ad.extraTexts || []).filter((t) => t.message.trim())];
+  // Extra versions are English; an ad whose text is in another language uses that language's single text.
+  const extra = !ad.copyLang || ad.copyLang === 'EN' ? (ad.extraTexts || []).filter((t) => t.message.trim()) : [];
+  const all = [{ message: ad.message, headline: ad.headline, description: ad.description }, ...extra];
   return all.filter((t, i) => all.findIndex((x) => x.message.trim() === t.message.trim()) === i);
 }
 export const hasVariants = (ad: FormState['ad']) => ad.kind === 'UPLOAD' && textVersions(ad).length > 1;

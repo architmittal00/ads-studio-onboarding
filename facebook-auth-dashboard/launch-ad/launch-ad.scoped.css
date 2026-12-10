@@ -771,6 +771,14 @@
 .la-root .bulk-versions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .la-root .bulk-versions button:not(.btn-link) { border: 1px solid var(--la-card-line); background: var(--la-card); color: var(--la-muted); border-radius: 999px; padding: 3px 11px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .la-root .bulk-versions button.on { background: var(--la-coral); border-color: var(--la-coral); color: #fff; }
+.la-root .bulk-versions .ver-tab { display: inline-flex; align-items: stretch; }
+.la-root .bulk-versions .ver-tab > button[role=tab] { border-radius: 999px 0 0 999px; }
+.la-root .bulk-versions .ver-tab:not(:has(.ver-x)) > button[role=tab] { border-radius: 999px; }
+.la-root .bulk-versions .ver-tab > .ver-x { border-radius: 0 999px 999px 0; border-left: 0; padding: 3px 7px; display: inline-flex; align-items: center; }
+.la-root .bulk-versions .ver-tab.on > .ver-x { background: var(--la-coral); border-color: var(--la-coral); color: #fff; }
+.la-root .bulk-versions .ver-tab > .ver-x:hover:not(:disabled) { color: var(--la-ink); }
+.la-root .ver-setting { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--la-ink); }
+.la-root .ver-setting select { border: 1px solid var(--la-card-line); background: var(--la-card); color: var(--la-ink); border-radius: 8px; padding: 2px 6px; font: inherit; font-size: 12.5px; }
 .la-root .bulk-versions button.add { border-style: dashed; }
 .la-root .bulk-ver-note { margin: 0 0 0 4px; }
 .la-root .bulk-auto-ai { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--la-ink); cursor: pointer; }
