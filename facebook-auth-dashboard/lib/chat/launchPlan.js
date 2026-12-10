@@ -1,6 +1,5 @@
-import { graphGet, graphPost } from "../facebookGraph";
+import { graphGet, graphGetAllPages, graphPost } from "../facebookGraph";
 import { buildGenericAdsetPayload, buildGenericCampaignPayload, toMinorUnits } from "../campaignLaunch";
-import { listAudiences } from "../audienceManager";
 import { searchDetailedTargeting } from "../metaInterestSearch";
 
 // Launching a campaign from the chat. The person describes it in words; a model turns the words into a PLAN (this file's shape), and everything after that is code:
@@ -57,6 +56,20 @@ export function cleanPlan(raw) {
   };
 }
 
+/** The ad account's custom audiences (customer lists, website, engagement, lookalikes) with Meta's size range. Cached for one request in env.cache. */
+export function fetchAudiences(env) {
+  return (env.cache.audiences ||= graphGetAllPages(`/${env.accountId}/customaudiences`, env.token, { fields: "id,name,subtype,approximate_count_lower_bound,approximate_count_upper_bound", limit: 200 }).then((r) => r.data || []).catch(() => []));
+}
+const compact = (n) => (n >= 1e6 ? `${Math.round(n / 1e5) / 10}M` : n >= 1e3 ? `${Math.round(n / 100) / 10}K` : String(n));
+/** Meta's size range in words. Meta reports "1000" for anything at or under 1,000 and -1 when it has no estimate. */
+export function sizeText(a) {
+  const lo = Number(a.approximate_count_lower_bound); const hi = Number(a.approximate_count_upper_bound);
+  if (!(hi > 0) && !(lo > 0)) return "no size estimate yet";
+  if (hi <= 1000) return "1,000 or fewer (too small to deliver, or still filling)";
+  return lo > 0 && lo !== hi ? `${compact(lo)} to ${compact(hi)} people` : `about ${compact(hi)} people`;
+}
+export const TYPE_WORDS = { WEBSITE: "website visitors", ENGAGEMENT: "engagement", LOOKALIKE: "lookalike", CUSTOM: "customer list", IG_BUSINESS: "Instagram", CLAIM: "catalog" };
+
 const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 /** One item of `items` for a typed name: the exact name, else the only one that contains it (or is contained in it). { hit } or { options } (none or several). */
 export function findByName(items, typed) {
@@ -89,7 +102,7 @@ export async function reviewPlan(rawPlan, env) {
   if (!plan.adsets.length) questions.push("How many ad sets should it have, and who should each one target? (for example: 3 ad sets, each a custom audience)");
 
   const needAudiences = plan.adsets.some((a) => a.audience.kind === "custom" || a.audience.exclude.length);
-  const audiences = needAudiences ? await (env.cache.audiences ||= listAudiences(env.accountId, env.token).catch(() => [])) : [];
+  const audiences = needAudiences ? await fetchAudiences(env) : [];
   const needPixel = obj && plan.adsets.some((a) => (OBJECTIVES[c.objective].goals[a.goal || Object.keys(obj.goals)[0]] || {}).pixel);
   const pixels = needPixel ? await (env.cache.pixels ||= graphGet(`/${env.accountId}/adspixels`, env.token, { fields: "id,name", limit: 100 }).then((r) => r.data || []).catch(() => [])) : [];
 
