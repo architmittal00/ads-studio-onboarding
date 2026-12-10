@@ -53,6 +53,7 @@ export async function runLaunchTests() {
       ok("writes nothing while asking", writes.length === 0);
       const t2 = await runLaunchTurn({ ...base, message: "ABO, 500 a day each", draft: t1.pending });
       ok("summary with a confirm card once complete", !!t2.item && t2.pending?.ask === "confirm" && /Buyers 180d/.test(t2.text) && /paused/i.test(t2.text), t2.text);
+      ok("defaults are not stored as if the person had chosen them", t2.pending.plan.adsets.every((a) => a.name === null) && t2.pending.plan.campaign.name === null, JSON.stringify(t2.pending.plan.campaign));
       ok("still nothing written before yes", writes.length === 0);
       const t3 = await runLaunchTurn({ ...base, message: "yes", draft: t2.pending });
       const camp = writes.filter((w) => /\/campaigns$/.test(w.path)); const adsets = writes.filter((w) => /\/adsets$/.test(w.path));

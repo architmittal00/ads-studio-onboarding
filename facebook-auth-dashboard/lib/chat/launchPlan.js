@@ -133,6 +133,15 @@ export async function reviewPlan(rawPlan, env) {
     // budget
     if (c.budget_mode === "ABO" && !a.budget_amount) questions.push(`${who}: what daily budget? (for example ₹500 a day)`);
   });
+  // the same question for several ad sets is asked once
+  const seen = new Set();
+  for (let k = 0; k < questions.length; k++) {
+    const generic = questions[k].replace(/^Ad set \d+: /, "");
+    if (/^Ad set \d+: which custom audience\?/.test(questions[k])) {
+      if (seen.has("aud")) { questions.splice(k--, 1); continue; }
+      seen.add("aud"); questions[k] = `${plan.adsets.length > 1 ? "For each ad set: w" : "W"}hich custom audience? ${generic.replace(/^which custom audience\? ?/, "")}`.trim();
+    }
+  }
   // "all the same" budget, asked once instead of once per ad set
   if (c.budget_mode === "ABO") {
     const missing = plan.adsets.filter((a) => !a.budget_amount);
