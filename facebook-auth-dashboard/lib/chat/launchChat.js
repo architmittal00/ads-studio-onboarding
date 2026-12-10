@@ -55,7 +55,7 @@ export async function runLaunchTurn({ message, draft, history, token, accountId,
     return { text: out.ok ? out.done : out.error, pending: null, memo: out.ok ? `created a paused campaign from the plan the person confirmed: ${out.campaignId}` : undefined };
   }
   const reviewed = await reviewPlan(obj.plan, env);
-  const keep = cleanPlan(reviewed.plan);
+  const keep = cleanPlan(obj.plan); // what the person said, not the defaults the review filled in (those would stick and block later changes: a new campaign name must rename the ad sets too)
   const notes = reviewed.notes.length ? `\n\n${reviewed.notes.map((n) => `- ${n}`).join("\n")}` : "";
   if (!reviewed.ready) {
     const have = reviewed.plan.campaign.objective || reviewed.plan.adsets.length ? "To set this up I still need:" : "Sure. To set this up I need:";
