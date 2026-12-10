@@ -10,7 +10,7 @@ import { parseReport } from "../report";
 import { SPECS, specFor } from "../skillspec";
 import { pickCandidate, quoteKnownNames, resolveEntity } from "../catalog";
 import { cleanDo, executeAction, proposeFromChat, resolveActions } from "../actions";
-import { audienceAnswer, audienceListFromText, launchFromText, runLaunchTurn } from "../launchChat";
+import { audienceMention, launchFromText, runLaunchTurn } from "../launchChat";
 import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
@@ -104,20 +104,16 @@ export async function runChatTurn(params) {
   const ctx = { userText, allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], seen: "", bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
   const reply = (text, extra = {}) => ({ answer: text, blocks: [{ type: "markdown", text }], followups: [], trace: [], ms: Date.now() - started, account: meta.name, ...extra });
 
-  // "share the custom audiences in this account": read from the account (they are not in the performance data), in any conversation.
-  if (!launchDraft && audienceListFromText(message)) {
-    onStatus("Reading the audiences of this ad account…");
-    const text = await audienceAnswer(message, { token, accountId });
-    return reply(text, { intent: "list_audiences" });
-  }
   // "launch a campaign with 3 ad sets on custom audiences": built step by step, confirmed once, created paused (lib/chat/launchChat.js). A message that is not about it drops the draft.
-  if (launchDraft || launchFromText(message)) {
-    onStatus("Setting up the campaign…");
-    const out = await runLaunchTurn({ message, draft: launchDraft, history, token, accountId, currency: meta.currency, today, signal, bill: (json) => bill(usage, json, CHAT_MODEL) });
+  const launching = !!launchDraft || launchFromText(message);
+  // A message that only mentions the account's audiences ("share the list", "how big is it") is read by the same assistant, which has the audiences in front of it; it hands anything else back.
+  if (launching || audienceMention(message)) {
+    onStatus(launching ? "Setting up the campaign…" : "Reading the audiences of this ad account…");
+    const out = await runLaunchTurn({ lookup: !launching, message, draft: launchDraft, history, token, accountId, currency: meta.currency, today, signal, bill: (json) => bill(usage, json, CHAT_MODEL) });
     stopCheck();
     if (out) {
       const blocks = [{ type: "markdown", text: out.text }, ...(out.item ? [{ type: "actions", items: [out.item] }] : [])];
-      return { ...reply(out.text, { intent: "launch_campaign", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}) }), blocks };
+      return { ...reply(out.text, { intent: launching ? "launch_campaign" : "list_audiences", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}) }), blocks };
     }
   }
 

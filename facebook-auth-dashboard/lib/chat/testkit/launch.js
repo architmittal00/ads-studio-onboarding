@@ -1,12 +1,12 @@
 import { testHooks as graphHooks } from "../../facebookGraph";
 import { testHooks as llmHooks } from "../llm";
-import { audienceListFromText, launchFromText, runLaunchTurn } from "../launchChat";
+import { audienceMention, launchFromText, runLaunchTurn } from "../launchChat";
 import { runConversation } from "./conversation";
 import { buildPayloads, cleanPlan, findByName, reviewPlan } from "../launchPlan";
 
 // Launching a campaign from the chat, offline: the model is replaced by a script of plans (what a model would say each turn), the ad account by a small fake with
 // custom audiences and one pixel. What is checked is the code around the model: what is asked, what is resolved, what is sent to Meta, and that nothing is written before "yes".
-const AUDIENCES = [{ id: "111111", name: "Buyers 180d", subtype: "CUSTOM" }, { id: "222222", name: "Website visitors 30d", subtype: "WEBSITE" }, { id: "333333", name: "LAL 1% Buyers", subtype: "LOOKALIKE" }];
+const AUDIENCES = [{ id: "111111", name: "Buyers 180d", subtype: "CUSTOM", approximate_count_lower_bound: 10500, approximate_count_upper_bound: 12300 }, { id: "222222", name: "Website visitors 30d", subtype: "WEBSITE", approximate_count_lower_bound: 4400000, approximate_count_upper_bound: 4800000 }, { id: "333333", name: "LAL 1% Buyers", subtype: "LOOKALIKE", approximate_count_lower_bound: 1000, approximate_count_upper_bound: 1000 }];
 const PIXELS = [{ id: "999999", name: "Main pixel" }];
 
 function setup(plans) {
@@ -35,8 +35,8 @@ export async function runLaunchTests() {
   for (const q of ["launch a campaign with 3 ad sets", "Create a new campaign for diwali", "can you set up a campaign with custom audiences", "build 2 ad sets", "I want to launch with the name of Ambience should be test canteen, name of AdSense should be new users and all users, daily budget of 3000 in paused state. CBO"]) ok(`"${q}" is a launch request`, launchFromText(q));
   for (const q of ["which campaigns were launched last week?", "how is my campaign doing", "when was this ad set created?", "pause the campaign"]) ok(`"${q}" is not`, !launchFromText(q));
 
-  for (const q of ["can you share custom audience that is available to use in the account?", "yes can you share list of existing custom audiences", "show me my audiences", "which custom audiences do I have"]) ok(`"${q}" asks for the audience list`, audienceListFromText(q));
-  for (const q of ["which audiences have the best ROAS", "cost per purchase by audience last 30 days", "are any of my custom audiences large enough for a lookalike", "how do I create a custom audience", "which campaigns target custom audiences"]) ok(`"${q}" is not a list request`, !audienceListFromText(q));
+  for (const q of ["can you share custom audience that is available to use in the account?", "can you also share the estimated size of this audience?"]) ok(`"${q}" goes to the audience assistant`, audienceMention(q));
+  for (const q of ["which audiences have the best ROAS", "cost per purchase by audience last 30 days", "how is my campaign doing"]) ok(`"${q}" does not`, !audienceMention(q));
   // names
   ok("exact audience name, any case", findByName(AUDIENCES, "buyers 180D").hit?.id === "111111");
   ok("one containing match", findByName(AUDIENCES, "visitors").hit?.id === "222222");
@@ -92,15 +92,21 @@ export async function runLaunchTests() {
       ok("no cancels", /Cancelled/.test(t3.text) && t3.pending === null);
     } finally { teardown(); }
   }
-  // "show me the audiences" in the middle of a draft: listed from the account, draft kept, nothing written
+  // questions about the audiences are answered by the model's choice of names, with the figures taken from the account
   {
-    const writes = setup([{}]);
+    const writes = setup([
+      { talk: "show", show: { names: ["Website visitors 30d", "Buyers 180d", "Not a real audience"], note: "Visitors are warm; buyers are your best seed." } },
+      { talk: "show", show: { names: ["LAL 1% Buyers"] } },
+      { talk: "unrelated", plan: {} },
+    ]);
     try {
+      const t = await runLaunchTurn({ ...base, message: "can you share custom audience that is available to use?", draft: null, lookup: true });
+      ok("shows the chosen audiences in the chosen order, with sizes from the account", t && t.text.indexOf("Website visitors 30d") < t.text.indexOf("Buyers 180d") && /people|no size/.test(t.text) && !/Not a real audience/.test(t.text), t?.text);
       const draft = { intent: "launch_campaign", ask: "details", plan: cleanPlan({ campaign: { objective: "SALES" } }) };
-      const t = await runLaunchTurn({ ...base, message: "can you share custom audience that is available to use in the account?", draft });
-      ok("lists the account's audiences and keeps the draft", /Buyers 180d/.test(t.text) && /Website visitors 30d/.test(t.text) && t.pending === draft && writes.length === 0, t.text);
-      const t2 = await runLaunchTurn({ ...base, message: "show audiences with buyers", draft });
-      ok("can narrow the list", /Buyers 180d/.test(t2.text) && !/Website visitors/.test(t2.text), t2.text);
+      const t2 = await runLaunchTurn({ ...base, message: "show only lookalikes", draft });
+      ok("mid-draft: answers and keeps the draft", /LAL 1% Buyers/.test(t2.text) && t2.pending === draft && writes.length === 0, t2.text);
+      const t3 = await runLaunchTurn({ ...base, message: "which audiences perform best", draft: null, lookup: true });
+      ok("not about the audience list: handed back", t3 === null);
     } finally { teardown(); }
   }
   // the payloads, without the model
