@@ -27,7 +27,7 @@ export const launchFromText = (m) => {
 /** "which custom audiences can I use?", "show audiences with purchasers": answered from the account, in the middle of setting a campaign up. */
 const LIST_AUDIENCES = /\b(share|show|list|see|give|tell|what|which|available|options?)\b[^?.!]*\b(custom )?audiences?\b/i;
 const KIND = { WEBSITE: "website visitors", ENGAGEMENT: "engagement", LOOKALIKE: "lookalike", CUSTOM: "customer list", IG_BUSINESS: "Instagram", CLAIM: "catalog" };
-async function audienceAnswer(message, { token, accountId }) {
+export async function audienceAnswer(message, { token, accountId }) {
   const all = await listAudiences(accountId, token).catch(() => []);
   if (!all.length) return "I could not read the custom audiences of this ad account just now. Try again in a moment, or tell me an audience name.";
   const filter = (message.match(/\b(?:with|containing|named|called|like|matching|for)\s+["“']?([\w][\w .|%()+-]{1,40})["”']?\s*$/i) || [])[1];
@@ -38,6 +38,10 @@ async function audienceAnswer(message, { token, accountId }) {
   const lines = shown.map((a) => `- ${a.name} (${KIND[a.subtype] || String(a.subtype || "audience").toLowerCase()})`);
   return `${words.length ? `${uniq.length} audience${uniq.length === 1 ? "" : "s"} with "${filter}"` : `This ad account has ${uniq.length} custom audiences`}${uniq.length > shown.length ? `, here are the first ${shown.length}` : ""}:\n\n${lines.join("\n") || "- none"}\n\nTell me which one each ad set should use, or say "broad" / "Advantage+" for no custom audience. To narrow the list, ask for example "show audiences with purchasers".`;
 }
+
+/** The account's audiences asked for as a list, in any conversation (not their performance: that is a reporting question). */
+const PERFORMANCE_WORDS = /\b(spend|spent|roas|cpa|cpm|ctr|cost|perform\w*|purchases?|results?|best|worst|top|bottom|compare|breakdown|campaigns?|ad ?sets?|ads|lookalike (size|large)|large enough)\b/i;
+export const audienceListFromText = (m) => { const q = String(m || ""); return LIST_AUDIENCES.test(q) && !PERFORMANCE_WORDS.test(q.replace(/custom audiences?/gi, "")) && !/\bhow (do|to|can)\b/i.test(q); };
 
 const SYSTEM = `You turn a conversation into a plan for a Meta (Facebook / Instagram) ad campaign. Reply with ONLY JSON: {"talk": "plan" | "confirm" | "cancel" | "unrelated", "plan": {...}}.
 - "plan": the person describes or changes the campaign. Return the COMPLETE plan: keep everything from CURRENT PLAN unless the person changed it. Fill only what they said or clearly implied; leave the rest null (never invent names, audiences, budgets or goals).
