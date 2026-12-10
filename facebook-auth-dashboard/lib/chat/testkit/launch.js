@@ -32,7 +32,7 @@ export async function runLaunchTests() {
   const ok = (name, cond, detail = "") => { total += 1; if (!cond) failures.push({ check: `launch: ${name}`, problem: detail || "failed" }); };
 
   // what counts as asking for a launch
-  for (const q of ["launch a campaign with 3 ad sets", "Create a new campaign for diwali", "can you set up a campaign with custom audiences", "build 2 ad sets"]) ok(`"${q}" is a launch request`, launchFromText(q));
+  for (const q of ["launch a campaign with 3 ad sets", "Create a new campaign for diwali", "can you set up a campaign with custom audiences", "build 2 ad sets", "I want to launch with the name of Ambience should be test canteen, name of AdSense should be new users and all users, daily budget of 3000 in paused state. CBO"]) ok(`"${q}" is a launch request`, launchFromText(q));
   for (const q of ["which campaigns were launched last week?", "how is my campaign doing", "when was this ad set created?", "pause the campaign"]) ok(`"${q}" is not`, !launchFromText(q));
 
   // names
