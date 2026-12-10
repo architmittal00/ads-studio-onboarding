@@ -60,7 +60,7 @@ async function fetchGet<T>(action: string, params: Record<string, string | undef
 }
 
 // Uploads and text writing change none of the lists, so they must not throw away lists loaded ahead of time (the ad set picker).
-const KEEPS_LISTS = new Set(['upload-image', 'upload-image-raw', 'upload-video', 'upload-video-chunk', 'ai-copy', 'ai-translate', 'discard-video-file']);
+const KEEPS_LISTS = new Set(['upload-image', 'upload-image-raw', 'upload-image-from-url', 'upload-video', 'upload-video-chunk', 'ai-copy', 'ai-translate', 'discard-video-file']);
 
 // The ad form carries each image's on-screen preview as a data: URL (and a video's local blob: link). Only the browser uses them; Meta gets the
 // image hash / video id. Sent to the server they can add up past Vercel's 4.5 MB request limit (413 FUNCTION_PAYLOAD_TOO_LARGE), so a launch
