@@ -106,7 +106,7 @@ export async function runLaunchTests() {
       const t2 = await runLaunchTurn({ ...base, message: "show only lookalikes", draft });
       ok("mid-draft: answers and keeps the draft", /LAL 1% Buyers/.test(t2.text) && t2.pending === draft && writes.length === 0, t2.text);
       const t3 = await runLaunchTurn({ ...base, message: "which audiences perform best", draft: null, lookup: true });
-      ok("not about the audience list: handed back", t3 === null);
+      ok("the model says it is not about audiences: handed back", t3 === null);
     } finally { teardown(); }
   }
   // the payloads, without the model

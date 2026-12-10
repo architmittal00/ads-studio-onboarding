@@ -72,18 +72,20 @@ export async function runLaunchTurn({ message, draft, history, token, accountId,
   try {
     const recent = (history || []).slice(-4).map((h) => `${h.role}: ${String(h.content).slice(0, h.role === "assistant" ? 1600 : 500)}`).join("\n");
     const r = await chatJson({
-      model: CHAT_MODEL.id, maxTokens: 1800, temperature: 0, signal, timeoutMs: 40000, fast: true,
+      model: CHAT_MODEL.id, maxTokens: 1800, temperature: 0, signal, timeoutMs: 55000, fast: true,
       messages: [{ role: "system", content: SYSTEM }, { role: "user", content: `Today: ${today}. Account currency: ${currency}.\nACCOUNT AUDIENCES (name | type | size):\n${table || "(none found)"}\nRECENT MESSAGES:\n${recent || "(none)"}\nCURRENT PLAN: ${JSON.stringify(current)}\nSUMMARY JUST SHOWN: ${draft?.ask === "confirm" ? "yes" : "no"}\nNEW MESSAGE: ${message}` }],
     }, bill);
     obj = r.obj;
   } catch (e) { if (e?.name === "Cancelled") throw e; obj = null; }
   if (lookup) {
     // not in a launch conversation: only an answer about the audiences, everything else goes to the normal chat
-    // the model did not answer (slow or unreadable): a plain list of the audiences is still better than "I cannot see audiences"
-    if (!obj) { const plain = showAudiences({ names: audiences.map((a) => a.name) }, audiences); return plain ? { text: `The assistant was slow, so here is the plain list (first 30):\n\n${plain}`, pending: null } : null; }
-    if (obj.talk !== "show") return null;
-    const text = showAudiences(obj.show, audiences);
-    return text ? { text, pending: null } : null;
+    // Only an explicit "this is not about audiences" goes to the normal chat (which cannot see audiences and would guess). Otherwise the audiences are shown: the model's
+    // choice when it made one, and the plain list when it was slow or gave none.
+    if (obj?.talk === "unrelated") return null;
+    const chosen = obj?.talk === "show" ? showAudiences(obj.show, audiences) : null;
+    if (chosen) return { text: chosen, pending: null };
+    const plain = showAudiences({ names: audiences.map((a) => a.name) }, audiences);
+    return plain ? { text: `${obj ? "I could not narrow that down, so here" : "The assistant was slow, so here"} is the plain list (first 30 of ${audiences.length}). Ask for a type or a word in the name to narrow it:\n\n${plain}`, pending: null } : null;
   }
   if (!obj) return { text: "I could not read that as a campaign plan. Tell me what to launch, for example: \"launch a sales campaign with 3 ad sets on custom audiences, ABO, ₹500 a day each\".", pending: draft || null };
   if (obj.talk === "show") {
