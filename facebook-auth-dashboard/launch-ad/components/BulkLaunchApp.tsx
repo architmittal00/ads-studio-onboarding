@@ -9,7 +9,7 @@ import { SLOT_HINT, SLOT_NAME, slotOf, type Slot } from '@/launch-ad/lib/sizes';
 import { CTAS } from '@/launch-ad/lib/constants';
 import { driveConfigured, pickManyFromDrive } from '@/launch-ad/lib/google-drive';
 import { useAsync, useLaunchAccountId, useLaunchAccounts } from '@/launch-ad/lib/hooks';
-import { MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } from '@/launch-ad/lib/media-upload';
+import { MAX_IMAGE_UPLOAD_BYTES, MAX_VIDEO_BYTES } from '@/launch-ad/lib/media-upload';
 import { track } from '@/lib/analytics';
 import BulkAdPreview from './BulkAdPreview';
 import AdsetPicker, { type LiteAdset } from './AdsetPicker';
@@ -203,7 +203,7 @@ export default function BulkLaunchApp() {
       const picked: File[] = [];
       const { refused } = await pickManyFromDrive(
         DRIVE_TYPES,
-        (d) => (/^video\//.test(d.mimeType) ? (d.sizeBytes > MAX_VIDEO_BYTES ? 'Video must be under 1 GB.' : null) : d.sizeBytes > MAX_IMAGE_BYTES * 4 ? 'Image is too large.' : null),
+        (d) => (/^video\//.test(d.mimeType) ? (d.sizeBytes > MAX_VIDEO_BYTES ? 'Video must be under 1 GB.' : null) : d.sizeBytes > MAX_IMAGE_UPLOAD_BYTES ? 'Image must be under 30 MB.' : null),
         (f) => { picked.push(f); },
         (frac, name, i, n) => setDriveNote(`Fetching ${i} of ${n}: ${name} ${Math.round(frac * 100)}%`),
       );

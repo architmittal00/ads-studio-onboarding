@@ -4,7 +4,7 @@ import { getSession } from '@/launch-ad/lib/session';
 
 export const dynamic = 'force-dynamic';
 
-// Lets a signed-in person's browser send a video straight to temporary storage (fast, in parallel pieces) instead of
+// Lets a signed-in person's browser send a video (or an image over the server's 4.5 MB request limit) straight to temporary storage (fast, in parallel pieces) instead of
 // through this server. Meta then fetches it from there. Needs BLOB_READ_WRITE_TOKEN; the page falls back to the
 // slower route without it.
 export async function POST(req: NextRequest) {
@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
       body,
       request: req,
       onBeforeGenerateToken: async () => ({
-        allowedContentTypes: ['video/mp4', 'video/quicktime'],
+        allowedContentTypes: ['video/mp4', 'video/quicktime', 'image/jpeg', 'image/png'],
         maximumSizeInBytes: 1_000_000_000,
         addRandomSuffix: true,
       }),

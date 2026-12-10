@@ -4,11 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { apiGet, apiPost, apiPostBytes, errorText } from '@/launch-ad/lib/client-api';
 import { driveConfigured, pickFromDrive } from '@/launch-ad/lib/google-drive';
 import type { FormState } from '@/launch-ad/lib/types';
-import { frameOf, measure } from '@/launch-ad/lib/media-upload';
+import { MAX_IMAGE_UPLOAD_BYTES, frameOf, measure, uploadMedia } from '@/launch-ad/lib/media-upload';
 import { startProxy } from '@/launch-ad/lib/video-proxy';
 import { Field } from './ui';
 
-const MAX_BYTES = 3 * 1024 * 1024;
 const MAX_VIDEO = 1_000_000_000;
 // Each piece goes through this app's server, which accepts up to 4.5 MB per request.
 const CHUNK = 3_500_000;
@@ -121,13 +120,11 @@ export function useMediaUpload(slot: Slot, ad: Ad, setAd: (p: Partial<Ad>) => vo
     setDims(await measure(file));
     if (/^video\/(mp4|quicktime)$/.test(file.type)) { await onVideo(file); return; }
     if (!/^image\/(jpeg|png)$/.test(file.type)) { setUploadError('Use a JPG or PNG image, or an MP4 or MOV video.'); return; }
-    if (file.size > MAX_BYTES) { setUploadError('Image must be under 3 MB.'); return; }
+    if (file.size > MAX_IMAGE_UPLOAD_BYTES) { setUploadError('Image must be under 30 MB.'); return; }
     setUploading(true);
     try {
-      const dataUrl: string = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error('Could not read the file')); r.readAsDataURL(file); });
-      const bytes = dataUrl.split(',')[1];
-      const img = await apiPost<{ hash: string; url: string }>('upload-image', { account: accountId, name: file.name, bytes });
-      put({ imageHash: img.hash, imageUrl: dataUrl, imageName: file.name, videoId: '', videoStatus: '', videoUrl: '' });
+      const img = await uploadMedia(file, accountId);
+      put({ imageHash: img.imageHash, imageUrl: img.imageUrl, imageName: file.name, videoId: '', videoStatus: '', videoUrl: '' });
     } catch (e) {
       setUploadError(errorText(e));
     } finally {
@@ -142,7 +139,7 @@ export function useMediaUpload(slot: Slot, ad: Ad, setAd: (p: Partial<Ad>) => vo
     try {
       const file = await pickFromDrive('image/jpeg,image/png,video/mp4,video/quicktime', (d) => {
         if (/^video\//.test(d.mimeType)) return d.sizeBytes > MAX_VIDEO ? 'Video must be under 1 GB.' : null;
-        return d.sizeBytes > MAX_BYTES ? 'Image must be under 3 MB.' : null;
+        return d.sizeBytes > MAX_IMAGE_UPLOAD_BYTES ? 'Image must be under 30 MB.' : null;
       }, setDrivePct);
       setDrivePct(null);
       await onFile(file || undefined);
@@ -260,7 +257,7 @@ function MediaSlot({ u, ratio, options, onRatio, title, hint, onRemove }: {
           <span className="drop-icon"><Upload size={20} strokeWidth={1.8} /></span>
           <div className="drop-text">
             <b>Add your {ratio} image or video</b>
-            <span className="hint" style={{ margin: 0 }}>Drag it here, or choose where it comes from. Image: JPG or PNG under 3 MB. Video: MP4 or MOV up to 1 GB.</span>
+            <span className="hint" style={{ margin: 0 }}>Drag it here, or choose where it comes from. Image: JPG or PNG under 30 MB. Video: MP4 or MOV up to 1 GB.</span>
           </div>
           <div className="drop-actions">
             <button type="button" className="btn-ghost" disabled={busy} onClick={() => input.current?.click()}><Upload size={14} /> From your computer</button>

@@ -6,6 +6,9 @@ import { apiGet, apiPost, apiPostBytes } from './client-api';
 
 export const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 1_000_000_000;
+/** Meta's own limit for an image in the ad library. Over the server's request size an image goes through temporary storage instead. */
+export const MAX_IMAGE_UPLOAD_BYTES = 30 * 1024 * 1024;
+const VIA_SERVER_BYTES = 3_300_000;
 // Each piece goes through this app's server, which accepts up to 4.5 MB per request.
 const CHUNK = 4_000_000;
 
@@ -124,7 +127,7 @@ export interface UploadedMedia {
 /** The reason a file can't be used, or null. */
 export function refuseFile(file: Pick<File, 'type' | 'size'>): string | null {
   if (/^video\/(mp4|quicktime)$/.test(file.type)) return file.size > MAX_VIDEO_BYTES ? 'Video must be under 1 GB.' : null;
-  if (/^image\/(jpeg|png)$/.test(file.type)) return null;
+  if (/^image\/(jpeg|png)$/.test(file.type)) return file.size > MAX_IMAGE_UPLOAD_BYTES ? 'Image must be under 30 MB.' : null;
   return 'Use a JPG or PNG image, or an MP4 or MOV video.';
 }
 
@@ -166,6 +169,17 @@ export async function uploadMedia(file: File, accountId: string, onProgress?: (f
     }
     await apiPost('upload-video', { account: accountId, phase: 'finish', session: s.upload_session_id, name: file.name });
     return done(s.video_id, '');
+  }
+
+  // A big image goes to temporary storage and the server hands it to Meta from there, so it keeps its full quality.
+  if (file.size > VIA_SERVER_BYTES && (await canGoDirect())) {
+    try {
+      const { upload } = await import('@vercel/blob/client');
+      const safe = file.name.replace(/[^\w.-]+/g, '_').slice(-80) || 'image.jpg';
+      const stored = await upload(`launch-ad/${safe}`, file, { access: 'public', handleUploadUrl: '/api/launch-ad/media-token', contentType: file.type });
+      const [preview, img] = await Promise.all([previewOf(file), apiPost<{ hash: string; url: string }>('upload-image-from-url', { account: accountId, url: stored.url, name: file.name })]);
+      return { imageHash: img.hash, imageUrl: preview, imageName: file.name, videoId: '', videoStatus: '', videoUrl: '', w: dims.w, h: dims.h, resized: false, tempUrl: '' };
+    } catch { /* fall back to shrinking it to fit the server */ }
   }
 
   let blob: Blob = file;

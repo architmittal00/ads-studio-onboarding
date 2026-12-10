@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Images up to 30 MB, single and bulk (2026-12-10)
+The old 3 MB image cap came from this app's server (Vercel takes request bodies up to 4.5 MB), not from Meta (about 30 MB). Images over ~3.3 MB now go like videos do: the browser sends them to temporary storage (`/api/launch-ad/media-token`, which now also allows JPG/PNG), then the new `upload-image-from-url` action fetches the file, posts it to the ad account's `adimages`, and deletes the temporary copy. Full quality is kept. Without `BLOB_READ_WRITE_TOKEN`, or if that route fails, an over-limit image is shrunk to fit (the earlier Bulk Launch behaviour). The single-ad page now uses `uploadMedia` from `media-upload.ts` for images too. Limit shown to people: 30 MB. Not yet live-tested with a real >4.5 MB image.
+
 ### Bulk Launch previews: calibration findings (2026-12-09)
 - Drew six calibration charts (grid, edge colours, gradients; 1:1, 4:5, 9:16, 16:9, 1.91:1, 2:3) through all 9 placements, single and combined. Found: (1) Meta's stated frame size for Reels (274x213) shows only the top of a 9:16 screen: fixed, Reels is drawn at 360x640. (2) Meta draws a 1:1 image in Stories letterboxed with its own colour fill, which only the Meta preview shows correctly (our old approximation could not). (3) Firing 9 previews at once makes Meta answer "Preview Not Available" for most; one at a time works, and the app loads one placement per tab, so it is fine. (4) 1.91:1 files are filed as 16:9 and 2:3 as 9:16 by `arrangeSizes`. Still open: comparing each placement against Ads Manager's own preview of the same chart (needs paused test ads), and whether the Feed frame height clips taller cards.
 

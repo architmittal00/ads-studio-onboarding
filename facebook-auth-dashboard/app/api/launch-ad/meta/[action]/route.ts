@@ -333,6 +333,23 @@ async function handlePost(action: string, body: any, token: string): Promise<any
       if (!first) throw new GraphError({ message: 'Facebook did not return an image hash.' });
       return { hash: first.hash, url: first.url };
     }
+    case 'upload-image-from-url': {
+      // A big image the browser put in temporary storage: this server fetches it, hands it to Meta (limit about 30 MB) and removes the copy.
+      const url = need(body.url, 'image link');
+      if (!/^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\//i.test(url)) throw new GraphError({ message: 'Unexpected image link.' });
+      try {
+        const got = await fetch(url);
+        if (!got.ok) throw new GraphError({ message: 'Could not read the uploaded image.' });
+        const file = new Blob([await got.arrayBuffer()], { type: got.headers.get('content-type') || 'image/jpeg' });
+        if (file.size > 30 * 1024 * 1024) throw new GraphError({ message: 'Image must be under 30 MB.' });
+        const res = await graph.postFile<{ images: Record<string, { hash: string; url: string }> }>(`${act(body.account)}/adimages`, token, {}, { field: 'filename', data: file, name: body.name || 'image' });
+        const first = Object.values(res.images || {})[0];
+        if (!first) throw new GraphError({ message: 'Facebook did not return an image hash.' });
+        return { hash: first.hash, url: first.url };
+      } finally {
+        if (process.env.BLOB_READ_WRITE_TOKEN) { const { del } = await import('@vercel/blob'); await del(url).catch(() => undefined); }
+      }
+    }
     case 'upload-video': {
       // Resumable upload to the ad account's video library: start, (chunks via upload-video-chunk), finish.
       const actId = act(body.account);
