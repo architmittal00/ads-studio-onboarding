@@ -270,6 +270,14 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         const score = { purchases: buys, roas: (x) => num((x.purchase_roas || [])[0]?.value), spend: (x) => num(x.spend), ctr: (x) => num(x.ctr) }[metric];
         const dir = a.order === "worst" ? -1 : 1;
         const rows = (r.data || []).filter((x) => x[idKey]).map((x) => ({ id: String(x[idKey]), name: x[nameKey], parent: parentKey ? x[parentKey] : undefined, spend: Math.round(num(x.spend)), purchases: buys(x), roas: Math.round(num((x.purchase_roas || [])[0]?.value) * 100) / 100, ctr: Math.round(num(x.ctr) * 100) / 100, _s: score(x) })).filter((x) => a.order === "worst" || x._s > 0).sort((p, q) => dir * (q._s - p._s)).filter((x, i, all) => all.findIndex((y) => y.name === x.name) === i).slice(0, lim).map(({ _s, ...x }) => x);
+        // a creative preview for each ad: its stored thumbnail (shown small; a click opens the full preview)
+        if (level === "ad" && rows.length) {
+          try {
+            const t = await graphGet(`/${accountId}/ads`, token, { fields: "id,creative{thumbnail_url}", filtering: JSON.stringify([{ field: "id", operator: "IN", value: rows.map((x) => x.id) }]), limit: 50 });
+            const by = new Map((t.data || []).map((x) => [String(x.id), x.creative?.thumbnail_url || null]));
+            for (const x of rows) x.thumb = by.get(x.id) || null;
+          } catch { /* the preview is an extra */ }
+        }
         for (const x of rows) { knownIds.add(x.id); st.rankRows.set(String(x.name).trim().toLowerCase(), x); }
         return rows.length ? { level, metric, window_days: days, rows } : { note: `No ${level} with ${metric} in the last ${days} days.` };
       }
@@ -283,7 +291,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
             const row = st.rankRows.get(o.label.trim().toLowerCase()) || [...st.rankRows.values()].find((r) => o.label.toLowerCase().includes(String(r.name).toLowerCase()));
             if (!row) return o;
             fromRows++;
-            return { ...o, label: row.name, note: `${row.purchases} purchases · ROAS ${row.roas} · ${money(row.spend)} spent${row.parent ? ` · ${row.parent}` : ""}` };
+            return { ...o, label: row.name, adId: row.thumb !== undefined ? row.id : undefined, thumb: row.thumb || undefined, parent: row.parent || undefined, stats: [{ k: "Purchases", v: String(row.purchases) }, { k: "ROAS", v: String(row.roas) }, { k: "Spent", v: money(row.spend) }], note: `${row.purchases} purchases · ROAS ${row.roas} · ${money(row.spend)} spent${row.parent ? ` · ${row.parent}` : ""}` };
           });
           if (fromRows > 1) q.multi = true;
         }

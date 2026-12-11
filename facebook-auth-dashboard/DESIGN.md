@@ -160,3 +160,5 @@ Same rules as Custom Views, applied to a six-tab screen (`pages/partnership-ads.
 
 ## Chat option cards
 Quick-reply cards in a chat answer (`.choices/.choice/.choiceOn/.choiceGo` in Chat.module.css): rounded 12px pill buttons, purple tint on hover/selected, a purple "Send N selected" button when more than one answer is needed, "or type your own answer below" hint. Only the latest answer is clickable; older cards stay readable but disabled.
+
+Option rows (`.crow*`, `.stat`, `.cbox`, `.pill*`): 14px-radius rows, purple 1px inset ring and tint when selected, round check for single pick / square for multi, 72px thumbnail on the right with a hover "Preview" strip, stats as bold value over small uppercase label, stacked under the name below 640px.
