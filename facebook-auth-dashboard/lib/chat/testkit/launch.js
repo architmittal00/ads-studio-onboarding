@@ -349,6 +349,8 @@ export async function runLaunchTests() {
     try {
       const t = await run(b.account, "what audiences does T1 target now?");
       ok("a 'what does X target now' answer needs a lookup in this turn", /one custom audience/.test(t.text) && (t.trace || []).some((x) => x.tool === "find_adsets"), t.text);
+    } finally { teardown(); }
+  }
   // duplicate with the name the person chose
   {
     const a1 = { id: "120252508588880425", name: "T1", effective_status: "PAUSED", campaign_id: "7770001", targeting: {} };
