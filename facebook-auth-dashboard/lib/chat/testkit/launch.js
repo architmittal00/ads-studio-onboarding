@@ -1,6 +1,6 @@
 import { testHooks as graphHooks } from "../../facebookGraph";
 import { testHooks as llmHooks } from "../llm";
-import { audienceMention, launchFromText } from "../launchChat";
+import { audienceMention, launchFromText, setupMention } from "../launchChat";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName } from "../launchPlan";
 
@@ -116,6 +116,13 @@ export async function runLaunchTests() {
       ok("the waiting change is kept after a question", t2.pending?.ask === "confirm" && t2.pending?.proposals?.length === 1, JSON.stringify(t2.pending).slice(0, 200));
       ok("nothing written yet", writes.length === 0);
     } finally { teardown(); }
+  }
+  // setup questions (custom conversions, pixels, rules) are read by the operator, never answered with a performance number
+  {
+    const yes = ["what are custom conversion events for this account?", "list my custom conversions", "when did the pixel last fire", "which pixel events are firing", "show my automated rules", "what is my account balance"];
+    const no = ["what was my ROAS last week", "how many purchases yesterday", "which campaign has the best CPA", "spend by day for the last 7 days", "compare conversion rate this week"];
+    ok("account-setup questions go to the operator", yes.every((q) => setupMention(q)), yes.filter((q) => !setupMention(q)).join(" | "));
+    ok("performance questions stay with the reporting chat", no.every((q) => !setupMention(q)), no.filter((q) => setupMention(q)).join(" | "));
   }
   // purchase value goal; Advantage+ keeps a narrow age range as a suggestion; a failed ad set is explained without Meta codes
   {

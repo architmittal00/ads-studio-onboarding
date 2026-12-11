@@ -10,7 +10,7 @@ import { parseReport } from "../report";
 import { SPECS, specFor } from "../skillspec";
 import { pickCandidate, quoteKnownNames, resolveEntity } from "../catalog";
 import { cleanDo, executeAction, proposeFromChat, resolveActions } from "../actions";
-import { audienceMention, launchFromText } from "../launchChat";
+import { audienceMention, launchFromText, setupMention } from "../launchChat";
 import { runOperator } from "../operator";
 import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
@@ -114,7 +114,7 @@ export async function runChatTurn(params) {
     const blocks = [{ type: "markdown", text: out.text }, ...(out.item ? [{ type: "actions", items: [out.item] }] : [])];
     return { ...reply(out.text, { intent: "operator", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}), ...(out.trace?.length ? { trace: out.trace.map((t) => `${t.tool}(${t.args}) -> ${t.result}`) } : {}) }), blocks };
   };
-  if (opState || launchFromText(message) || audienceMention(message)) { const out = await operate(); if (out) return out; }
+  if (opState || launchFromText(message) || audienceMention(message) || setupMention(message)) { const out = await operate(); if (out) return out; }
 
   onStatus("Understanding your question…");
   const tail = history.slice(-4).map((h) => `${h.role}: ${h.content.slice(0, 300)}`).join("\n");

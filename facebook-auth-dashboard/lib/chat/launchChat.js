@@ -14,3 +14,10 @@ export const launchFromText = (m) => {
 
 /** A message that mentions the account's audiences (not how they perform: that is a reporting question). */
 export const audienceMention = (m) => /\baudiences?\b/i.test(String(m || "")) && !/\b(roas|cpa|cpm|ctr|spend|spent|cost per|perform\w*|compare|breakdown)\b/i.test(String(m || ""));
+
+/** A question about how the account is SET UP rather than how it performed: custom conversions, pixels and their events, automated rules, partnership ads. The operator reads these from Meta with tools. */
+export const setupMention = (m) => {
+  const q = String(m || "");
+  if (/\b(roas|cpa|cpm|ctr|spend|spent|cost per|perform\w*|compare|breakdown|trend|revenue|drop|increase|decrease)\b/i.test(q)) return false;
+  return /\bcustom conversions?\b/i.test(q) || /\bpixels?\b/i.test(q) || /\b(what|which|list|show|share)\b[^?]*\b(conversion|pixel|standard|custom) events?\b/i.test(q) || /\b(custom|automated|automation) rules?\b/i.test(q) || /\bpartnership (ads?|permissions?|requests?)\b/i.test(q) || /\b(account|ad account) balance\b|\blow balance\b/i.test(q);
+};
