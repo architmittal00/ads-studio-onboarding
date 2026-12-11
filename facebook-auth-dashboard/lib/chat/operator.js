@@ -18,7 +18,7 @@ import { TYPE_WORDS, cleanPlan, describePlan, executePlan, fetchAudiences, revie
 
 const YES = /^\W*(yes|y|yep|yeah|yup|confirm(ed)?|go ahead|do it|launch( it)?|proceed|create( it)?|ok(ay)?|sure|looks good|perfect|correct|haan|ha)\b/i;
 const NO = /^\W*(no|nope|cancel|stop|never ?mind|forget it|abort|don'?t)\b/i;
-const PROMISE = /\b(one moment|a moment|let me (check|look|verify|find|see|confirm|pull|fetch|take a look)|i('| wi)ll (check|look|verify|find|now|pull|fetch|confirm|get)|checking (that|now)|give me a (moment|second|sec))\b/i;
+const PROMISE = /\b(one moment|a moment|let me (check|look|verify|find|see|confirm|pull|fetch|take a look)|i('| wi)ll (check|look|verify|find|now|pull|fetch|confirm|get|prepare|propose|set up|make|do that|do it|restore|rename|change|update)|i am (now )?(preparing|proposing)|preparing (that|the) change|checking (that|now)|give me a (moment|second|sec))\b/i;
 // Text only the code may write: a model that types it has made up a proposal that nothing backs.
 const FAKE_PROPOSAL = /not made yet|reply \*{0,2}yes\*{0,2} to (make|create|run|confirm|apply)|here (is|are) the (\d+ )?changes?\b/i;
 // A question about how things stand NOW: answered only from a lookup in this very turn (earlier messages may describe changes that were only proposed).
@@ -208,7 +208,7 @@ export async function runProposals(list, env) {
   }
   const done = rows.filter((r) => r.ok).length;
   const head = done === rows.length ? `Done: all ${rows.length} changes were made.` : `${done} of ${rows.length} changes were made. The others did not go through, nothing was changed for those.`;
-  return { ok: done === rows.length, text: `${head}\n\n${rows.map((r, i) => `${i + 1}. ${r.ok ? "Done" : "Not done"}: ${String(r.text).split("\n")[0]}`).join("\n")}`, memo: rows.map((r) => r.memo).filter(Boolean).join("; ") || undefined };
+  return { ok: done === rows.length, text: `${head}\n\n${rows.map((r, i) => `${i + 1}. ${r.ok ? "Done" : "Not done"}: ${String(r.text).split("\n")[0].replace(/^(Done|Not done):\s*/i, "")}`).join("\n")}`, memo: rows.map((r) => r.memo).filter(Boolean).join("; ") || undefined };
 }
 
 /** Some providers answer a tool call as plain text ("find_adsets(query=\"new users\")", "list_audiences"). Read it as the call it is, when the name is one of ours. */
@@ -409,7 +409,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   const msgs = [{ role: "system", content: SYSTEM({ today, currency, plan: st.plan, proposals: waiting }) }, ...recent, { role: "user", content: userTurn }];
   let final = "";
   const startedAt = Date.now();
-  let nudged = false; let promised = 0; let asked = false;
+  let nudged = false; let promised = 0; let asked = false; let figsNudged = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const json = await chat({ messages: msgs, tools: TOOLS, model: CHAT_MODEL.id, maxTokens: 2500, temperature: 0, signal, timeoutMs: 55000 });
     bill?.(json);
@@ -433,6 +433,16 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       if (invented.length) {
         if (!nudged && round < MAX_ROUNDS - 1) { nudged = true; msgs.push({ role: "assistant", content: final }, { role: "user", content: "[system] Your answer states ids that no tool returned in this turn. Do not answer from memory: look the items up now (find_campaigns / find_adsets / find_ads / app_read, e.g. entity_details for an ad set's campaign) and answer using only the ids they return." }); continue; }
         final = "I can't answer that reliably: I have no looked-up ids to base it on, and I won't state ids from memory. Ask me again and I will check Meta for the exact campaign and ad set ids first.";
+      }
+      // Money, ROAS and percentage figures in an answer with no lookup this turn must already be in the conversation (an earlier answer or the person's own words): never made up.
+      if (!trace.length && !st.steps.length && !st.questions && !st.asks && !st.list) {
+        const digits = (t) => String(t).replace(/,/g, "").match(/\d+(?:\.\d+)?/g) || [];
+        const corpus = new Set([...history.slice(-8).flatMap((h) => digits(h.content)), ...digits(message)]);
+        const figs = (final.match(/(?:₹|Rs\.?\s?|INR\s?)\s?\d[\d,]*(?:\.\d+)?|\b\d+(?:\.\d+)?\s?x\b|\b\d+(?:\.\d+)?\s?%/gi) || []).map((f) => digits(f)[0]).filter((d) => d && !corpus.has(d));
+        if (figs.length >= 2) {
+          if (!figsNudged && round < MAX_ROUNDS - 1) { figsNudged = true; msgs.push({ role: "assistant", content: final }, { role: "user", content: "[system] Your answer states spend / ROAS / percentage figures that no tool returned in this turn and that are not in the conversation. Do not answer from memory: look them up now (top_performers, find_ads, find_adsets, find_campaigns, app_read) and use only what the tools return. If you cannot look them up, say so without figures." }); continue; }
+          final = "I do not have those numbers in front of me, and I will not state figures from memory. Ask it as one plain question with a period, for example \"compare the top 2 ads by purchases in the last 7 days on spend, ROAS and CTR\", and I will read them from Meta.";
+        }
       }
       if (FAKE_PROPOSAL.test(final) && !st.steps.length) final = "I have not prepared any change yet, so nothing is waiting for your confirmation. Tell me what to change and I will prepare it.";
       break;

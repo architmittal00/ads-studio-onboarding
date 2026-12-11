@@ -183,6 +183,18 @@ export async function runRead({ actionId, params, accountId, app }) {
   const r = await callApp(app, action, buildRequest(action, params, accountId));
   if (!r.ok) return { ok: false, problem: String(r.data?.error || `error ${r.status}`).slice(0, 300) };
   const text = JSON.stringify(r.data);
+  // A long list is never cut mid-way (the model then counts only the part it can see): the total and the count per status are computed here, and the rows are trimmed to the few fields that identify them.
+  if (text.length > 11000) {
+    const key = Object.keys(r.data || {}).find((k) => Array.isArray(r.data[k]) && r.data[k].length > 20 && r.data[k][0] && typeof r.data[k][0] === "object");
+    if (key) {
+      const rows = r.data[key];
+      const statusOf = (x) => String(x.effectiveStatus || x.effective_status || x.status || "unknown").toLowerCase();
+      const by_status = rows.reduce((m, x) => { const k = statusOf(x); m[k] = (m[k] || 0) + 1; return m; }, {});
+      const slim = (x) => ({ id: x.id, name: x.name, status: statusOf(x), ...(x.objective ? { objective: x.objective } : {}), ...(x.dailyBudget != null ? { dailyBudget: x.dailyBudget } : {}) });
+      const keep = rows.slice(0, 60).map(slim);
+      return { total: rows.length, by_status, note: `Complete count above (${rows.length} ${key}); only the first ${keep.length} rows are listed. Use total and by_status for any count. For one item's details ask for it by id.`, [key]: keep };
+    }
+  }
   return text.length > 11000 ? { truncated: true, note: "The result is long: only the start is shown. Ask for one campaign / ad set or a shorter period.", data: text.slice(0, 11000) } : { data: r.data };
 }
 

@@ -114,7 +114,10 @@ export async function runChatTurn(params) {
     const blocks = [{ type: "markdown", text: out.text }, ...(out.choices?.length ? [{ type: "choices", groups: out.choices }] : []), ...(out.item ? [{ type: "actions", items: [out.item] }] : [])];
     return { ...reply(out.text, { intent: "operator", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}), ...(out.trace?.length ? { trace: out.trace.map((t) => `${t.tool}(${t.args}) -> ${t.result}`) } : {}) }), blocks };
   };
-  if (opState || launchFromText(message) || audienceMention(message) || setupMention(message) || recallMention(message)) { const out = await operate(); if (out) return out; }
+  // A plain numbers question ("which of them had the best CTR?") after an operator answer that left nothing open is a reporting question: the reporting engine reads it, not the operator.
+  const metricAsk = /\b(roas|cpa|cpm|ctr|cvr|aov|spend|spent|purchases?|revenue|cost per|impressions?|reach|frequency|clicks?)\b/i.test(message) && !/\b(pause|activate|turn on|rename|change|set|update|edit|budget|duplicate|copy|launch|create|add|remove|exclude|preview|audience)\b/i.test(message);
+  const opLive = opState && (opState.ask || opState.open || opState.plan || !metricAsk);
+  if (opLive || launchFromText(message) || audienceMention(message) || setupMention(message) || recallMention(message)) { const out = await operate(); if (out) return out; }
 
   onStatus("Understanding your question…");
   const tail = history.slice(-4).map((h) => `${h.role}: ${h.content.slice(0, 300)}`).join("\n");

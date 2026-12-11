@@ -45,6 +45,8 @@ export async function computeEdit({ token, accountId, spec }) {
   const drop = new Set([...pick(spec.remove)]); const dropEx = new Set([...pick(spec.removeExclude)]);
   const after = [...new Set([...cur, ...pick(spec.add)])].filter((id) => !drop.has(id));
   const afterEx = [...new Set([...curEx, ...pick(spec.addExclude)])].filter((id) => !dropEx.has(id));
+  const clash = after.filter((id) => afterEx.includes(id));
+  if (clash.length) return { adset, error: `${nameOf(clash[0])} would be both included and excluded on ${adset.name}, which Meta does not allow. Say which one you want: remove it from the included audiences first, or keep it included.` };
   const same = (x, y) => x.length === y.length && x.every((v) => y.includes(v));
   if (same(cur, after) && same(curEx, afterEx)) return { adset, error: `${adset.name} already has exactly these audiences, so there is nothing to change.` };
   const obj = (ids) => ids.map((id) => ({ id, name: nameOf(id) }));
