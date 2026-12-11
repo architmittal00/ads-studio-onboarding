@@ -191,6 +191,22 @@ export async function runLaunchTests() {
       ok("one call per round still ends with every ask prepared", /Here are the 3 changes/.test(t.text) && t.pending?.proposals?.length === 3, t.text);
     } finally { teardown(); }
   }
+  // an id the model made up is bounced back: it must look the ad set up first, then the right one is used
+  {
+    const a1 = { id: "120252508588880425", name: "new users and all users", effective_status: "PAUSED", campaign_id: "7770001", targeting: {} };
+    const a2 = { id: "120252508588880426", name: "new users and all users - Copy 1", effective_status: "PAUSED", campaign_id: "7770001", targeting: {} };
+    const { account } = setup([
+      call("app_write", { action: "adset_update", params: { adsetId: "120252508588889999", edits: { name: "NU-AU test A" } } }),
+      call("find_adsets", { query: "new users and all users - Copy 1" }),
+      call("app_write", { action: "adset_update", params: { adsetId: "120252508588880426", edits: { name: "NU-AU test A" } } }),
+      say("Prepared."),
+    ], { adsets: [a1, a2] });
+    try {
+      const t = await run(account, "rename the ad set new users and all users - Copy 1 to NU-AU test A");
+      const step = t.pending?.proposals?.[0];
+      ok("an invented id is refused, the looked-up one is used", step?.spec?.params?.adsetId === "120252508588880426" && /Copy 1 \(120252508588880426\)/.test(t.text) && !/Not prepared/.test(t.text), t.text);
+    } finally { teardown(); }
+  }
   // pausing: proposed, shown, run on yes
   {
     const adset = { id: "5550002", name: "Retarget 7d", status: "ACTIVE", effective_status: "ACTIVE", daily_budget: "50000" };
