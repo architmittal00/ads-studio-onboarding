@@ -70,7 +70,7 @@ export default function ActionDo({ d, accountId, auto }) {
         </div>
       )}
       {state === "running" && <span className={styles.doNote}>Working…</span>}
-      {state === "done" && <div className={styles.doDone}><span>✓ {msg}</span>{actionId && <button type="button" className={styles.actionBtn} onClick={undo}>Undo</button>}</div>}
+      {state === "done" && <div className={styles.doDone}><span style={{ flex: "1 1 100%" }}>✓ {msg}</span>{actionId && <button type="button" className={styles.actionBtn} onClick={undo}>Undo</button>}</div>}
       {state === "undone" && <div className={styles.doDone}><span>{msg}</span></div>}
       {state === "error" && msg && <div className={styles.doError}>{msg}</div>}
     </div>

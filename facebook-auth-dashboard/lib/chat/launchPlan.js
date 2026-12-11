@@ -15,7 +15,7 @@ const ID = /^\d{5,}$/;
 
 /** Objectives the chat can build, with the performance goals each allows (the first goal is the default). */
 export const OBJECTIVES = {
-  SALES: { meta: "OUTCOME_SALES", label: "Sales", goals: { purchases: { opt: "OFFSITE_CONVERSIONS", event: "PURCHASE", pixel: true, label: "purchases" }, add_to_cart: { opt: "OFFSITE_CONVERSIONS", event: "ADD_TO_CART", pixel: true, label: "add to cart" }, initiate_checkout: { opt: "OFFSITE_CONVERSIONS", event: "INITIATE_CHECKOUT", pixel: true, label: "initiate checkout" }, landing_page_views: { opt: "LANDING_PAGE_VIEWS", pixel: true, label: "landing page views" }, link_clicks: { opt: "LINK_CLICKS", label: "link clicks" } } },
+  SALES: { meta: "OUTCOME_SALES", label: "Sales", goals: { purchases: { opt: "OFFSITE_CONVERSIONS", event: "PURCHASE", pixel: true, label: "purchases" }, purchase_value: { opt: "VALUE", event: "PURCHASE", pixel: true, label: "purchase value" }, add_to_cart: { opt: "OFFSITE_CONVERSIONS", event: "ADD_TO_CART", pixel: true, label: "add to cart" }, initiate_checkout: { opt: "OFFSITE_CONVERSIONS", event: "INITIATE_CHECKOUT", pixel: true, label: "initiate checkout" }, landing_page_views: { opt: "LANDING_PAGE_VIEWS", pixel: true, label: "landing page views" }, link_clicks: { opt: "LINK_CLICKS", label: "link clicks" } } },
   TRAFFIC: { meta: "OUTCOME_TRAFFIC", label: "Traffic", goals: { landing_page_views: { opt: "LANDING_PAGE_VIEWS", pixel: true, label: "landing page views" }, link_clicks: { opt: "LINK_CLICKS", label: "link clicks" } } },
   AWARENESS: { meta: "OUTCOME_AWARENESS", label: "Awareness", goals: { reach: { opt: "REACH", label: "reach" }, impressions: { opt: "IMPRESSIONS", label: "impressions" } } },
 };
@@ -43,14 +43,14 @@ export function cleanPlan(raw) {
       countries: [...new Set(countries)].slice(0, 10),
       age_min: ageMin, age_max: ageMax && (!ageMin || ageMax >= ageMin) ? ageMax : null,
       gender: pick(x.gender, ["all", "male", "female"]),
-      goal: pick(x.goal, ["purchases", "add_to_cart", "initiate_checkout", "landing_page_views", "link_clicks", "reach", "impressions"]),
+      goal: pick(x.goal, ["purchases", "purchase_value", "add_to_cart", "initiate_checkout", "landing_page_views", "link_clicks", "reach", "impressions"]),
       budget_amount: num(x.budget_amount, 1, 100000000),
       pixel: str(x.pixel, 120),
     };
   });
   const ads = (Array.isArray(p.ads) ? p.ads : []).slice(0, MAX_ADS).map((a) => ({ name: str(a?.name, 120), copy_from_ad: str(a?.copy_from_ad, 200) })).filter((a) => a.copy_from_ad);
   return {
-    campaign: { name: str(c.name, 120), objective, budget_mode: mode, budget_period: pick(c.budget_period, ["DAILY", "LIFETIME"]), budget_amount: num(c.budget_amount, 1, 100000000) },
+    campaign: { existing_id: ID.test(String(c.existing_campaign_id || "")) ? String(c.existing_campaign_id) : null, name: str(c.name, 120), objective, budget_mode: mode, budget_period: pick(c.budget_period, ["DAILY", "LIFETIME"]), budget_amount: num(c.budget_amount, 1, 100000000) },
     adsets, ads,
     unsupported: list(p.unsupported, 6, 200),
   };
@@ -92,6 +92,17 @@ export async function reviewPlan(rawPlan, env) {
   const plan = cleanPlan(rawPlan);
   const questions = []; const notes = [];
   const c = plan.campaign;
+  if (c.existing_id) {
+    // adding ad sets to a campaign that is already in the account: its goal, budget type and name come from Meta
+    try {
+      const e = await graphGet(`/${c.existing_id}`, env.token, { fields: "id,name,objective,daily_budget,lifetime_budget,account_id" });
+      if (String(e.account_id).replace(/^act_/, "") !== String(env.accountId).replace(/^act_/, "")) throw new Error("other account");
+      c.name = e.name; c.objective = Object.keys(OBJECTIVES).find((k) => OBJECTIVES[k].meta === e.objective) || null;
+      c.budget_mode = e.daily_budget || e.lifetime_budget ? "CBO" : "ABO";
+      if (c.budget_mode === "CBO") { c.budget_amount = Number(e.daily_budget || e.lifetime_budget) / 100; c.budget_period = e.daily_budget ? "DAILY" : "LIFETIME"; }
+      if (!c.objective) questions.push(`The campaign "${e.name}" has a goal the chat cannot add ad sets to. Use the Launch tab.`);
+    } catch { c.existing_id = null; questions.push("I could not open that campaign in this ad account. What is its name?"); }
+  }
   const obj = c.objective ? OBJECTIVES[c.objective] : null;
   if (!obj) questions.push("What is the goal of the campaign: **Sales**, **Traffic** or **Awareness**? (Leads, app installs and engagement campaigns are not available in the chat yet: use the Launch tab for those.)");
   if (!c.budget_mode) questions.push("Where should the budget sit: on **each ad set** (ABO) or on the **campaign** (CBO)?");
@@ -205,7 +216,7 @@ const budgetText = (plan, currency) => {
 /** The thing that would be created, in words. */
 export function describePlan(plan, currency) {
   const c = plan.campaign; const obj = OBJECTIVES[c.objective];
-  const lines = [`**Campaign:** ${c.name}`, `- Goal: ${obj.label} · budget on ${c.budget_mode === "CBO" ? "the campaign (CBO)" : "each ad set (ABO)"} · ${budgetText(plan, currency)}`];
+  const lines = [`**${c.existing_id ? "Adding to the existing campaign" : "Campaign"}:** ${c.name}`, `- Goal: ${obj.label} · budget on ${c.budget_mode === "CBO" ? "the campaign (CBO)" : "each ad set (ABO)"} · ${budgetText(plan, currency)}`];
   plan.adsets.forEach((a, i) => {
     const au = a.audience;
     const who = au.kind === "custom" ? `custom audience ${au.resolved.map((x) => x.name).join(" + ")}` : au.kind === "interests" ? `interests ${(au.interests || []).map((x) => x.name).join(", ")}` : au.kind === "advantage_plus" ? "Advantage+ audience" : "broad (no audience set)";
@@ -243,6 +254,15 @@ export function buildPayloads(plan, currency) {
   return { campaign, adsets };
 }
 
+/** Meta's raw error ("Invalid parameter — Title — message — (code 100, subcode …, trace …)") as { why, fix }: no codes or trace ids. */
+export function plainMetaError(raw) {
+  const t = String(raw || "").replace(/\s*\(code \d+[^)]*\)\s*$/i, "").replace(/^Invalid parameter\s*—\s*/i, "").trim();
+  const [first, ...rest] = t.split(/\s+—\s+/);
+  const fixHint = rest.length ? rest.join(" — ") : "";
+  if (/maximum age audience control/i.test(t)) return { why: "Advantage+ audience does not allow a maximum age below 65.", fix: "Use a custom or interest audience if you need a strict age range." };
+  return { why: first || "Meta did not accept it.", fix: fixHint };
+}
+
 /** Creates the plan in Meta, everything paused. A step that fails is reported and does not stop the others; nothing is deleted or switched on. */
 export async function executePlan({ token, accountId, plan: rawPlan, currency }) {
   const env = { token, accountId, currency, cache: {} };
@@ -251,10 +271,12 @@ export async function executePlan({ token, accountId, plan: rawPlan, currency })
   const { plan } = reviewed;
   const { campaign, adsets } = buildPayloads(plan, currency);
   const steps = [];
-  let campaignId;
+  let campaignId = plan.campaign.existing_id || undefined;
   try {
-    campaignId = (await graphPost(`/${accountId}/campaigns`, token, campaign)).id;
-    steps.push({ type: "campaign", name: campaign.name, success: true, id: campaignId });
+    if (!campaignId) {
+      campaignId = (await graphPost(`/${accountId}/campaigns`, token, campaign)).id;
+      steps.push({ type: "campaign", name: campaign.name, success: true, id: campaignId });
+    }
   } catch (err) {
     return { ok: false, steps: [{ type: "campaign", name: campaign.name, success: false, error: err.message }], error: `Meta did not accept the campaign: ${err.message}. Nothing was created.` };
   }
@@ -274,6 +296,9 @@ export async function executePlan({ token, accountId, plan: rawPlan, currency })
   }
   const okSets = steps.filter((s) => s.type === "adset" && s.success).length;
   const failed = steps.filter((s) => !s.success);
-  const done = `Created, paused: the campaign "${campaign.name}" with ${okSets} of ${adsets.length} ad set${adsets.length === 1 ? "" : "s"}${plan.ads.length ? ` and ${steps.filter((s) => s.type === "ad" && s.success).length} ad${steps.filter((s) => s.type === "ad" && s.success).length === 1 ? "" : "s"}` : ""}. Nothing is switched on: review it in Ads Manager, or tell me to turn it on.${failed.length ? `\n\nDid not go through:\n${failed.map((s) => `- ${s.type === "adset" ? "Ad set" : "Ad"} "${s.name}": ${s.error}`).join("\n")}` : ""}`;
+  const adsOk = steps.filter((s) => s.type === "ad" && s.success).length;
+  const doneLine = `Created, paused: ${plan.campaign.existing_id ? `in the existing campaign "${campaign.name}",` : `the campaign "${campaign.name}" with`} ${okSets} of ${adsets.length} ad set${adsets.length === 1 ? "" : "s"}${plan.ads.length ? ` and ${adsOk} ad${adsOk === 1 ? "" : "s"}` : ""}. Nothing is switched on: review it in Ads Manager, or tell me to turn it on.`;
+  const failBlock = failed.map((s) => { const e = plainMetaError(s.error); return `✗ ${s.type === "adset" ? "Ad set" : "Ad"} "${s.name}" was not created\n   Why: ${e.why}${e.fix ? `\n   Fix: ${e.fix}` : ""}`; }).join("\n");
+  const done = `${doneLine}${failed.length ? `\n\n${failBlock}` : ""}`;
   return { ok: okSets > 0, steps, campaignId, done, error: okSets ? undefined : `The campaign was created (paused) but Meta did not accept any ad set: ${failed[0]?.error || "unknown error"}` };
 }
