@@ -3,7 +3,7 @@ import { logChatAction } from "./chatDb";
 import { chat, textOf } from "./llm";
 import { CHAT_MODEL } from "./models";
 import { cleanDo, executeAction, previewAction } from "./actions";
-import { resolveEntity } from "./catalog";
+import { forgetCatalog, resolveEntity } from "./catalog";
 import { proposeEdit, runEdit } from "./adsetAudience";
 import { APP_ACTIONS, catalogText, prepareWrite, runRead, runWrite } from "./appActions";
 import { computeCopy, describeCopy, resolveAudienceNames, runCopy } from "./adsetCopy";
@@ -101,7 +101,7 @@ async function listAudiencesTool(env, a) {
 
 const targetingNames = (t) => ({ audiences: (t?.custom_audiences || []).map((x) => x.name || x.id), excluded: (t?.excluded_custom_audiences || []).map((x) => x.name || x.id) });
 async function findAdsetsTool(ctx, a) {
-  const r = await resolveEntity(ctx, String(a.query || ""), "adset").catch(() => null);
+  const r = await resolveEntity({ ...ctx, maxAgeMs: 60000 }, String(a.query || ""), "adset").catch(() => null);
   const cands = (r?.candidates || []).slice(0, 8);
   const rows = await Promise.all(cands.map(async (c) => {
     try {
@@ -113,13 +113,16 @@ async function findAdsetsTool(ctx, a) {
   return rows.length ? { match: r?.status, ad_sets: rows } : { ad_sets: [], note: "No ad set matched those words. Try fewer or different words." };
 }
 async function findLevelTool(ctx, level, a) {
-  const r = await resolveEntity(ctx, String(a.query || ""), level).catch(() => null);
+  const r = await resolveEntity({ ...ctx, maxAgeMs: 60000 }, String(a.query || ""), level).catch(() => null);
   const rows = (r?.candidates || []).slice(0, 10).map((c) => ({ id: c.id, name: c.name, status: STATUS_WORDS(c.status) }));
   return rows.length ? { match: r?.status, [level === "ad" ? "ads" : "campaigns"]: rows } : { note: "Nothing matched those words." };
 }
 
 /** Runs a confirmed proposal. Used for a typed yes here and by the card's Confirm (pages/api/chat/act.js) for the kinds it shares. */
-export async function runProposal(p, { token, accountId, email, currency, app }) {
+export async function runProposal(p, env) {
+  try { return await runProposalNow(p, env); } finally { forgetCatalog(env.accountId); }
+}
+async function runProposalNow(p, { token, accountId, email, currency, app }) {
   if (p.kind === "launch") { const out = await executePlan({ token, accountId, plan: p.plan, currency }); return { ok: out.ok, text: out.ok ? out.done : out.error, memo: out.ok ? `created a paused campaign the person confirmed: ${out.campaignId}` : undefined }; }
   if (p.kind === "app_action") return runWrite({ spec: p.spec, token, accountId, app });
   if (p.kind === "adset_copy") { const out = await runCopy({ token, accountId, spec: p.spec }); return { ok: out.ok, text: out.ok ? out.done : out.error, memo: out.ok ? "duplicated an ad set (paused) at the person's confirmation" : undefined }; }
