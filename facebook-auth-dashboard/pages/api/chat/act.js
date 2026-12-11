@@ -4,6 +4,7 @@ import { chatConfigured, getChatAction, listChatActions, logChatAction, markChat
 import { cleanDo, executeAction, previewAction, undoAction } from "@/lib/chat/actions";
 import { accountMeta } from "@/lib/chat/tools";
 import { describePlan, executePlan, reviewPlan } from "@/lib/chat/launchPlan";
+import { appSession, prepareWrite, runWrite } from "@/lib/chat/appActions";
 import { computeCopy, describeCopy, runCopy } from "@/lib/chat/adsetCopy";
 import { computeEdit, describeEdit, runEdit } from "@/lib/chat/adsetAudience";
 
@@ -51,6 +52,16 @@ export default async function handler(req, res) {
         return res.status(200).json(r.ready ? { ok: true, entity: { name: r.plan.campaign.name }, change: { text: describePlan(r.plan, currency).replace(/\*\*/g, "") } } : { ok: false, error: r.questions[0]?.replace(/\*\*/g, "") || "This plan is not complete yet." });
       }
       if (op === "run") return res.status(200).json(await executePlan({ token, accountId, plan: req.body.do.plan, currency }));
+      return res.status(400).json({ ok: false, error: "Unknown operation" });
+    }
+    // Any change from the app's own catalog (lib/chat/appActions.js): re-checked against this ad account, then sent to the same route the screen uses.
+    if (req.body?.do?.kind === "app_action") {
+      const spec = req.body.do.spec;
+      if (op === "preview") {
+        const w = await prepareWrite({ actionId: spec?.action, params: spec?.params, token, accountId });
+        return res.status(200).json(w.ok ? { ok: true, entity: { name: w.title }, change: { text: w.summary.replace(/\*\*/g, "") } } : { ok: false, error: w.problem });
+      }
+      if (op === "run") { const out = await runWrite({ spec, token, accountId, app: appSession(req) }); return res.status(200).json({ ok: out.ok, done: out.text, error: out.ok ? undefined : out.text }); }
       return res.status(400).json({ ok: false, error: "Unknown operation" });
     }
     // Duplicating an ad set inside its campaign (lib/chat/adsetCopy.js): paused copies, ad set re-read from Meta here.

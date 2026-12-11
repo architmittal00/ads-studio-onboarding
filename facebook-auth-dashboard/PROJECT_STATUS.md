@@ -1917,3 +1917,8 @@ When new work comes in:
 
 ## 2026-12-11 — Operator: duplicate an ad set
 - New tool `propose_duplicate_adset` (`lib/chat/adsetCopy.js`): 1–5 paused deep copies via Meta `/copies` in the same campaign, shown and confirmed first; `act.js`/`ActionDo.js` handle kind `adset_copy`. Prompt rule: duplicating is never a launch (no objective/ABO questions). Live failure that prompted it: "duplicate this adset and create two more" was answered with the launch questionnaire. Not yet verified live.
+
+## 2026-12-11 — Chat can do everything the app can (action catalog)
+- `lib/chat/appActions.js`: one catalog of the app's own API routes (reads: campaigns/ad sets/ads/details/history/pixels/events/creatives/rules/partnership...; writes: ad/ad set/campaign edit, CBO<->ABO, pause/activate (one or batch), duplicate ad/campaign, cross-account copy ads/ad sets/campaigns, custom rules toggle/delete, partnership permission request). Operator tools `app_read` / `app_write` use it; the catalog is in the operator's prompt.
+- Writes: prepared by code (ids must belong to the conversation's ad account, forced values e.g. copies PAUSED, names shown for ids), run only after yes / Confirm (`kind: "app_action"` in `pages/api/chat/act.js`), by calling the SAME route the screen calls with the person's session cookie (`appSession(req)`), so every screen check applies.
+- **To make a new screen feature available to the chat: add one `A(...)` line to `APP_ACTIONS`.** Not yet covered: bulk launch from file/creative upload, Strategy launch panel, Custom Views, Monitor, report exports.

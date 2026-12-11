@@ -5,6 +5,7 @@ import { CHAT_MODEL } from "./models";
 import { cleanDo, executeAction, previewAction } from "./actions";
 import { resolveEntity } from "./catalog";
 import { proposeEdit, runEdit } from "./adsetAudience";
+import { APP_ACTIONS, catalogText, prepareWrite, runRead, runWrite } from "./appActions";
 import { computeCopy, describeCopy, runCopy } from "./adsetCopy";
 import { TYPE_WORDS, cleanPlan, describePlan, executePlan, fetchAudiences, reviewPlan, sizeText } from "./launchPlan";
 
@@ -51,6 +52,8 @@ const TOOLS = [
   fn("propose_duplicate_adset", "Prepare duplicating an EXISTING ad set one or more times inside its own campaign (copies keep targeting, budget, goal and ads, and are created paused). Use for 'duplicate / copy / clone this ad set'. Never use propose_launch_campaign for this: nothing about the campaign needs to be asked. Use the ad set id from find_adsets.", { adset_id: { type: "string" }, copies: { type: "number", description: "how many copies, 1 to 5" } }, ["adset_id", "copies"]),
   fn("propose_status_change", "Prepare pausing or turning back on one campaign, ad set or ad (ids from find_*). Nothing changes until the person confirms.", { level: { type: "string", enum: ["campaign", "adset", "ad"] }, id: { type: "string" }, status: { type: "string", enum: ["PAUSED", "ACTIVE"] } }, ["level", "id", "status"]),
   fn("propose_budget_change", "Prepare raising or cutting the budget of one campaign or ad set by a percent (at most 50). Nothing changes until the person confirms.", { level: { type: "string", enum: ["campaign", "adset"] }, id: { type: "string" }, pct: { type: "number", description: "positive to raise, negative to cut" } }, ["level", "id", "pct"]),
+  fn("app_read", "Look something up with one of the app's own actions listed in the APP ACTIONS catalog (campaign / ad set / ad details, history, pixels, events, creatives, partnership ads, rules...). Pass the action id and its params as an object. Use this for anything about the account's setup that find_* and list_audiences do not cover.", { action: { type: "string", enum: APP_ACTIONS.filter((a) => a.kind === "read").map((a) => a.id) }, params: { type: "object" } }, ["action"]),
+  fn("app_write", "Prepare a change using one of the app's own CHANGE actions from the APP ACTIONS catalog (edit an ad / ad set / campaign, switch CBO/ABO, duplicate an ad or campaign, copy ads across accounts, bulk pause...). Nothing is changed until the person confirms. Pass the action id and its params as an object (ids come from find_* or app_read).", { action: { type: "string", enum: APP_ACTIONS.filter((a) => a.kind === "write").map((a) => a.id) }, params: { type: "object" } }, ["action", "params"]),
   fn("hand_off", "The message is not about listing, launching or changing the account's setup (it is a question about performance, results, why something changed, advice, or anything else). Call this and nothing else."),
 ];
 
@@ -62,12 +65,15 @@ Rules:
 - Duplicating / copying / cloning an existing ad set is NOT a launch: find the ad set (find_adsets; "this ad set" / "the one we just changed" is the one from the recent messages) and call propose_duplicate_adset. Do not ask for objective, ABO/CBO or budget, those are already set on the ad set.
 - The message may be voice-typed: "ambience" / "ambiance" mean campaign, "adsense" / "ad sense" mean ad set. "In paused state" says how the campaign is created (always paused), it is not a request to pause something. "CPO" means CBO.
 - An ad set is chosen only when its name matches what the person said (or they pointed at it: "the one we just created" is the newest in find_adsets). If the names are not clearly the same, or several fit, ask which one instead of picking the closest. Never change a different ad set than the one they meant.
+- Anything the person can do by hand in the app is in the APP ACTIONS catalog below: look it up with app_read, change it with app_write. Prefer the dedicated tools (propose_launch_campaign, propose_adset_audience_change, propose_duplicate_adset, propose_status_change, propose_budget_change) when one fits. Say plainly when something is not in the catalog; never claim you did something you did not prepare with a tool.
 - Follow-ups ("add the first one to it", "how big is that?") refer to the recent messages; resolve them from there.
 - When you list audiences paste the \`display\` lines of list_audiences exactly. Do not write sizes yourself.
 - If the message is not about the account's setup (performance, results, advice, any other topic) call hand_off.
 - Be brief and plain. No markdown tables.
 Today: ${today}. Account currency: ${currency}.
 CURRENT PLAN (a campaign being set up, may be empty): ${JSON.stringify(plan || {})}
+APP ACTIONS:
+${catalogText()}
 PROPOSAL WAITING FOR THE PERSON'S CONFIRMATION: ${proposal ? JSON.stringify(proposal).slice(0, 700) : "none"}`;
 
 const STATUS_WORDS = (s) => String(s || "").toLowerCase().replace(/_/g, " ");
@@ -111,8 +117,9 @@ async function findLevelTool(ctx, level, a) {
 }
 
 /** Runs a confirmed proposal. Used for a typed yes here and by the card's Confirm (pages/api/chat/act.js) for the kinds it shares. */
-export async function runProposal(p, { token, accountId, email, currency }) {
+export async function runProposal(p, { token, accountId, email, currency, app }) {
   if (p.kind === "launch") { const out = await executePlan({ token, accountId, plan: p.plan, currency }); return { ok: out.ok, text: out.ok ? out.done : out.error, memo: out.ok ? `created a paused campaign the person confirmed: ${out.campaignId}` : undefined }; }
+  if (p.kind === "app_action") return runWrite({ spec: p.spec, token, accountId, app });
   if (p.kind === "adset_copy") { const out = await runCopy({ token, accountId, spec: p.spec }); return { ok: out.ok, text: out.ok ? out.done : out.error, memo: out.ok ? "duplicated an ad set (paused) at the person's confirmation" : undefined }; }
   if (p.kind === "adset_audience") { const out = await runEdit({ token, accountId, spec: p.spec }); return { ok: out.ok, text: out.ok ? out.done : out.error, memo: out.ok ? "changed the audiences of an ad set the person confirmed" : undefined }; }
   const spec = cleanDo(p.spec);
@@ -146,7 +153,7 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
   if (state?.proposal && state.ask === "confirm") {
     if (NO.test(message)) return { text: "Cancelled. Nothing was changed.", pending: { intent: "operator" } };
     if (YES.test(message) && message.trim().split(/\s+/).length <= 6) {
-      const out = await runProposal(state.proposal, { token, accountId, email, currency });
+      const out = await runProposal(state.proposal, { token, accountId, email, currency, app: ctx.app });
       return { text: out.text, pending: { intent: "operator" }, memo: out.memo };
     }
   }
@@ -185,6 +192,15 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
         st.proposal = { kind: "adset_copy", spec };
         st.summary = describeCopy(c);
         st.item = { title: `Duplicate ${c.adset.name} ${c.copies}x`, do: { kind: "adset_copy", spec } };
+        return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
+      }
+      if (name === "app_read") return await runRead({ actionId: a.action, params: a.params, accountId, app: ctx.app });
+      if (name === "app_write") {
+        const w = await prepareWrite({ actionId: a.action, params: a.params, token, accountId });
+        if (!w.ok) return { ok: false, problem: w.problem };
+        st.proposal = { kind: "app_action", spec: w.spec };
+        st.summary = w.summary;
+        st.item = { title: w.title, do: { kind: "app_action", spec: w.spec } };
         return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
       }
       if (name === "propose_status_change" || name === "propose_budget_change") {

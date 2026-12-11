@@ -29,7 +29,7 @@ function setup(steps, { adsets = [] } = {}) {
     if (/\/campaigns$/.test(p)) return { data: [] };
     if (/\/ads$/.test(p)) return { data: [{ id: "555555", name: "Hero video", creative: { id: "777777" } }] };
     const one = p.match(/^\/(\d+)$/);
-    if (one && entity(one[1])) { const e = entity(one[1]); return { ...e, account_id: account.replace("act_", "") }; }
+    if (one && entity(one[1])) { const e = entity(one[1]); return { account_id: account.replace("act_", ""), ...e }; }
     return { data: [] };
   };
   graphHooks.graphPost = async (path, token, params) => { writes.push({ path, params }); return { id: String(8000000 + ++ids) }; };
@@ -37,6 +37,7 @@ function setup(steps, { adsets = [] } = {}) {
   llmHooks.chat = async () => ({ choices: [{ message: steps[Math.min(i++, steps.length - 1)] }], usage: { prompt_tokens: 10, completion_tokens: 10, cost: 0 } });
   return { writes, account };
 }
+const graphHooksAcct = () => {};
 const teardown = () => { delete graphHooks.graphGet; delete graphHooks.graphPost; delete llmHooks.chat; };
 const run = (account, message, state = null, extra = {}) => runOperator({ message, history: [], state, ctx: { token: "t", accountId: account, today: "2026-12-11" }, currency: "INR", today: "2026-12-11", email: "t@example.com", bill: () => {}, ...extra });
 const sets = (k, extra = {}) => Array.from({ length: k }, () => ({ audience: { kind: "custom", names: ["Buyers 180d"] }, ...extra }));
@@ -125,6 +126,28 @@ export async function runLaunchTests() {
       ok("two paused deep copies into the same campaign", cs.length === 2 && cs.every((w) => w.params.status_option === "PAUSED" && w.params.campaign_id === "7770001" && w.params.deep_copy === true), JSON.stringify(writes));
       ok("says what was made", /2 paused copies/.test(y.text), y.text);
     } finally { teardown(); }
+  }
+  // any app action from the catalog: prepared by the generic tool, ids checked against the account, sent to the app's own route only after yes
+  {
+    const adset = { id: "5550001", name: "new users and all users", effective_status: "PAUSED", campaign_id: "7770001", targeting: {} };
+    const other = { id: "5559999", name: "someone else's ad set", effective_status: "PAUSED" };
+    const { account } = setup([call("app_write", { action: "adset_update", params: { adsetId: "5550001", edits: { name: "renamed", budget: 3500 } } }), say("Prepared.")], { adsets: [adset, { ...other }] });
+    const seen = []; const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => { seen.push({ url: String(url), init }); return { ok: true, status: 200, text: async () => JSON.stringify({ success: true }) }; };
+    const runApp = (msg, st = null) => runOperator({ message: msg, history: [], state: st, ctx: { token: "t", accountId: account, today: "2026-12-11", app: { origin: "https://app.test", cookie: "sid=1" } }, currency: "INR", today: "2026-12-11", email: "t@example.com", bill: () => {} });
+    try {
+      const t = await runApp("rename the ad set new users and all users to renamed and set its budget to 3500");
+      ok("a catalog change is shown with the ad set's name and values, not sent yet", t.pending?.proposal?.kind === "app_action" && /new users and all users \(5550001\)/.test(t.text) && /3500/.test(t.text) && seen.length === 0, t.text);
+      const y = await runApp("yes", t.pending);
+      const sent = seen[0];
+      ok("sent to the app's own route with the person's session", sent && sent.url === "https://app.test/api/fb/adset-update" && sent.init.method === "POST" && sent.init.headers.cookie === "sid=1" && JSON.parse(sent.init.body).edits.budget === 3500, JSON.stringify(seen));
+      ok("says it was done", /^Done/.test(y.text), y.text);
+      // an id from another ad account is refused
+      const { account: acct2 } = setup([call("app_write", { action: "entity_action", params: { entityId: "5559999", action: "pause" } }), say("ok")], { adsets: [{ ...other, account_id: "1" }] });
+      graphHooksAcct(acct2);
+      const bad = await runOperator({ message: "pause it", history: [], state: null, ctx: { token: "t", accountId: acct2, today: "2026-12-11", app: { origin: "https://app.test", cookie: "" } }, currency: "INR", today: "2026-12-11", email: "t@example.com", bill: () => {} });
+      ok("an ad object of another ad account is not prepared", !bad?.pending?.proposal, bad?.text);
+    } finally { globalThis.fetch = realFetch; teardown(); }
   }
   // pausing: proposed, shown, run on yes
   {
