@@ -1,9 +1,11 @@
 import { testHooks as graphHooks } from "../../facebookGraph";
 import { testHooks as llmHooks } from "../llm";
-import { audienceMention, launchFromText, setupMention } from "../launchChat";
+import { audienceMention, launchFromText, recallMention, setupMention } from "../launchChat";
+import { ON_TOPIC } from "../router";
+import { computeEdit } from "../adsetAudience";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName, reviewPlan, executePlan } from "../launchPlan";
-import { buildRequest, appAction, prepareWrite } from "../appActions";
+import { buildRequest, appAction, prepareWrite, runRead } from "../appActions";
 
 // The operator (lib/chat/operator.js) offline: the model is replaced by a SCRIPT of what a model would do each round (call a tool, then answer), the ad account by a small fake.
 // What is checked is the code around the model: tools see the account, what is asked/shown comes from code, a figure the tools did not return cannot stand, and nothing is
@@ -443,6 +445,50 @@ export async function runLaunchTests() {
       ok("a refused custom-conversion shape is retried in another shape", out.ok && writes.some((w) => w.refused) && writes.some((w) => /adsets$/.test(w.path) && !w.refused && w.params.promoted_object?.custom_conversion_id && !w.params.promoted_object?.pixel_id), JSON.stringify(out).slice(0, 300));
     } finally { teardown(); }
   }
+  // found live (battery 5): an id typed from nowhere is never sent to a read; figures with no lookup are withheld; copy of a partnership ad is refused before the yes
+  {
+    const { account } = setup([call("app_read", { action: "ad_preview", params: { adId: "1234567890" } }), say("I could not read that.")]);
+    try {
+      const t = await run(account, "show me a preview of that ad");
+      const r = (t.trace || []).find((x) => x.tool === "app_read");
+      ok("a read with an id that no lookup returned is refused", r && /did not come from a lookup/.test(r.result), JSON.stringify(t.trace || []).slice(0, 300));
+    } finally { teardown(); }
+  }
+  {
+    const { account } = setup([say("The top two: A spent ₹1,250,300 at 4.8x ROAS and 2.8% CTR; B spent ₹980,450 at 5.2x ROAS and 2.6% CTR.")]);
+    try {
+      const t = await run(account, "compare the top two ads from that list");
+      ok("spend / ROAS figures with no lookup are withheld", /do not have those numbers/.test(t.text) && !/1,250,300/.test(t.text), t.text);
+    } finally { teardown(); }
+  }
+  {
+    const ad = { id: "120252528047300425", name: "QA L1 ad", creative: { id: "1", effective_object_story_id: "1_2", instagram_branded_content: { x: 1 } } };
+    const { account } = setup([say("x")], { adsets: [ad] });
+    try {
+      const copy = await prepareWrite({ actionId: "ad_update", params: { adId: ad.id, copy: { headline: "New" } }, token: "t", accountId: account });
+      const rename = await prepareWrite({ actionId: "ad_update", params: { adId: ad.id, name: "QA L1 ad v2" }, token: "t", accountId: account });
+      ok("copy of a partnership ad is refused up front, a rename is not", !copy.ok && /partnership/i.test(copy.problem) && rename.ok, JSON.stringify([copy, rename]).slice(0, 300));
+    } finally { teardown(); }
+  }
+  {
+    const as = { id: "120252527226250425", name: "QA copy A", effective_status: "PAUSED", targeting: { custom_audiences: [{ id: "444444" }], excluded_custom_audiences: [] } };
+    const { account } = setup([say("x")], { adsets: [as] });
+    try {
+      const c = await computeEdit({ token: "t", accountId: account, spec: { adsetId: as.id, addExclude: ["444444"] } });
+      ok("an audience cannot be both included and excluded", /both included and excluded/.test(c.error || ""), JSON.stringify(c).slice(0, 300));
+    } finally { teardown(); }
+  }
+  {
+    const real = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ campaigns: Array.from({ length: 104 }, (_, i) => ({ id: String(100000000000000 + i), name: `Campaign number ${i} with a fairly long descriptive name for padding`, effectiveStatus: i < 13 ? "ACTIVE" : "PAUSED", objective: "OUTCOME_SALES", filler: "x".repeat(200) })) }) });
+    try {
+      const r = await runRead({ actionId: "campaigns", params: {}, accountId: "act_1", app: { origin: "http://x", cookie: "" } });
+      ok("a long list is summarised with the real total and a count per status", r.total === 104 && r.by_status?.active === 13 && r.by_status?.paused === 91, JSON.stringify(r).slice(0, 300));
+    } finally { globalThis.fetch = real; }
+  }
+  ok("interest, location and language searches are on topic", ["search interests for yoga", "search locations for Jaipur", "search languages for Hindi"].every((q) => ON_TOPIC.test(q)));
+  ok("questions about the earlier answer go to the operator, numbers questions do not", recallMention("what was the first change in the campaign history you showed?") && recallMention("how many changes did you list?") && !recallMention("which of the ads you listed had the best ROAS?"));
+  ok("balance, spend cap, interest search and preview are setup questions", ["is this account low on balance or near its spend cap?", "search interests for yoga", "show me a preview of that ad", "what changed in this account in the last 24 hours?"].every((q) => setupMention(q)));
   // no cancels
   {
     const { writes, account } = setup([say("x")]);

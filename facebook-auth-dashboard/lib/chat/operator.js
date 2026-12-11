@@ -18,11 +18,11 @@ import { TYPE_WORDS, cleanPlan, describePlan, executePlan, fetchAudiences, revie
 
 const YES = /^\W*(yes|y|yep|yeah|yup|confirm(ed)?|go ahead|do it|launch( it)?|proceed|create( it)?|ok(ay)?|sure|looks good|perfect|correct|haan|ha)\b/i;
 const NO = /^\W*(no|nope|cancel|stop|never ?mind|forget it|abort|don'?t)\b/i;
-const PROMISE = /\b(one moment|a moment|let me (check|look|verify|find|see|confirm|pull|fetch|take a look)|i('| wi)ll (check|look|verify|find|now|pull|fetch|confirm|get)|checking (that|now)|give me a (moment|second|sec))\b/i;
+const PROMISE = /\b(one moment|a moment|let me (check|look|verify|find|see|confirm|pull|fetch|take a look)|i('| wi)ll (check|look|verify|find|now|pull|fetch|confirm|get|prepare|propose|set up|make|do that|do it|restore|rename|change|update)|i am (now )?(preparing|proposing)|preparing (that|the) change|checking (that|now)|give me a (moment|second|sec))\b/i;
 // Text only the code may write: a model that types it has made up a proposal that nothing backs.
 const FAKE_PROPOSAL = /not made yet|reply \*{0,2}yes\*{0,2} to (make|create|run|confirm|apply)|here (is|are) the (\d+ )?changes?\b/i;
 // A question about how things stand NOW: answered only from a lookup in this very turn (earlier messages may describe changes that were only proposed).
-const STATE_Q = /\b(what|which|how many|is|are|does|do|show|list|tell me)\b[^.?!]*\b(target|audience|status|paused|active|budget|ad ?sets?|ads?|campaigns?|optimi[sz]ed|countries|ages?|pixels?|named|called|cbo|abo|created)\b/i;
+const STATE_Q = /\b(what|which|how many|is|are|does|do|show|list|tell me)\b[^.?!]*\b(target|audience|status|paused|active|budget|ad ?sets?|ads?|campaigns?|optimi[sz]ed|countries|ages?|pixels?|named|called|cbo|abo|created|headline|copy|primary text|description|name)\b/i;
 const RANK_CACHE = new Map(); // account|level|metric|days|order -> { at, rows }: asking again within 10 minutes does not repeat Meta's slow report
 // The model asking the person for something it can look up itself (which campaign an ad set belongs to), before any lookup
 const ASKS_LOOKUP = /\b(could|can|would) you (please )?(confirm|tell me|provide|specify|clarify)\b|\bI need (to find|to know|the (exact )?name)\b/i;
@@ -88,6 +88,8 @@ Rules:
 - One message can ask for several things (duplicate + rename + add audience + pause another ad set): prepare every part in the same round, put chosen names in copy_names, and for any part that needs no change (already paused, already has the audience) say so in your reply. Never drop a part silently.
 - If the person says the new ad set(s) go into an existing campaign ("the campaign launched/created today", "this campaign", a name), set plan.campaign.existing_campaign_id BEFORE anything else: the campaign's goal and budget (ABO/CBO) come from Meta, so never ask for a budget, ABO/CBO or goal for it. Find it with recent_campaigns / find_campaigns. If more than one campaign fits, or none is named at all, call ask_user (title "Which campaign?", options from the lookup, label = name + created date + status) and wait: never pick one silently. When exactly one fits, the proposal names it and nothing is made until they confirm.
 - Never reply with a promise ("let me check", "one moment"): do the lookup in the same turn, then answer.
+- A question about what YOUR earlier message showed ("the first change in the history you showed", "how many did you list") is answered from that earlier message, quoted exactly, without a lookup. Count the rows you actually listed. If the earlier message is not in the conversation above, say so.
+- What an ad says (primary text, headline, description, link) is read with app_read ad_creative in THIS turn. Never take it from an earlier proposal: a change that was only proposed, rejected or superseded is NOT in the ad. If the lookup does not show the field, say you cannot read it. Ids for app_read always come from find_* / earlier lookups, never typed from memory. The ad's name is the exact name the lookup returned: never add a number or "Ad 1" to it.
 - Age range, gender and countries have defaults (ages 18–65, all genders, India): never ask for them; use the defaults and mention them in the summary.
 - When you need the person to pick from a short list (which ad, which audience, which pixel), call ask_user with the real options instead of asking in words. A best / top / worst performing campaign, ad set or ad without a name: call top_performers with the right level (and metric if they named one), then ask_user with one multi=true question listing those rows (label = name plus its key figures, send = the exact name with what to do with it, e.g. 'copy the ad "<exact name>"'); when they pick, use every picked item. Never ask 'which one (name)?' in words. The search covers the WHOLE ad account unless the person limits it: an ad to reuse is almost never in the campaign being built (a new campaign has no ads), so never look only inside that campaign and never tell the person to go create ads first. 'Suggest ads', 'which ads should be pushed / reused' means the same top_performers + ask_user.
 - Facts about the account (audiences, ad sets, campaigns, ads, pixels, sizes, ids) come ONLY from tool results. Never invent a name, id or number. Use tools instead of saying you cannot see something: you can see audiences, ad sets, campaigns, ads and pixels.
@@ -206,7 +208,7 @@ export async function runProposals(list, env) {
   }
   const done = rows.filter((r) => r.ok).length;
   const head = done === rows.length ? `Done: all ${rows.length} changes were made.` : `${done} of ${rows.length} changes were made. The others did not go through, nothing was changed for those.`;
-  return { ok: done === rows.length, text: `${head}\n\n${rows.map((r, i) => `${i + 1}. ${r.ok ? "Done" : "Not done"}: ${String(r.text).split("\n")[0]}`).join("\n")}`, memo: rows.map((r) => r.memo).filter(Boolean).join("; ") || undefined };
+  return { ok: done === rows.length, text: `${head}\n\n${rows.map((r, i) => `${i + 1}. ${r.ok ? "Done" : "Not done"}: ${String(r.text).split("\n")[0].replace(/^(Done|Not done):\s*/i, "")}`).join("\n")}`, memo: rows.map((r) => r.memo).filter(Boolean).join("; ") || undefined };
 }
 
 /** Some providers answer a tool call as plain text ("find_adsets(query=\"new users\")", "list_audiences"). Read it as the call it is, when the name is one of ours. */
@@ -372,7 +374,12 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         add({ kind: "adset_copy", spec }, describeCopy(c), `Duplicate ${c.adset.name} ${c.copies}x${c.addNames.length ? ` and add ${c.addNames.join(", ")}` : ""}`, { kind: "adset_copy", spec });
         return { ok: true, summary: "Prepared. The code will show the person the exact change and ask them to confirm.", prepared_so_far: st.steps.length, next: "If the person asked for more things than are prepared so far, call the tools for the rest NOW, all together. If everything they asked for is prepared, reply with one short sentence." };
       }
-      if (name === "app_read") return await runRead({ actionId: a.action, params: a.params, accountId, app: ctx.app });
+      if (name === "app_read") {
+        // An id typed from memory (or invented: "1234567890") is never sent to the app: it must have come back from a lookup in this turn.
+        const bad = [...new Set(JSON.stringify(a.params || {}).match(/\b\d{6,}\b/g) || [])].filter((id) => !knownIds.has(id) && id !== String(accountId).replace(/^act_/, "") && !String(ctx.userText || "").includes(id));
+        if (bad.length) return { ok: false, problem: `The id ${bad[0]} did not come from a lookup in this turn. Look the item up by name first (find_adsets / find_campaigns / find_ads) and use the id of the matching row, then call this again.` };
+        return await runRead({ actionId: a.action, params: a.params, accountId, app: ctx.app });
+      }
       if (name === "app_write") {
         const w = await prepareWrite({ actionId: a.action, params: a.params, token, accountId, userText: ctx.userText });
         if (!w.ok) return problem(w.problem);
@@ -402,7 +409,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   const msgs = [{ role: "system", content: SYSTEM({ today, currency, plan: st.plan, proposals: waiting }) }, ...recent, { role: "user", content: userTurn }];
   let final = "";
   const startedAt = Date.now();
-  let nudged = false; let promised = 0; let asked = false;
+  let nudged = false; let promised = 0; let asked = false; let figsNudged = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const json = await chat({ messages: msgs, tools: TOOLS, model: CHAT_MODEL.id, maxTokens: 2500, temperature: 0, signal, timeoutMs: 55000 });
     bill?.(json);
@@ -426,6 +433,16 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       if (invented.length) {
         if (!nudged && round < MAX_ROUNDS - 1) { nudged = true; msgs.push({ role: "assistant", content: final }, { role: "user", content: "[system] Your answer states ids that no tool returned in this turn. Do not answer from memory: look the items up now (find_campaigns / find_adsets / find_ads / app_read, e.g. entity_details for an ad set's campaign) and answer using only the ids they return." }); continue; }
         final = "I can't answer that reliably: I have no looked-up ids to base it on, and I won't state ids from memory. Ask me again and I will check Meta for the exact campaign and ad set ids first.";
+      }
+      // Money, ROAS and percentage figures in an answer with no lookup this turn must already be in the conversation (an earlier answer or the person's own words): never made up.
+      if (!trace.length && !st.steps.length && !st.questions && !st.asks && !st.list) {
+        const digits = (t) => String(t).replace(/,/g, "").match(/\d+(?:\.\d+)?/g) || [];
+        const corpus = new Set([...history.slice(-8).flatMap((h) => digits(h.content)), ...digits(message)]);
+        const figs = (final.match(/(?:₹|Rs\.?\s?|INR\s?)\s?\d[\d,]*(?:\.\d+)?|\b\d+(?:\.\d+)?\s?x\b|\b\d+(?:\.\d+)?\s?%/gi) || []).map((f) => digits(f)[0]).filter((d) => d && !corpus.has(d));
+        if (figs.length >= 2) {
+          if (!figsNudged && round < MAX_ROUNDS - 1) { figsNudged = true; msgs.push({ role: "assistant", content: final }, { role: "user", content: "[system] Your answer states spend / ROAS / percentage figures that no tool returned in this turn and that are not in the conversation. Do not answer from memory: look them up now (top_performers, find_ads, find_adsets, find_campaigns, app_read) and use only what the tools return. If you cannot look them up, say so without figures." }); continue; }
+          final = "I do not have those numbers in front of me, and I will not state figures from memory. Ask it as one plain question with a period, for example \"compare the top 2 ads by purchases in the last 7 days on spend, ROAS and CTR\", and I will read them from Meta.";
+        }
       }
       if (FAKE_PROPOSAL.test(final) && !st.steps.length) final = "I have not prepared any change yet, so nothing is waiting for your confirmation. Tell me what to change and I will prepare it.";
       break;
