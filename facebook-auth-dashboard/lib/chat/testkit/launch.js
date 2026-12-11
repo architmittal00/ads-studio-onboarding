@@ -3,6 +3,7 @@ import { testHooks as llmHooks } from "../llm";
 import { audienceMention, launchFromText, setupMention } from "../launchChat";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName } from "../launchPlan";
+import { buildRequest, appAction } from "../appActions";
 
 // The operator (lib/chat/operator.js) offline: the model is replaced by a SCRIPT of what a model would do each round (call a tool, then answer), the ad account by a small fake.
 // What is checked is the code around the model: tools see the account, what is asked/shown comes from code, a figure the tools did not return cannot stand, and nothing is
@@ -116,6 +117,12 @@ export async function runLaunchTests() {
       ok("the waiting change is kept after a question", t2.pending?.ask === "confirm" && t2.pending?.proposals?.length === 1, JSON.stringify(t2.pending).slice(0, 200));
       ok("nothing written yet", writes.length === 0);
     } finally { teardown(); }
+  }
+  // the ad account in a read/write is the conversation's, whatever the model typed
+  {
+    const r = buildRequest(appAction("custom_conversions"), { accountIds: "act_1234567890" }, "act_555");
+    const r2 = buildRequest(appAction("pixels"), { accountId: "act_999" }, "act_555");
+    ok("an invented ad account id is replaced by the conversation's", r.accountIds === "act_555" && r2.accountId === "act_555", JSON.stringify([r, r2]));
   }
   // setup questions (custom conversions, pixels, rules) are read by the operator, never answered with a performance number
   {
