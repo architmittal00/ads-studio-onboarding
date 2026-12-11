@@ -305,6 +305,8 @@ export function buildTargeting(fields) {
 
   if (fields.audienceType === "advantage_plus") {
     targeting.targeting_automation = { advantage_audience: 1 };
+    // Meta (code 100, subcode 1870189): with Advantage+ audience the maximum age cannot be below 65. A narrower range goes in as a suggestion.
+    if (targeting.age_max < 65) { targeting.age_range = [targeting.age_min, targeting.age_max]; targeting.age_max = 65; }
   } else if (fields.audienceType === "interest" && fields.interests?.length) {
     // Interests, behaviors and demographics picked from Meta's Detailed Targeting search (see lib/detailedTargeting.js).
     applyDetailedTargeting(targeting, fields.interests);

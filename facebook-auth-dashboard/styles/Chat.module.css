@@ -500,6 +500,6 @@
 .doDiff { font-size: 13px; color: var(--t2); }
 .doRow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .doNote { font-size: 11.5px; color: var(--t3, var(--t2)); }
-.doDone { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12.5px; font-weight: 700; color: var(--t1); }
+.doDone { white-space: pre-line; line-height: 1.55; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12.5px; font-weight: 700; color: var(--t1); }
 .doError { font-size: 12.5px; color: #c0392b; }
 @media (max-width: 768px) { .doBtn { padding: 10px 16px; } .doPanel .doRow button { min-height: 40px; } }

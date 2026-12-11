@@ -243,6 +243,15 @@ export function buildPayloads(plan, currency) {
   return { campaign, adsets };
 }
 
+/** Meta's raw error ("Invalid parameter — Title — message — (code 100, subcode …, trace …)") as { why, fix }: no codes or trace ids. */
+export function plainMetaError(raw) {
+  const t = String(raw || "").replace(/\s*\(code \d+[^)]*\)\s*$/i, "").replace(/^Invalid parameter\s*—\s*/i, "").trim();
+  const [first, ...rest] = t.split(/\s+—\s+/);
+  const fixHint = rest.length ? rest.join(" — ") : "";
+  if (/maximum age audience control/i.test(t)) return { why: "Advantage+ audience does not allow a maximum age below 65.", fix: "Use a custom or interest audience if you need a strict age range." };
+  return { why: first || "Meta did not accept it.", fix: fixHint };
+}
+
 /** Creates the plan in Meta, everything paused. A step that fails is reported and does not stop the others; nothing is deleted or switched on. */
 export async function executePlan({ token, accountId, plan: rawPlan, currency }) {
   const env = { token, accountId, currency, cache: {} };
@@ -274,6 +283,9 @@ export async function executePlan({ token, accountId, plan: rawPlan, currency })
   }
   const okSets = steps.filter((s) => s.type === "adset" && s.success).length;
   const failed = steps.filter((s) => !s.success);
-  const done = `Created, paused: the campaign "${campaign.name}" with ${okSets} of ${adsets.length} ad set${adsets.length === 1 ? "" : "s"}${plan.ads.length ? ` and ${steps.filter((s) => s.type === "ad" && s.success).length} ad${steps.filter((s) => s.type === "ad" && s.success).length === 1 ? "" : "s"}` : ""}. Nothing is switched on: review it in Ads Manager, or tell me to turn it on.${failed.length ? `\n\nDid not go through:\n${failed.map((s) => `- ${s.type === "adset" ? "Ad set" : "Ad"} "${s.name}": ${s.error}`).join("\n")}` : ""}`;
+  const adsOk = steps.filter((s) => s.type === "ad" && s.success).length;
+  const doneLine = `Created, paused: the campaign "${campaign.name}" with ${okSets} of ${adsets.length} ad set${adsets.length === 1 ? "" : "s"}${plan.ads.length ? ` and ${adsOk} ad${adsOk === 1 ? "" : "s"}` : ""}. Nothing is switched on: review it in Ads Manager, or tell me to turn it on.`;
+  const failBlock = failed.map((s) => { const e = plainMetaError(s.error); return `✗ ${s.type === "adset" ? "Ad set" : "Ad"} "${s.name}" was not created\n   Why: ${e.why}${e.fix ? `\n   Fix: ${e.fix}` : ""}`; }).join("\n");
+  const done = `${doneLine}${failed.length ? `\n\n${failBlock}` : ""}`;
   return { ok: okSets > 0, steps, campaignId, done, error: okSets ? undefined : `The campaign was created (paused) but Meta did not accept any ad set: ${failed[0]?.error || "unknown error"}` };
 }
