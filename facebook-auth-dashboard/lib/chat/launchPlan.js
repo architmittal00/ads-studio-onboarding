@@ -128,7 +128,7 @@ export async function reviewPlan(rawPlan, env) {
 
   const needAudiences = plan.adsets.some((a) => a.audience.kind === "custom" || a.audience.exclude.length);
   const audiences = needAudiences ? await fetchAudiences(env) : [];
-  const needPixel = obj && plan.adsets.some((a) => (OBJECTIVES[c.objective].goals[a.goal || Object.keys(obj.goals)[0]] || {}).pixel);
+  const needPixel = obj && plan.adsets.length > 0; // also read for the summary: it names the pixel it will use
   const pixels = needPixel ? await (env.cache.pixels ||= graphGetAllPages(`/${env.accountId}/adspixels`, env.token, { fields: "id,name", limit: 100 }).then((r) => r.data || []).catch(() => [])) : [];
 
   // "optimise for <a custom conversion>": looked up in the account (a saved custom conversion carries its own event, so it needs no event type and no pixel choice)
@@ -184,6 +184,7 @@ export async function reviewPlan(rawPlan, env) {
     // budget
     if (c.budget_mode === "ABO" && !a.budget_amount) questions.push(`${who}: what daily budget? (for example ₹500 a day)`);
   });
+  for (const a of plan.adsets) if (a.pixelId) a.pixelName = (pixels.find((x) => String(x.id) === String(a.pixelId)) || {}).name || null;
   // the same question for several ad sets is asked once
   const seen = new Set();
   for (let k = 0; k < questions.length; k++) {
@@ -260,7 +261,7 @@ export function describePlan(plan, currency) {
     const who = au.kind === "custom" ? `custom audience ${au.resolved.map((x) => x.name).join(" + ")}` : au.kind === "interests" ? `interests ${(au.interests || []).map((x) => x.name).join(", ")}` : au.kind === "advantage_plus" ? "Advantage+ audience" : "broad (no audience set)";
     const ex = au.excluded.length ? `, excluding ${au.excluded.map((x) => x.name).join(" + ")}` : "";
     const g = obj.goals[a.goal];
-    lines.push(`${i + 1}. **${a.name}** · ${who}${ex} · ${a.countries.join(", ")} · ages ${a.age_min || 18}–${a.age_max || 65}${a.gender && a.gender !== "all" ? ` · ${a.gender}` : ""} · optimised for ${a.customConversionName ? `custom conversion ${a.customConversionName}` : g.label}${a.pixelId ? " (pixel set)" : ""}${c.budget_mode === "ABO" ? ` · ${money(currency, a.budget_amount)} a day` : ""}`);
+    lines.push(`${i + 1}. **${a.name}** · ${who}${ex} · ${a.countries.join(", ")} · ages ${a.age_min || 18}–${a.age_max || 65}${a.gender && a.gender !== "all" ? ` · ${a.gender}` : ""} · optimised for ${a.customConversionName ? `custom conversion ${a.customConversionName}` : g.label}${a.pixelId ? ` (pixel: ${a.pixelName || a.pixelId})` : ""}${c.budget_mode === "ABO" ? ` · ${money(currency, a.budget_amount)} a day` : ""}`);
   });
   lines.push(plan.ads.length ? `- Ads in every ad set: ${plan.ads.map((x) => `"${x.name}" (the creative of the existing ad "${x.sourceName}")`).join(", ")}` : "- No ads yet: the ad sets are created empty (add ads with Launch Ad or Bulk Launch Ads).");
   lines.push("- Everything is created **paused**, so nothing spends until you turn it on.");

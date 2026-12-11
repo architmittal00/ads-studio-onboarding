@@ -420,6 +420,15 @@ export async function runLaunchTests() {
       ok("a made-up campaign id is replaced by the campaign being worked on", /existing campaign/i.test(t.text) && /Sentinel Testing Archit/.test(t.text), t.text);
     } finally { teardown(); }
   }
+  // the summary names the pixel it will use
+  {
+    const plan = { campaign: { objective: "SALES", budget_mode: "ABO" }, adsets: [{ audience: { kind: "advantage_plus", names: [] }, goal: "purchases", budget_amount: 500 }], ads: [] };
+    const { account } = setup([call("propose_launch_campaign", { plan }), say("ok")]);
+    try {
+      const t = await run(account, "launch a sales campaign, one broad ad set, 500 a day, optimise for purchases");
+      ok("the proposal says which pixel it will use", /pixel: Main pixel/.test(t.text), t.text);
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);
