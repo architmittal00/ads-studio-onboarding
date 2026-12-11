@@ -28,9 +28,11 @@ export function decide(cands) {
 
 const cache = new Map(); // account -> { at, items }  (one list per server instance; short-lived)
 const TTL_MS = 10 * 60 * 1000;
+/** After something was created or renamed the cached list is out of date: drop it. */
+export function forgetCatalog(accountId) { cache.delete(accountId); }
 async function structure(ctx) {
   const hit = cache.get(ctx.accountId);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.items;
+  if (hit && Date.now() - hit.at < (ctx.maxAgeMs ?? TTL_MS)) return hit.items;
   const [camps, sets] = await Promise.all([
     graphGetAllPages(`/${ctx.accountId}/campaigns`, ctx.token, { fields: "id,name,effective_status", limit: 200 }),
     graphGetAllPages(`/${ctx.accountId}/adsets`, ctx.token, { fields: "id,name,effective_status,campaign{name}", limit: 200 }),
