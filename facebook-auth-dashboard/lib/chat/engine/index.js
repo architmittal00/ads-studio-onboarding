@@ -112,7 +112,7 @@ export async function runChatTurn(params) {
     stopCheck();
     if (!out) return null;
     const blocks = [{ type: "markdown", text: out.text }, ...(out.item ? [{ type: "actions", items: [out.item] }] : [])];
-    return { ...reply(out.text, { intent: "operator", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}) }), blocks };
+    return { ...reply(out.text, { intent: "operator", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}), ...(out.trace?.length ? { trace: out.trace.map((t) => `${t.tool}(${t.args}) -> ${t.result}`) } : {}) }), blocks };
   };
   if (opState || launchFromText(message) || audienceMention(message)) { const out = await operate(); if (out) return out; }
 

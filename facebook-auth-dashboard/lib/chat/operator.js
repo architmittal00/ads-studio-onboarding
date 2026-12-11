@@ -133,6 +133,13 @@ async function runProposalNow(p, { token, accountId, email, currency, app }) {
   return { ok: out.ok, text: out.ok ? `${out.done}\n\n${out.change.text}` : out.error, memo: out.ok ? "changed in the account at the person's confirmation" : undefined };
 }
 
+/** One operator turn; `trace` lists each tool the model called with a short form of its arguments and result (shown in the answer's details, for finding out why it did what it did). */
+export async function runOperator(params) {
+  const trace = [];
+  const out = await runOperatorInner({ ...params, trace });
+  return out ? { ...out, trace } : out;
+}
+
 /** Several confirmed changes, one after the other (they are independent: one failing does not stop the rest). The result lists each. */
 export async function runProposals(list, env) {
   if (list.length === 1) return runProposal(list[0], env);
@@ -168,7 +175,7 @@ const numbersIn = (t) => (String(t).match(/\b\d[\d,.]*\s?[KkMm]\b/g) || []).map(
  * One operator turn. `state` is the thread's pending object when its intent is "operator".
  * -> null (hand the message to the reporting chat) | { text, pending, item?, memo? }
  */
-export async function runOperator({ message, history = [], state = null, ctx, currency, today, signal, bill, email }) {
+async function runOperatorInner({ message, history = [], state = null, ctx, currency, today, signal, bill, email, trace }) {
   const { token, accountId } = ctx;
   const env = { token, accountId, currency, cache: {} };
   // The change that was shown: a plain yes runs it, a plain no drops it.
@@ -266,6 +273,7 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
     for (const c of calls) {
       let args = {}; try { args = JSON.parse(c.function?.arguments || "{}"); } catch { args = {}; }
       const out = await exec(c.function?.name, args);
+      trace.push({ tool: c.function?.name, args: JSON.stringify(args).slice(0, 260), result: JSON.stringify(out).slice(0, 260) });
       results.push(JSON.stringify(out));
       if (/^(find_|list_|app_read)/.test(c.function?.name || "")) for (const id of JSON.stringify(out).match(ID_TOKEN) || []) knownIds.add(id);
       msgs.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(out).slice(0, 14000) });
