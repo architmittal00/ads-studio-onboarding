@@ -13,8 +13,8 @@ export const textOf = (msg) => {
 // Test seam: lib/chat/testkit replaces the model with a deterministic stand-in so whole conversations run offline. Never set in production.
 export const testHooks = {};
 
-export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, temperature = 0.2, signal, timeoutMs = 90000, fast = false, reasoning = "auto" }) {
-  if (testHooks.chat) return testHooks.chat({ messages, model, maxTokens, temperature, fast });
+export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, temperature = 0.2, signal, timeoutMs = 90000, fast = false, reasoning = "auto", tools = null }) {
+  if (testHooks.chat) return testHooks.chat({ messages, model, maxTokens, temperature, fast, tools });
   let res; let text;
   // Quick calls (understanding, planning, writing from evidence) do not need hidden reasoning, which made a write take anywhere from 2 to 70 seconds.
   // CHAT_REASONING=on turns it back on; a provider that rejects the setting is retried without it.
@@ -23,7 +23,7 @@ export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, 
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "HTTP-Referer": process.env.APP_URL || "http://localhost", "X-Title": "Sentinel chat" },
-      body: JSON.stringify({ model, messages, temperature, max_tokens: maxTokens, usage: { include: true }, provider: { data_collection: "deny", ...(fast ? { sort: "throughput" } : {}) }, ...(withReasoning ? {} : { reasoning: { enabled: false } }) }),
+      body: JSON.stringify({ model, messages, ...(tools ? { tools, tool_choice: "auto" } : {}), temperature, max_tokens: maxTokens, usage: { include: true }, provider: { data_collection: "deny", ...(fast ? { sort: "throughput" } : {}) }, ...(withReasoning ? {} : { reasoning: { enabled: false } }) }),
     });
     return { r, t: await r.text() };
   };

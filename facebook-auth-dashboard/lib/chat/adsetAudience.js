@@ -69,6 +69,12 @@ export async function proposeEdit({ token, accountId, edit }) {
   const bad = [...add.bad, ...remove.bad, ...addEx.bad, ...rmEx.bad];
   if (bad.length) return { text: bad.map((b) => (b.options.length ? `"${b.n}" matches more than one audience (${b.options.map((o) => o.name).join(", ")}). Which one?` : `I could not find an audience called "${b.n}" in this ad account.`)).join("\n") };
   if (![add, remove, addEx, rmEx].some((x) => x.ids.length)) return { text: "Tell me which audience to add or remove, and which ad set." };
+  if (ID.test(String(e.adset_id || ""))) {
+    const spec = { adsetId: String(e.adset_id), add: add.ids, remove: remove.ids, addExclude: addEx.ids, removeExclude: rmEx.ids };
+    const c = await computeEdit({ token, accountId, spec });
+    if (c.error) return { text: c.error };
+    return { spec, text: `Here is the change, not made yet:\n\n${describeEdit(c)}`, summary: c };
+  }
   const matches = await findAdsets({ token, accountId }, e.adset);
   if (!matches.length) return { text: `I could not find an ad set called "${e.adset || ""}" in this ad account. What is it called?` };
   const exact = matches.filter((a) => a.name.trim().toLowerCase() === String(e.adset || "").trim().toLowerCase());
