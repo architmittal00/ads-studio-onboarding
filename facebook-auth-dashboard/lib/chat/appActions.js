@@ -1,0 +1,156 @@
+import { graphGet } from "../facebookGraph";
+
+// Everything a person can do by hand in this app, as one catalog the chat can use. Each entry is one of the app's own API routes (pages/api/...): the chat calls the very same route the screen calls,
+// with the person's own session, so every check the screen has (id formats, limits, Meta's error text) applies unchanged. New screen feature => one line here and the chat can do it.
+//   read  : looked up by the model, result handed back (trimmed).
+//   write : never run by the model. It is prepared, the code shows the exact request with names for the ids, and it runs only after the person confirms.
+// `force` values are written over whatever the model sent (copies are always created paused, the ad account is always this conversation's).
+// `ids` names the params holding ad objects of THIS ad account: each must belong to it, else nothing is prepared.
+const A = (id, kind, method, path, about, params, extra = {}) => ({ id, kind, method, path, about, params, ...extra });
+
+export const APP_ACTIONS = [
+  // ---- looking things up
+  A("campaigns", "read", "GET", "/api/fb/campaigns-list", "Campaigns with their full settings (budget, objective, bid strategy, status).", "accountId, campaignId?, since?, until? (YYYY-MM-DD), onlyWithSpend?"),
+  A("adsets", "read", "GET", "/api/fb/adsets-list", "Ad sets with targeting, budget, goal, status; one campaign's ad sets or one ad set.", "accountId, campaignId?, adsetId?, since?, until?, onlyWithSpend?"),
+  A("ad", "read", "GET", "/api/fb/ads-list", "One ad's full detail (creative, copy, link, status).", "adId"),
+  A("entity_details", "read", "GET", "/api/fb/entity-details", "How one campaign / ad set / ad is set up right now.", "level (campaign|adset|ad), id"),
+  A("entity_history", "read", "GET", "/api/fb/entity-history", "Activity log (who changed what) for one campaign / ad set / ad.", "accountId, level, entityId"),
+  A("recent_changes", "read", "GET", "/api/fb/recent-changes", "What changed in the account lately.", "accountId, hours?"),
+  A("custom_audiences", "read", "GET", "/api/fb/custom-audiences", "Custom audiences of the account (use list_audiences to show them to the person).", "accountId"),
+  A("pixels", "read", "GET", "/api/fb/pixels", "Pixels with when each last fired.", "accountId"),
+  A("pixel_events", "read", "GET", "/api/fb/pixel-events", "Events a pixel received in a date range.", "accountId, pixelId, since?, until? (YYYY-MM-DD)"),
+  A("custom_conversions", "read", "GET", "/api/fb/custom-conversions", "Saved custom conversions.", "accountIds (comma separated)"),
+  A("balances", "read", "GET", "/api/fb/account-balances", "Balance / money state per ad account.", ""),
+  A("low_balance", "read", "GET", "/api/fb/low-balance", "Accounts running low on spend cap.", "accountIds (comma separated)"),
+  A("ad_preview", "read", "GET", "/api/fb/ad-preview", "Rendered preview of an ad.", "adId"),
+  A("ad_creative_info", "read", "POST", "/api/fb/ad-creative-info", "Name, landing page and creative kind for ads.", "adIds (array)"),
+  A("account_creatives", "read", "GET", "/api/fb/account-creatives", "Existing creatives of the account (for swapping an ad's creative).", "accountId"),
+  A("interest_search", "read", "GET", "/api/fb/interest-search", "Search interests to target.", "q, limit?, accountId"),
+  A("targeting_search", "read", "GET", "/api/fb/targeting-search", "Search locations or languages for targeting.", "q, type (location|language), limit?"),
+  A("copy_source_ads", "read", "GET", "/api/fb/copy-ads/source-ads", "Browse ads (any account the person can use) to copy.", "accountId, since?, until?"),
+  A("copy_adset_ads", "read", "GET", "/api/fb/copy-ads/adset-ads", "Ads of one ad set, ready to copy.", "adsetId"),
+  A("rules_check", "read", "GET", "/api/fb/rules/check", "Check an ad account against the account health rules.", "accountId"),
+  A("custom_rules", "read", "GET", "/api/fb/custom-rules", "The person's saved custom alert rules.", ""),
+  A("partnership_mine", "read", "GET", "/api/fb/partnership/mine", "The account's partnership ads.", "accountId, igUserId?, since?, until?"),
+  A("partnership_permissions", "read", "GET", "/api/fb/partnership/permissions", "Partnership permission requests and their state.", "igUserId"),
+  // ---- changing things (always confirmed first)
+  A("ad_update", "write", "POST", "/api/fb/ad-update", "Edit one ad: rename, pause / turn on, change its copy, or swap in an existing creative.", "adId, name?, status? (ACTIVE|PAUSED), copy? {primaryText?, headline?, description?}, creativeId?", { ids: ["adId"] }),
+  A("adset_update", "write", "POST", "/api/fb/adset-update", "Edit one ad set. Only list what changes.", "adsetId, edits {name?, status? ACTIVE|PAUSED, budget? (whole currency), bidStrategy?, bidAmount?, roasFloor?, startTime?, endTime?, attributionSetting?, ageMin?, ageMax?, gender?, locations?, excludedLocations?, languages?, interests?, customAudiences? [{id}], excludedCustomAudiences? [{id}], advantageAudience?, placementType?}", { ids: ["adsetId"] }),
+  A("campaign_update", "write", "POST", "/api/fb/campaign-update", "Edit one campaign. Only list what changes.", "campaignId, edits {name?, status? ACTIVE|PAUSED, budget? (whole currency), bidStrategy?, spendCap? (null removes it), stopTime?}", { ids: ["campaignId"] }),
+  A("campaign_budget_mode", "write", "POST", "/api/fb/campaign-budget-mode", "Switch a campaign between campaign budget (CBO) and ad set budgets (ABO).", "campaignId, to (campaign|adset), then for campaign: budget, budgetType (daily|lifetime); for adset: budgets [{adsetId, amount}] for EVERY ad set", { ids: ["campaignId"] }),
+  A("entity_action", "write", "POST", "/api/fb/entity-action", "Pause, turn on, or set the daily / lifetime budget of one campaign, ad set or ad.", "entityId, action (pause|activate|set_daily_budget|set_lifetime_budget), value? (whole currency, for budgets)", { ids: ["entityId"] }),
+  A("entity_action_batch", "write", "POST", "/api/fb/entity-action-batch", "Pause or turn on many campaigns / ad sets / ads at once (up to 50).", "entityIds (array), action (pause|activate)", { ids: ["entityIds"] }),
+  A("duplicate_ad", "write", "POST", "/api/fb/duplicate-ad", "Copy one ad into an ad set of this account (same creative). Created paused.", "sourceAdId, destinationAdsetId, name?", { ids: ["sourceAdId", "destinationAdsetId"], force: { status: "PAUSED" }, account: "accountId" }),
+  A("duplicate_campaign", "write", "POST", "/api/fb/duplicate-campaign", "Duplicate a whole campaign (ad sets and ads) in this account. Created paused.", "sourceCampaignId, name?", { ids: ["sourceCampaignId"], force: { status: "PAUSED" } }),
+  A("copy_ads", "write", "POST", "/api/fb/copy-ads/copy", "Copy ads (even across ad accounts) into existing ad set(s). Take items from copy_source_ads / copy_adset_ads.", "sourceAccountId, destAccountId, destAdsetId | destAdsetIds, items [from the copy_* reads]", { force: { finalStatus: "PAUSED" } }),
+  A("copy_adset", "write", "POST", "/api/fb/copy-ads/copy-adset", "Copy ad sets (with their ads) into another ad account or campaign.", "sourceAccountId, destAccountId, adsets [from the copy_* reads], destinationMode, destCampaignId?, campaignFields?, campaignBudget?", { force: { finalStatus: "PAUSED" } }),
+  A("copy_campaign", "write", "POST", "/api/fb/copy-ads/copy-campaign", "Copy a campaign (ad sets and ads) into another ad account.", "sourceAccountId, destAccountId, sourceCampaignId, campaignFields?, campaignBudget?, adsets [from the copy_* reads]", { force: { finalStatus: "PAUSED" } }),
+  A("custom_rule_toggle", "write", "PATCH", "/api/fb/custom-rules", "Turn one of the person's custom alert rules on or off, or rename it.", "id (from custom_rules), enabled?, name?"),
+  A("custom_rule_delete", "write", "DELETE", "/api/fb/custom-rules", "Delete one of the person's custom alert rules.", "id (from custom_rules)"),
+  A("partnership_request_permission", "write", "POST", "/api/fb/partnership/request-permission", "Ask a creator for permission to run their Instagram content as a partnership ad.", "igUserId, creatorIgId | creatorUsername"),
+];
+
+const BY_ID = new Map(APP_ACTIONS.map((a) => [a.id, a]));
+export const appAction = (id) => BY_ID.get(String(id || ""));
+
+/** One line per action for the model's prompt. */
+export function catalogText() {
+  const line = (a) => `- ${a.id}: ${a.about} Params: ${a.params || "none"}.`;
+  return `LOOK UP (app_read):\n${APP_ACTIONS.filter((a) => a.kind === "read").map(line).join("\n")}\nCHANGE (app_write, always confirmed first):\n${APP_ACTIONS.filter((a) => a.kind === "write").map(line).join("\n")}`;
+}
+
+const plain = (x) => String(x || "").replace(/^act_/, "");
+const idList = (v) => (Array.isArray(v) ? v : [v]).map(String).filter(Boolean);
+
+/** The request the app route will get, from the model's params: this conversation's ad account, forced values, nothing else added. */
+export function buildRequest(action, params, accountId) {
+  const p = params && typeof params === "object" && !Array.isArray(params) ? { ...params } : {};
+  Object.assign(p, action.force || {});
+  if (action.account) p[action.account] = accountId;
+  if (action.kind === "read" && /accountId/.test(action.params) && !p.accountId && !/accountIds/.test(action.params)) p.accountId = accountId;
+  return p;
+}
+
+/** Calls the app's own route as the signed-in person. -> { ok, status, data } */
+export async function callApp(app, action, request) {
+  if (!app?.origin) return { ok: false, status: 0, data: { error: "The app session is not available here." } };
+  let url = `${app.origin}${action.path}`;
+  const init = { method: action.method, headers: { cookie: app.cookie || "", accept: "application/json" } };
+  if (action.method === "GET") {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(request)) if (v !== undefined && v !== null && v !== "") q.set(k, Array.isArray(v) ? v.join(",") : typeof v === "object" ? JSON.stringify(v) : String(v));
+    url += `?${q}`;
+  } else { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(request); }
+  try {
+    const r = await fetch(url, init);
+    const text = await r.text();
+    let data; try { data = JSON.parse(text); } catch { data = { error: text.slice(0, 200) }; }
+    return { ok: r.ok, status: r.status, data };
+  } catch (e) { return { ok: false, status: 0, data: { error: String(e?.message || e).slice(0, 200) } }; }
+}
+
+/** Checks that the ad objects named in the params are in this conversation's ad account; names them. -> { error } | { names: { id: name } } */
+export async function checkIds(action, request, { token, accountId }) {
+  const names = {};
+  const ids = (action.ids || []).flatMap((k) => (request[k] === undefined ? [] : idList(request[k])));
+  for (const id of ids) {
+    if (!/^\d{5,}$/.test(id)) return { error: `"${id}" is not a Meta id. Look the item up first and use its id.` };
+    try {
+      const d = await graphGet(`/${id}`, token, { fields: "name,account_id" });
+      if (d.account_id && plain(d.account_id) !== plain(accountId)) return { error: `${d.name || id} does not belong to the ad account of this conversation.` };
+      names[id] = d.name || id;
+    } catch { return { error: `I could not find ${id} in your ad account.` }; }
+  }
+  return { names };
+}
+
+const LABEL = (k) => k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
+const show = (v, names) => (Array.isArray(v) ? v.map((x) => show(x, names)).join(", ") : v && typeof v === "object" ? Object.entries(v).map(([k, x]) => `${k} ${show(x, names)}`).join("; ") : names[String(v)] ? `${names[String(v)]} (${v})` : String(v));
+
+/** What the person is shown before confirming: the action and every value of the request, with names for the ids. */
+export function describeRequest(action, request, names) {
+  const lines = Object.entries(request).filter(([k]) => k !== "accountId" || action.id.startsWith("copy")).map(([k, v]) => `- ${LABEL(k)}: ${show(v, names).slice(0, 400)}`);
+  return `**${action.about.split(/[.:]/)[0]}**\n${lines.join("\n")}${/^(copy_|duplicate_)/.test(action.id) ? "\n- Created paused: nothing spends until you turn it on" : ""}`;
+}
+
+/** Prepares (never runs) a write. -> { ok:false, problem } | { ok:true, spec:{action, params}, summary } */
+export async function prepareWrite({ actionId, params, token, accountId }) {
+  const action = appAction(actionId);
+  if (!action || action.kind !== "write") return { ok: false, problem: `"${actionId}" is not a change I can make. Check the list.` };
+  const request = buildRequest(action, params, accountId);
+  const c = await checkIds(action, request, { token, accountId });
+  if (c.error) return { ok: false, problem: c.error };
+  return { ok: true, action, spec: { action: action.id, params: request }, summary: describeRequest(action, request, c.names), title: action.about.split(/[.:]/)[0] };
+}
+
+/** Runs a confirmed write, re-checking the ids first. -> { ok, text, memo } */
+export async function runWrite({ spec, token, accountId, app }) {
+  const action = appAction(spec?.action);
+  if (!action || action.kind !== "write") return { ok: false, text: "That request is no longer valid." };
+  const request = buildRequest(action, spec.params, accountId);
+  const c = await checkIds(action, request, { token, accountId });
+  if (c.error) return { ok: false, text: c.error };
+  const r = await callApp(app, action, request);
+  if (!r.ok) return { ok: false, text: `The app did not accept it: ${String(r.data?.error || r.data?.message || `error ${r.status}`).slice(0, 300)}. Nothing was changed.` };
+  const extra = r.data?.id ? ` New id: ${r.data.id}.` : r.data?.copied_adset_id ? ` New id: ${r.data.copied_adset_id}.` : "";
+  const warn = r.data?.renameError ? ` (renaming failed: ${r.data.renameError})` : "";
+  return { ok: true, text: `Done: ${action.about.split(/[.:]/)[0].toLowerCase()}.${extra}${warn}`, memo: `${action.id} done at the person's confirmation`, data: r.data };
+}
+
+/** Result of a read, trimmed so it fits the model's window. */
+export async function runRead({ actionId, params, accountId, app }) {
+  const action = appAction(actionId);
+  if (!action || action.kind !== "read") return { ok: false, problem: `"${actionId}" is not something I can look up. Check the list.` };
+  const r = await callApp(app, action, buildRequest(action, params, accountId));
+  if (!r.ok) return { ok: false, problem: String(r.data?.error || `error ${r.status}`).slice(0, 300) };
+  const text = JSON.stringify(r.data);
+  return text.length > 11000 ? { truncated: true, note: "The result is long: only the start is shown. Ask for one campaign / ad set or a shorter period.", data: text.slice(0, 11000) } : { data: r.data };
+}
+
+/** How the chat reaches the app's own routes as the person: this deployment's address and the cookie of the request. */
+export function appSession(req) {
+  const host = req.headers["x-forwarded-host"] || req.headers.host;
+  if (!host) return null;
+  const proto = req.headers["x-forwarded-proto"] || (/^localhost|^127\./.test(host) ? "http" : "https");
+  return { origin: `${String(proto).split(",")[0]}://${String(host).split(",")[0]}`, cookie: req.headers.cookie || "" };
+}

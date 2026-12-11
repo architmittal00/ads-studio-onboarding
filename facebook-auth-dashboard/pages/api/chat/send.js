@@ -3,6 +3,7 @@ import { saveTrace } from "@/lib/chat/traces";
 import { authOptions } from "../auth/[...nextauth]";
 import { Cancelled } from "@/lib/chat/llm";
 import { runChatTurn } from "@/lib/chat/engine";
+import { appSession } from "@/lib/chat/appActions";
 import { CHAT_MODEL, FALLBACK_MODEL, MAX_TURN_USD } from "@/lib/chat/models";
 import { addMessage, chatConfigured, ensureThread, finishRun, clientMeta, getAllowance, listFacts, patchRun, publicAllowance, recentTurns, recordSpend, startRun, stopWasRequested } from "@/lib/chat/chatDb";
 
@@ -64,6 +65,7 @@ export default async function handler(req, res) {
     const userSaved = addMessage(thread.id, "user", text); // saved while the answer is being worked out
     const out = await runChatTurn({
       token: session.accessToken,
+      app: appSession(req),
       accountId: thread.accountId,
       email,
       threadId: thread.id,

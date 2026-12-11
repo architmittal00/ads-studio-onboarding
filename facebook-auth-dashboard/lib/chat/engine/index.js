@@ -85,7 +85,7 @@ async function saveStated({ u, message, ctx, accountFacts, email, accountId }) {
 const metaIsOn = (u) => u.intent === "explain_previous";
 
 export async function runChatTurn(params) {
-  const { token, accountId, email, threadId, accountFacts = [], history = [], pending: pendingIn = null, lastEntities = null, lastFrame = null, lastProvenance = null, lastMemory = null, message: rawMessage, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
+  const { app = null, token, accountId, email, threadId, accountFacts = [], history = [], pending: pendingIn = null, lastEntities = null, lastFrame = null, lastProvenance = null, lastMemory = null, message: rawMessage, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
   // A pending "which one did you mean?" is answered only by a REPLY ("2", "the second", part of a name), never by a new full question: that question is simply asked, and the old clarification is dropped.
   const opState = pendingIn?.intent === "operator" ? pendingIn : null; // the last answer was the operator's: the next message is read by it first
   const pending = opState ? null : pendingIn?.ask === "which_entity" && newQuestionNotReply(rawMessage) ? null : pendingIn;
@@ -102,7 +102,7 @@ export async function runChatTurn(params) {
   const allowedHosts = new Set([...history.filter((h) => h.role === "user").map((h) => h.content), message].flatMap(urlsIn).map(hostOf).filter(Boolean));
   for (const f of accountFacts) if (f.key === "website") { const h = hostOf(f.value); if (h) allowedHosts.add(h); }
   const userText = [...history.filter((h) => h.role === "user").map((h) => h.content), message].join("\n");
-  const ctx = { userText, allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], seen: "", bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
+  const ctx = { app, userText, allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], seen: "", bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
   const reply = (text, extra = {}) => ({ answer: text, blocks: [{ type: "markdown", text }], followups: [], trace: [], ms: Date.now() - started, account: meta.name, ...extra });
 
   // Anything that looks at or changes how the account is set up (audiences, ad sets, launching, editing) is read by the operator: a model with tools, not keyword rules.
