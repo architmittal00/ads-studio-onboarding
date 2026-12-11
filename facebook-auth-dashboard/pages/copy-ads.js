@@ -19,7 +19,7 @@ import { useAccounts } from "@/components/AccountProvider";
 import { RANGE_PRESETS, computeRange } from "@/lib/dateRanges";
 import { DEFAULT_COPY_METRIC_KEYS } from "@/lib/adCopy";
 import { METRIC_CATALOG, formatMetricValue } from "@/lib/insightsMetrics";
-import { METRIC_FILTER_OPERATORS, applyResultFilters } from "@/lib/copyAdsFilters";
+import { METRIC_FILTER_OPERATORS, applyResultFilters, AD_TYPE_OPTIONS, applyAdTypeFilter } from "@/lib/copyAdsFilters";
 import { fetchWithTimeout, parseJsonResponse, responseError } from "@/lib/fetchJson";
 import { getCopyAdsQueryPanelCollapsed, setCopyAdsQueryPanelCollapsed } from "@/lib/clientStorage";
 import styles from "@/styles/Home.module.css";
@@ -156,6 +156,9 @@ function MetricFilterBar({
   onUpdateCondition,
   onRemoveCondition,
   onApply,
+  adTypes,
+  adTypeCounts,
+  onToggleAdType,
 }) {
   return (
     <div className={styles.card} style={{ padding: 12, marginBottom: 20 }}>
@@ -178,6 +181,28 @@ function MetricFilterBar({
           </button>
         )}
       </div>
+
+      {adTypes && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+          <span className={styles.muted} style={{ fontWeight: 600 }}>
+            Ad type
+          </span>
+          {AD_TYPE_OPTIONS.filter((o) => adTypes.includes(o.value) || (adTypeCounts[o.value] || 0) > 0).map((o) => {
+            const on = adTypes.includes(o.value);
+            return (
+              <button
+                key={o.value}
+                type="button"
+                className={on ? styles.btnPrimary : styles.btnSecondary}
+                aria-pressed={on}
+                onClick={() => onToggleAdType(o.value)}
+              >
+                {o.label} <span style={{ opacity: 0.7 }}>{adTypeCounts[o.value] || 0}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {draftConditions.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
@@ -595,7 +620,13 @@ export default function CopyAdsPage() {
   // `selectedAds` deliberately reads off the full unfiltered `ads`, not
   // `filteredAds` below.
   const selectedAds = ads.filter((a) => selectedIds.has(a.id));
-  const filteredAds = applyResultFilters(ads, appliedConditions, metricKeys);
+  const [adTypeFilter, setAdTypeFilter] = useState([]);
+  function toggleAdType(t) {
+    setAdTypeFilter((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
+  }
+  const adTypeCounts = {};
+  for (const a of ads) for (const t of a.adTypes || []) adTypeCounts[t] = (adTypeCounts[t] || 0) + 1;
+  const filteredAds = applyAdTypeFilter(applyResultFilters(ads, appliedConditions, metricKeys), adTypeFilter);
 
   // "Select all" only ever acts on what's currently visible (filtered) and
   // actually selectable (copyable) — same scope `toggle` already enforces
@@ -984,6 +1015,9 @@ export default function CopyAdsPage() {
             onUpdateCondition={updateDraftCondition}
             onRemoveCondition={removeDraftCondition}
             onApply={applyMetricFilters}
+            adTypes={adTypeFilter}
+            adTypeCounts={adTypeCounts}
+            onToggleAdType={toggleAdType}
           />
 
           <div ref={tableRef}>
@@ -994,7 +1028,7 @@ export default function CopyAdsPage() {
               defaultSortDir="asc"
               searchable
               searchKeys={["name", "campaignName", "adsetName"]}
-              emptyMessage={appliedConditions.length > 0 ? "No ads match the current filters." : "No ads found in this account."}
+              emptyMessage={appliedConditions.length > 0 || adTypeFilter.length > 0 ? "No ads match the current filters." : "No ads found in this account."}
               fixedColumnWidths
               maxHeight={tableMaxHeight}
             />

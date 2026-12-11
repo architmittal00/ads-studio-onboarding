@@ -367,6 +367,27 @@ export function classifyAd(ad) {
   return { copyable: false, reason: "Unrecognized creative type." };
 }
 
+// What an ad is, for the Copy Ads "Ad type" filter. An ad can carry several tags (a partnership ad is also a video, say), so this
+// returns a list: one of static / video / carousel / catalog / dynamic (when the creative shows which), plus "existing_post" and "partnership".
+export function adTypeTags(ad) {
+  const c = ad?.creative || {};
+  const spec = c.object_story_spec || {};
+  const feed = c.asset_feed_spec || {};
+  const tags = new Set();
+  const cards = spec.link_data?.child_attachments?.length || spec.template_data?.child_attachments?.length || 0;
+  const formats = (feed.ad_formats || []).map((f) => String(f).toUpperCase());
+  if (c.product_set_id) tags.add("catalog");
+  if (cards > 1 || formats.includes("CAROUSEL")) tags.add("carousel");
+  if (spec.video_data?.video_id || feed.videos?.length || formats.includes("SINGLE_VIDEO") || c.object_type === "VIDEO") tags.add("video");
+  if (!tags.has("carousel") && !tags.has("video") && !tags.has("catalog")) {
+    if (spec.link_data?.image_hash || spec.link_data?.picture || feed.images?.length || formats.includes("SINGLE_IMAGE") || c.object_type === "PHOTO" || c.object_type === "SHARE") tags.add("static");
+  }
+  if (!spec.link_data && !spec.video_data && !spec.template_data && c.effective_object_story_id) tags.add("existing_post");
+  if (!c.object_story_spec && feed.bodies?.length && !c.effective_object_story_id) tags.add("dynamic");
+  if (c.facebook_branded_content || c.instagram_branded_content || c.branded_content) tags.add("partnership");
+  return [...tags];
+}
+
 // Every image_hash an ad's creative references — the top-level link_data
 // image, each carousel child_attachment's own image, and (see the
 // asset_feed_spec bug note above) any images in the Multiple-Text-Options

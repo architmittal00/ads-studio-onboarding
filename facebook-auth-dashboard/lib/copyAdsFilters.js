@@ -57,3 +57,19 @@ export function applyResultFilters(rows, conditions, availableMetricKeys, getVal
   if (active.length === 0) return rows;
   return rows.filter((row) => active.every((c) => compareMetricValue(getValue(row, c.metricKey), c.operator, c.value)));
 }
+
+// Ad type chips for the Ad level's picker (each ad carries `adTypes`, see adTypeTags in lib/adCopy.js). Picking several shows ads that are any of them.
+export const AD_TYPE_OPTIONS = [
+  { value: "static", label: "Static" },
+  { value: "video", label: "Video" },
+  { value: "carousel", label: "Carousel" },
+  { value: "catalog", label: "Catalog" },
+  { value: "partnership", label: "Partnership" },
+  { value: "existing_post", label: "Existing post" },
+  { value: "dynamic", label: "Dynamic creative" },
+];
+
+export function applyAdTypeFilter(rows, selected) {
+  if (!rows || !selected || selected.length === 0) return rows;
+  return rows.filter((row) => (row.adTypes || []).some((t) => selected.includes(t)));
+}
