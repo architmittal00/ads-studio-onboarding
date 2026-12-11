@@ -5,6 +5,7 @@ import { CHAT_MODEL } from "./models";
 import { cleanDo, executeAction, previewAction } from "./actions";
 import { resolveEntity } from "./catalog";
 import { proposeEdit, runEdit } from "./adsetAudience";
+import { computeCopy, describeCopy, runCopy } from "./adsetCopy";
 import { TYPE_WORDS, cleanPlan, describePlan, executePlan, fetchAudiences, reviewPlan, sizeText } from "./launchPlan";
 
 // The operator: one model-driven loop for everything that LOOKS at or CHANGES how the account is set up (audiences, ad sets, campaigns, launching, pausing, budgets).
@@ -47,6 +48,7 @@ const TOOLS = [
   fn("propose_adset_audience_change", "Prepare a change to the custom audiences of an EXISTING ad set (add, remove, exclude). Use the ad set id from find_adsets. Audience names exactly as in list_audiences. Nothing changes until the person confirms.", {
     adset_id: { type: "string" }, add: { type: "array", items: { type: "string" } }, remove: { type: "array", items: { type: "string" } }, exclude_add: { type: "array", items: { type: "string" } }, exclude_remove: { type: "array", items: { type: "string" } },
   }, ["adset_id"]),
+  fn("propose_duplicate_adset", "Prepare duplicating an EXISTING ad set one or more times inside its own campaign (copies keep targeting, budget, goal and ads, and are created paused). Use for 'duplicate / copy / clone this ad set'. Never use propose_launch_campaign for this: nothing about the campaign needs to be asked. Use the ad set id from find_adsets.", { adset_id: { type: "string" }, copies: { type: "number", description: "how many copies, 1 to 5" } }, ["adset_id", "copies"]),
   fn("propose_status_change", "Prepare pausing or turning back on one campaign, ad set or ad (ids from find_*). Nothing changes until the person confirms.", { level: { type: "string", enum: ["campaign", "adset", "ad"] }, id: { type: "string" }, status: { type: "string", enum: ["PAUSED", "ACTIVE"] } }, ["level", "id", "status"]),
   fn("propose_budget_change", "Prepare raising or cutting the budget of one campaign or ad set by a percent (at most 50). Nothing changes until the person confirms.", { level: { type: "string", enum: ["campaign", "adset"] }, id: { type: "string" }, pct: { type: "number", description: "positive to raise, negative to cut" } }, ["level", "id", "pct"]),
   fn("hand_off", "The message is not about listing, launching or changing the account's setup (it is a question about performance, results, why something changed, advice, or anything else). Call this and nothing else."),
@@ -57,6 +59,7 @@ Rules:
 - Facts about the account (audiences, ad sets, campaigns, ads, pixels, sizes, ids) come ONLY from tool results. Never invent a name, id or number. Use tools instead of saying you cannot see something: you can see audiences, ad sets, campaigns, ads and pixels.
 - You never change anything yourself. To change something call a propose_* tool, then tell the person briefly what you prepared. The code shows the exact change and runs it only after they confirm (they reply yes, or press Confirm). If they want it different, call the propose tool again with the new details.
 - Launching a campaign: gather what the plan needs (objective Sales/Traffic/Awareness, ABO or CBO, budget, the ad sets and who each targets, the goal) by asking the person in your reply for everything that is missing at once, then call propose_launch_campaign with the whole plan. Call it as soon as you have anything, so the code can tell you what is missing. Look audiences up with list_audiences before you put them in a plan. Everything is created paused.
+- Duplicating / copying / cloning an existing ad set is NOT a launch: find the ad set (find_adsets; "this ad set" / "the one we just changed" is the one from the recent messages) and call propose_duplicate_adset. Do not ask for objective, ABO/CBO or budget, those are already set on the ad set.
 - The message may be voice-typed: "ambience" / "ambiance" mean campaign, "adsense" / "ad sense" mean ad set. "In paused state" says how the campaign is created (always paused), it is not a request to pause something. "CPO" means CBO.
 - An ad set is chosen only when its name matches what the person said (or they pointed at it: "the one we just created" is the newest in find_adsets). If the names are not clearly the same, or several fit, ask which one instead of picking the closest. Never change a different ad set than the one they meant.
 - Follow-ups ("add the first one to it", "how big is that?") refer to the recent messages; resolve them from there.
@@ -110,6 +113,7 @@ async function findLevelTool(ctx, level, a) {
 /** Runs a confirmed proposal. Used for a typed yes here and by the card's Confirm (pages/api/chat/act.js) for the kinds it shares. */
 export async function runProposal(p, { token, accountId, email, currency }) {
   if (p.kind === "launch") { const out = await executePlan({ token, accountId, plan: p.plan, currency }); return { ok: out.ok, text: out.ok ? out.done : out.error, memo: out.ok ? `created a paused campaign the person confirmed: ${out.campaignId}` : undefined }; }
+  if (p.kind === "adset_copy") { const out = await runCopy({ token, accountId, spec: p.spec }); return { ok: out.ok, text: out.ok ? out.done : out.error, memo: out.ok ? "duplicated an ad set (paused) at the person's confirmation" : undefined }; }
   if (p.kind === "adset_audience") { const out = await runEdit({ token, accountId, spec: p.spec }); return { ok: out.ok, text: out.ok ? out.done : out.error, memo: out.ok ? "changed the audiences of an ad set the person confirmed" : undefined }; }
   const spec = cleanDo(p.spec);
   if (!spec) return { ok: false, text: "That request is no longer valid." };
@@ -172,6 +176,15 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
         st.proposal = { kind: "adset_audience", spec: p.spec };
         st.summary = p.text.replace(/^Here is the change, not made yet:\n\n/, "");
         st.item = { title: `Change the audiences of ${p.summary.adset.name}`, do: { kind: "adset_audience", spec: p.spec } };
+        return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
+      }
+      if (name === "propose_duplicate_adset") {
+        const spec = { adsetId: String(a.adset_id || ""), copies: Math.round(Number(a.copies) || 1) };
+        const c = await computeCopy({ token, accountId, spec });
+        if (c.error) return { ok: false, problem: c.error };
+        st.proposal = { kind: "adset_copy", spec };
+        st.summary = describeCopy(c);
+        st.item = { title: `Duplicate ${c.adset.name} ${c.copies}x`, do: { kind: "adset_copy", spec } };
         return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
       }
       if (name === "propose_status_change" || name === "propose_budget_change") {

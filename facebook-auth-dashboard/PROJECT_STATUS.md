@@ -1913,3 +1913,7 @@ When new work comes in:
 2. `git fetch origin` and work from a fresh worktree off `origin/main` (§2, §3) — don't trust the primary checkout's working tree.
 3. Check `gh pr list --state open` in case something was left mid-flight by another session/device since this file was last updated.
 4. After shipping, **come back and update this file**: move what you just did into §5 (replacing or appending to the "most recent work" narrative — keep roughly the last 1-2 rounds of detail, it's fine to compress or drop older entries once they're thoroughly reflected in merged PRs and README.md), and reset this section to reflect the real next state (either "nothing queued" again, or whatever's left).
+
+
+## 2026-12-11 — Operator: duplicate an ad set
+- New tool `propose_duplicate_adset` (`lib/chat/adsetCopy.js`): 1–5 paused deep copies via Meta `/copies` in the same campaign, shown and confirmed first; `act.js`/`ActionDo.js` handle kind `adset_copy`. Prompt rule: duplicating is never a launch (no objective/ABO questions). Live failure that prompted it: "duplicate this adset and create two more" was answered with the launch questionnaire. Not yet verified live.

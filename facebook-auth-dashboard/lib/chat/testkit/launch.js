@@ -112,6 +112,20 @@ export async function runLaunchTests() {
       ok("says what changed", /Changed: new users and all users/.test(y.text), y.text);
     } finally { teardown(); }
   }
+  // duplicating an ad set: no launch questions, copies made paused in the same campaign only after yes
+  {
+    const adset = { id: "5550001", name: "new users and all users", effective_status: "PAUSED", campaign_id: "7770001", targeting: { custom_audiences: [{ id: "111111", name: "Buyers 180d" }] } };
+    const { writes, account } = setup([call("find_adsets", { query: "new users and all users" }), call("propose_duplicate_adset", { adset_id: "5550001", copies: 2 }), say("Prepared.")], { adsets: [adset] });
+    try {
+      const t = await run(account, "can you duplicate this adset and create two more adset within the same campaign");
+      ok("duplicate is proposed, not a launch questionnaire", t.item?.do?.kind === "adset_copy" && /2 copies/.test(t.text) && !/objective|ABO/i.test(t.text) && t.pending?.ask === "confirm", t.text);
+      ok("nothing written before yes", writes.length === 0);
+      const y = await run(account, "yes", t.pending);
+      const cs = writes.filter((x) => /5550001\/copies/.test(x.path));
+      ok("two paused deep copies into the same campaign", cs.length === 2 && cs.every((w) => w.params.status_option === "PAUSED" && w.params.campaign_id === "7770001" && w.params.deep_copy === true), JSON.stringify(writes));
+      ok("says what was made", /2 paused copies/.test(y.text), y.text);
+    } finally { teardown(); }
+  }
   // pausing: proposed, shown, run on yes
   {
     const adset = { id: "5550002", name: "Retarget 7d", status: "ACTIVE", effective_status: "ACTIVE", daily_budget: "50000" };
