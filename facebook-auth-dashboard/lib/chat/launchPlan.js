@@ -50,7 +50,7 @@ export function cleanPlan(raw) {
   });
   const ads = (Array.isArray(p.ads) ? p.ads : []).slice(0, MAX_ADS).map((a) => ({ name: str(a?.name, 120), copy_from_ad: str(a?.copy_from_ad, 200) })).filter((a) => a.copy_from_ad);
   return {
-    campaign: { existing_id: ID.test(String(c.existing_campaign_id || "")) ? String(c.existing_campaign_id) : null, name: str(c.name, 120), objective, budget_mode: mode, budget_period: pick(c.budget_period, ["DAILY", "LIFETIME"]), budget_amount: num(c.budget_amount, 1, 100000000) },
+    campaign: { existing_id: ID.test(String(c.existing_campaign_id || c.existing_id || "")) ? String(c.existing_campaign_id || c.existing_id) : null, name: str(c.name, 120), objective, budget_mode: mode, budget_period: pick(c.budget_period, ["DAILY", "LIFETIME"]), budget_amount: num(c.budget_amount, 1, 100000000) },
     adsets, ads,
     unsupported: list(p.unsupported, 6, 200),
   };
