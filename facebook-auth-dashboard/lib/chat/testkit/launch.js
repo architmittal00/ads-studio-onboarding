@@ -102,6 +102,8 @@ export async function runLaunchTests() {
   // the existing campaign id survives the plan being cleaned twice; a question in between keeps the waiting change; a made-up "created" is not shown
   {
     const once = cleanPlan({ campaign: { existing_campaign_id: "111222333444555", objective: "SALES" }, adsets: [] });
+    const rich = { campaign: { existing_campaign_id: "111222333444555", name: "N", objective: "SALES", budget_mode: "CBO", budget_period: "DAILY", budget_amount: 1000 }, adsets: [{ name: "T3", audience: { kind: "custom", names: ["A"], exclude: ["B"] }, countries: ["in"], age_min: 25, age_max: 35, gender: "male", goal: "purchase_value", budget_amount: 5, pixel: "P" }], ads: [{ name: "a", copy_from_ad: "x" }], unsupported: ["u"] };
+    ok("cleaning a plan twice changes nothing (it is cleaned again at confirm)", JSON.stringify(cleanPlan(cleanPlan(rich))) === JSON.stringify(cleanPlan(rich)), JSON.stringify(cleanPlan(rich)));
     ok("existing campaign id survives a second cleaning", cleanPlan(once).campaign.existing_id === "111222333444555", JSON.stringify(once.campaign));
     const full = { campaign: { objective: "SALES", budget_mode: "ABO" }, adsets: sets(1, { budget_amount: 500 }), ads: [] };
     const { writes, account } = setup([call("propose_launch_campaign", { plan: full }), say("I created the ad set. Ad set ID: 123456789012345."), say("Ad set ID: 123456789012345."), say("The ad set has been created.")]);

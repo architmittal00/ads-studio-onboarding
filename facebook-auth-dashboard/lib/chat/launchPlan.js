@@ -103,6 +103,14 @@ export async function reviewPlan(rawPlan, env) {
       if (!c.objective) questions.push(`The campaign "${e.name}" has a goal the chat cannot add ad sets to. Use the Launch tab.`);
     } catch { c.existing_id = null; questions.push("I could not open that campaign in this ad account. What is its name?"); }
   }
+  // Proposing a NEW campaign whose name is already taken in this account: say so before anything is made (the person may have meant "add to it").
+  if (!c.existing_id && c.name) {
+    try {
+      const r = await graphGet(`/${env.accountId}/campaigns`, env.token, { fields: "id,name,created_time", filtering: JSON.stringify([{ field: "name", operator: "EQUAL", value: c.name }]), limit: 5 });
+      const same = (r.data || []).filter((x) => String(x.name).trim().toLowerCase() === c.name.toLowerCase());
+      if (same.length) notes.push(`A campaign called "${c.name}" already exists in this account (created ${String(same[0].created_time || "").slice(0, 10) || "earlier"}). This would make a second one. To put ad sets into the existing campaign instead, say "add to the existing campaign".`);
+    } catch { /* the check is a courtesy */ }
+  }
   const obj = c.objective ? OBJECTIVES[c.objective] : null;
   if (!obj) questions.push("What is the goal of the campaign: **Sales**, **Traffic** or **Awareness**? (Leads, app installs and engagement campaigns are not available in the chat yet: use the Launch tab for those.)");
   if (!c.budget_mode) questions.push("Where should the budget sit: on **each ad set** (ABO) or on the **campaign** (CBO)?");
