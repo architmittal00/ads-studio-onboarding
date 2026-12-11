@@ -149,6 +149,18 @@ export async function runLaunchTests() {
       ok("an ad object of another ad account is not prepared", !bad?.pending?.proposal, bad?.text);
     } finally { globalThis.fetch = realFetch; teardown(); }
   }
+  // duplicate a copy and add an audience in the same message: one proposal does both; the new copy is named with the next free number
+  {
+    const adset = { id: "5550002", name: "new users and all users - Copy 1", effective_status: "PAUSED", campaign_id: "7770001", targeting: { custom_audiences: [{ id: "111111", name: "Buyers 180d" }] } };
+    const { writes, account } = setup([call("propose_duplicate_adset", { adset_id: "5550002", copies: 1, add_audiences: ["ATC 25 Sept"] }), say("Prepared.")], { adsets: [adset] });
+    try {
+      const t = await run(account, "duplicate this adset within this campaign and add ATC 25 Sept as custom audience");
+      ok("duplicate + audience in one proposal, named from the base name", t.item?.do?.kind === "adset_copy" && /ATC 25 Sept/.test(t.text) && /"new users and all users - Copy 2"/.test(t.text) && !/Copy 1 - Copy/.test(t.text), t.text);
+      await run(account, "yes", t.pending);
+      const upd = writes.find((w) => /^\/8000\d+$/.test(w.path));
+      ok("the copy gets the new name and both audiences", !!upd && upd.params.name === "new users and all users - Copy 2" && /444444/.test(JSON.stringify(upd.params.targeting)) && /111111/.test(JSON.stringify(upd.params.targeting)), JSON.stringify(writes));
+    } finally { teardown(); }
+  }
   // pausing: proposed, shown, run on yes
   {
     const adset = { id: "5550002", name: "Retarget 7d", status: "ACTIVE", effective_status: "ACTIVE", daily_budget: "50000" };
