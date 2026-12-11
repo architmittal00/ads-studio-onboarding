@@ -398,7 +398,7 @@ export default function Chat() {
             {messages.map((m) => (
               <div key={m.id} className={m.role === "user" ? styles.rowUser : styles.rowBot}>
                 <div className={m.role === "user" ? styles.bubbleUser : styles.bubbleBot}>
-                  {m.role === "user" ? m.content : m.meta?.blocks?.length ? <ReportView blocks={m.meta.blocks} onAsk={askAbout} onPin={togglePin} pinKeys={pinKeys} msgId={m.id} accountId={selectedAccountId} /> : <ChatMarkdown text={m.content} />}
+                  {m.role === "user" ? m.content : m.meta?.blocks?.length ? <ReportView blocks={m.meta.blocks} onAsk={askAbout} onSend={!busy && !blocked && m.id === lastBotId ? send : undefined} onPin={togglePin} pinKeys={pinKeys} msgId={m.id} accountId={selectedAccountId} /> : <ChatMarkdown text={m.content} />}
                 </div>
                 {m.role === "assistant" && <AssistantFooter meta={m.meta} text={m.content} />}
                 {m.role === "assistant" && !busy && m.id === lastBotId && m.meta?.followups?.length > 0 && (

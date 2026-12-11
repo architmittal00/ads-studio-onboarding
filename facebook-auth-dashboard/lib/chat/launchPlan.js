@@ -92,6 +92,9 @@ const dateTag = (d = new Date()) => d.toISOString().slice(0, 10);
 export async function reviewPlan(rawPlan, env) {
   const plan = cleanPlan(rawPlan);
   const questions = []; const notes = [];
+  // Questions with a short, known set of answers also come as tappable options (the person can still type anything).
+  const choices = [];
+  const choose = (id, title, options) => { if (options.length && !choices.some((x) => x.id === id)) choices.push({ id, title, options: options.slice(0, 8) }); };
   const c = plan.campaign;
   if (c.existing_id) {
     // adding ad sets to a campaign that is already in the account: its goal, budget type and name come from Meta
@@ -113,7 +116,9 @@ export async function reviewPlan(rawPlan, env) {
     } catch { /* the check is a courtesy */ }
   }
   const obj = c.objective ? OBJECTIVES[c.objective] : null;
+  if (!obj) choose("goal", "Campaign goal", [{ label: "Sales", send: "Sales" }, { label: "Traffic", send: "Traffic" }, { label: "Awareness", send: "Awareness" }]);
   if (!obj) questions.push("What is the goal of the campaign: **Sales**, **Traffic** or **Awareness**? (Leads, app installs and engagement campaigns are not available in the chat yet: use the Launch tab for those.)");
+  if (!c.budget_mode) choose("budget_mode", "Where the budget sits", [{ label: "On each ad set (ABO)", send: "ABO, budget on each ad set" }, { label: "On the campaign (CBO)", send: "CBO, budget on the campaign" }]);
   if (!c.budget_mode) questions.push("Where should the budget sit: on **each ad set** (ABO) or on the **campaign** (CBO)?");
   if (c.budget_mode === "CBO") {
     if (!c.budget_amount) questions.push("What is the campaign budget, and is it daily or lifetime? (for example ₹3,000 a day)");
@@ -136,14 +141,17 @@ export async function reviewPlan(rawPlan, env) {
     if (!a.name) a.name = null; // named below, once the audience is known
     // audience
     const au = a.audience;
+    const pre = plan.adsets.length > 1 ? `${who}: ` : "";
+    if (!au.kind) choose(`aud_kind_${n}`, `${who === "The ad set" ? "Ad set" : who} audience`, [{ label: "Custom audience", send: `${pre}custom audience` }, { label: "Interests", send: `${pre}interests` }, { label: "Broad (Advantage+)", send: `${pre}broad, Advantage+` }]);
     if (!au.kind) questions.push(`${who}: who should it target? A **custom audience** (tell me which), **interests**, or **broad** (Advantage+)?`);
     au.resolved = []; au.excluded = [];
     if (au.kind === "custom") {
+      if (!au.names.length) choose("aud_pick", "Custom audience", audiences.slice(0, 8).map((x) => ({ label: x.name, send: `${plan.adsets.length > 1 ? "all ad sets: " : ""}${x.name}` })));
       if (!au.names.length) questions.push(`${who}: which custom audience? ${audiences.length ? `Some in this account: ${audiences.slice(0, 6).map((x) => x.name).join(", ")}.` : ""}`);
       for (const typed of au.names) {
         const f = findByName(audiences, typed);
         if (f.hit) au.resolved.push({ id: f.hit.id, name: f.hit.name });
-        else questions.push(`${who}: ${f.options.length ? `"${typed}" matches more than one audience (${f.options.map((x) => x.name).join(", ")}). Which one?` : `I could not find a custom audience called "${typed}" in this ad account. What is it called?`}`);
+        else { if (f.options.length) choose(`aud_amb_${typed}`, `Which "${typed}"?`, f.options.map((x) => ({ label: x.name, send: x.name }))); questions.push(`${who}: ${f.options.length ? `"${typed}" matches more than one audience (${f.options.map((x) => x.name).join(", ")}). Which one?` : `I could not find a custom audience called "${typed}" in this ad account. What is it called?`}`); }
       }
     }
     if (au.kind === "interests" && !au.names.length) questions.push(`${who}: which interests?`);
@@ -161,7 +169,7 @@ export async function reviewPlan(rawPlan, env) {
     if (a.custom_conversion) {
       const f = findByName(conversions, a.custom_conversion);
       if (f.hit) { a.customConversionId = f.hit.id; a.customConversionName = f.hit.name; a.pixelId = f.hit.pixel?.id || null; a.goal = obj?.goals.purchases ? "purchases" : a.goal; }
-      else questions.push(`${who}: ${f.options.length ? `"${a.custom_conversion}" matches more than one custom conversion (${f.options.map((x) => x.name).join(", ")}). Which one?` : `I could not find a custom conversion called "${a.custom_conversion}". This account has: ${conversions.slice(0, 12).map((x) => x.name).join(", ") || "none"}.`}`);
+      else { if (f.options.length) choose(`cc_${n}`, "Custom conversion", f.options.map((x) => ({ label: x.name, send: `${pre}${x.name}` }))); else choose(`cc_${n}`, "Custom conversion", conversions.slice(0, 8).map((x) => ({ label: x.name, send: `${pre}${x.name}` }))); questions.push(`${who}: ${f.options.length ? `"${a.custom_conversion}" matches more than one custom conversion (${f.options.map((x) => x.name).join(", ")}). Which one?` : `I could not find a custom conversion called "${a.custom_conversion}". This account has: ${conversions.slice(0, 12).map((x) => x.name).join(", ") || "none"}.`}`); }
     }
     // pixel
     const g = obj && a.goal ? obj.goals[a.goal] : null;
@@ -170,7 +178,7 @@ export async function reviewPlan(rawPlan, env) {
         const f = findByName(pixels, a.pixel);
         if (f.hit) a.pixelId = f.hit.id; else questions.push(`${who}: I could not find a pixel called "${a.pixel}". ${pixels.length ? `This account has: ${pixels.map((x) => x.name).join(", ")}.` : ""}`);
       } else if (pixels.length === 1) a.pixelId = pixels[0].id;
-      else if (pixels.length > 1) questions.push(`${who}: which pixel should it track conversions with? This account has: ${pixels.map((x) => x.name).join(", ")}.`);
+      else if (pixels.length > 1) { choose(`pixel_${n}`, "Pixel", pixels.slice(0, 8).map((x) => ({ label: x.name, send: `${pre}pixel ${x.name}` }))); questions.push(`${who}: which pixel should it track conversions with? This account has: ${pixels.map((x) => x.name).join(", ")}.`); }
       else questions.push(`${who}: this goal needs a pixel and the account has none I can use. Pick a goal that does not need one (link clicks), or set a pixel up first.`);
     }
     // budget
@@ -222,7 +230,7 @@ export async function reviewPlan(rawPlan, env) {
     a.name ||= `${c.name || "Campaign"} - Ad set ${i + 1}${tag ? ` - ${tag}` : ""}`.slice(0, 120);
   });
   if (plan.unsupported.length) notes.push(`Not available in the chat yet, so left out: ${plan.unsupported.join("; ")}.`);
-  return { plan, questions, notes, ready: !questions.length && !!obj && plan.adsets.length > 0 };
+  return { plan, questions, choices, notes, ready: !questions.length && !!obj && plan.adsets.length > 0 };
 }
 
 const budgetText = (plan, currency) => {

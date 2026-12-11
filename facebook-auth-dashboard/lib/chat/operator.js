@@ -57,6 +57,8 @@ const TOOLS = [
   fn("propose_budget_change", "Prepare raising or cutting the budget of one campaign or ad set by a percent (at most 50). Nothing changes until the person confirms.", { level: { type: "string", enum: ["campaign", "adset"] }, id: { type: "string" }, pct: { type: "number", description: "positive to raise, negative to cut" } }, ["level", "id", "pct"]),
   fn("app_read", "Look something up with one of the app's own actions listed in the APP ACTIONS catalog (campaign / ad set / ad details, history, pixels, events, creatives, partnership ads, rules...). Pass the action id and its params as an object. Use this for anything about the account's setup that find_* and list_audiences do not cover.", { action: { type: "string", enum: APP_ACTIONS.filter((a) => a.kind === "read").map((a) => a.id) }, params: { type: "object" } }, ["action"]),
   fn("app_write", "Prepare a change using one of the app's own CHANGE actions from the APP ACTIONS catalog (edit an ad / ad set / campaign, switch CBO/ABO, duplicate an ad or campaign, copy ads across accounts, bulk pause...). Nothing is changed until the person confirms. Pass the action id and its params as an object (ids come from find_* or app_read).", { action: { type: "string", enum: APP_ACTIONS.filter((a) => a.kind === "write").map((a) => a.id) }, params: { type: "object" } }, ["action", "params"]),
+  fn("top_performers", "Rank the account's campaigns, ad sets or ads by a metric over the last N days (id, name, parent, spend, purchases, ROAS, CTR), best first. Use whenever the person wants the best / top / worst performing item without naming one, at any level (e.g. a top ad to copy, a best ad set to duplicate, the strongest campaign). Then call ask_user so they pick one or more.", { level: { type: "string", enum: ["campaign", "adset", "ad"] }, metric: { type: "string", enum: ["purchases", "roas", "spend", "ctr"], description: "default purchases" }, order: { type: "string", enum: ["best", "worst"] }, days: { type: "number", description: "look-back window, default 30" }, limit: { type: "number", description: "how many, default 6" } }, ["level"]),
+  fn("ask_user", "Show the person tappable options and wait for their pick, INSTEAD of asking in words, whenever the answer is one of a short list you know: which ad(s), which audience, which age range, gender, yes/no. Each question: id, title, options [{label, send}] (send = the words that go back to you when picked, e.g. 'use the ad \"X\"'), multi=true when more than one may be picked (e.g. ads). Always include real names/ids from lookups, never made-up ones. Put the one short lead sentence in `lead`. Do not also write the options out in text.", { lead: { type: "string", description: "one short sentence shown above the options" }, questions: { type: "array", items: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, multi: { type: "boolean" }, options: { type: "array", items: { type: "object", properties: { label: { type: "string" }, send: { type: "string" } }, required: ["label", "send"] } } }, required: ["id", "title", "options"] } } }, ["questions"]),
   fn("hand_off", "The message is not about listing, launching or changing the account's setup (it is a question about performance, results, why something changed, advice, or anything else). Call this and nothing else."),
 ];
 
@@ -66,6 +68,8 @@ for (const t of TOOLS) if (NEEDS_TARGET.includes(t.function.name)) { t.function.
 
 const SYSTEM = ({ today, currency, plan, proposals }) => `You are Sentinel's operator inside a Meta (Facebook / Instagram) ad account. You look things up and prepare changes with tools.
 Rules:
+- Age range, gender and countries have defaults (ages 18–65, all genders, India): never ask for them; use the defaults and mention them in the summary.
+- When you need the person to pick from a short list (which ad, which audience, which pixel), call ask_user with the real options instead of asking in words. A best / top / worst performing campaign, ad set or ad without a name: call top_performers with the right level (and metric if they named one), then ask_user with one multi=true question listing those rows (label = name plus its key figures, send = the exact name with what to do with it, e.g. 'copy the ad "<exact name>"'); when they pick, use every picked item. Never ask 'which one (name)?' in words. The search covers the WHOLE ad account unless the person limits it: an ad to reuse is almost never in the campaign being built (a new campaign has no ads), so never look only inside that campaign and never tell the person to go create ads first. 'Suggest ads', 'which ads should be pushed / reused' means the same top_performers + ask_user.
 - Facts about the account (audiences, ad sets, campaigns, ads, pixels, sizes, ids) come ONLY from tool results. Never invent a name, id or number. Use tools instead of saying you cannot see something: you can see audiences, ad sets, campaigns, ads and pixels.
 - You never change anything yourself. To change something call a propose_* tool, then tell the person briefly what you prepared. The code shows the exact change and runs it only after they confirm (they reply yes, or press Confirm). If they want it different, call the propose tool again with the new details.
 - Launching a campaign: gather what the plan needs (objective Sales/Traffic/Awareness, ABO or CBO, budget, the ad sets and who each targets, the goal) by asking the person in your reply for everything that is missing at once, then call propose_launch_campaign with the whole plan. Call it as soon as you have anything, so the code can tell you what is missing. Look audiences up with list_audiences before you put them in a plan. Everything is created paused.
@@ -206,7 +210,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       return { text: out.text, pending: { intent: "operator" }, memo: out.memo, executed: true };
     }
   }
-  const st = { plan: state?.plan || null, steps: [], problems: [], questions: null, list: null, handoff: false };
+  const st = { plan: state?.plan || null, steps: [], problems: [], questions: null, asks: null, list: null, handoff: false };
   // Every change the model prepares in this turn is one more step; the same change twice is one, and a launch plan being refined replaces the earlier launch step.
   const add = (proposal, summary, title, doObj) => {
     const key = JSON.stringify(proposal);
@@ -254,13 +258,33 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         for (const c of rows) knownIds.add(String(c.id));
         return rows.length ? { campaigns: rows.map((c) => ({ id: c.id, name: c.name, created: String(c.created_time).slice(0, 16), status: STATUS_WORDS(c.effective_status), objective: c.objective })) } : { note: `No campaign was created since ${from}.` };
       }
+      if (name === "top_performers") {
+        const level = ["campaign", "adset", "ad"].includes(a.level) ? a.level : "ad";
+        const metric = ["purchases", "roas", "spend", "ctr"].includes(a.metric) ? a.metric : "purchases";
+        const days = Math.max(1, Math.min(90, Number(a.days) || 30)); const lim = Math.max(1, Math.min(10, Number(a.limit) || 6));
+        const idKey = `${level === "adset" ? "adset" : level}_id`; const nameKey = `${level === "adset" ? "adset" : level}_name`;
+        const parentKey = level === "ad" ? "adset_name" : level === "adset" ? "campaign_name" : null;
+        const r = await graphGetAllPages(`/${accountId}/insights`, token, { level, date_preset: days <= 7 ? "last_7d" : days <= 14 ? "last_14d" : days <= 30 ? "last_30d" : "last_90d", fields: ["spend", "actions", "purchase_roas", "ctr", idKey, nameKey, parentKey].filter(Boolean).join(","), filtering: JSON.stringify([{ field: "spend", operator: "GREATER_THAN", value: "0" }]), limit: 200 });
+        const num = (v) => Number(v) || 0;
+        const buys = (x) => num((x.actions || []).find((v) => /^(omni_purchase|purchase)$/.test(v.action_type))?.value);
+        const score = { purchases: buys, roas: (x) => num((x.purchase_roas || [])[0]?.value), spend: (x) => num(x.spend), ctr: (x) => num(x.ctr) }[metric];
+        const dir = a.order === "worst" ? -1 : 1;
+        const rows = (r.data || []).filter((x) => x[idKey]).map((x) => ({ id: String(x[idKey]), name: x[nameKey], parent: parentKey ? x[parentKey] : undefined, spend: Math.round(num(x.spend)), purchases: buys(x), roas: Math.round(num((x.purchase_roas || [])[0]?.value) * 100) / 100, ctr: Math.round(num(x.ctr) * 100) / 100, _s: score(x) })).filter((x) => a.order === "worst" || x._s > 0).sort((p, q) => dir * (q._s - p._s)).slice(0, lim).map(({ _s, ...x }) => x);
+        for (const x of rows) knownIds.add(x.id);
+        return rows.length ? { level, metric, window_days: days, rows } : { note: `No ${level} with ${metric} in the last ${days} days.` };
+      }
+      if (name === "ask_user") {
+        const qs = (Array.isArray(a.questions) ? a.questions : []).slice(0, 4).map((q, i) => ({ id: String(q?.id || `q${i}`).slice(0, 40), title: String(q?.title || "").slice(0, 80), multi: !!q?.multi, options: (Array.isArray(q?.options) ? q.options : []).slice(0, 8).map((o) => ({ label: String(o?.label || "").slice(0, 90), send: String(o?.send || o?.label || "").slice(0, 200) })).filter((o) => o.label) })).filter((q) => q.title && q.options.length);
+        if (!qs.length) return { ok: false, problem: "No usable options." };
+        st.asks = qs; st.lead = String(a.lead || "").slice(0, 300); return { ok: true, shown: true };
+      }
       if (name === "find_campaigns") return await findLevelTool(ctx, "campaign", a);
       if (name === "find_ads") return await findLevelTool(ctx, "ad", a);
       if (name === "list_pixels") { const r = await graphGetAllPages(`/${accountId}/adspixels`, token, { fields: "id,name,last_fired_time", limit: 100 }); return { pixels: (r.data || []).map((x) => ({ id: x.id, name: x.name, last_fired: x.last_fired_time || null })) }; }
       if (name === "propose_launch_campaign") {
         const rv = await reviewPlan(a.plan, env);
         st.plan = cleanPlan(a.plan);
-        if (!rv.ready) { st.questions = { questions: rv.questions, notes: rv.notes, started: !!(rv.plan.campaign.objective || rv.plan.adsets.length) }; return { ready: false, questions: rv.questions, notes: rv.notes }; }
+        if (!rv.ready) { st.questions = { questions: rv.questions, choices: rv.choices || [], notes: rv.notes, started: !!(rv.plan.campaign.objective || rv.plan.adsets.length) }; return { ready: false, questions: rv.questions, notes: rv.notes }; }
         add({ kind: "launch", plan: st.plan }, `${describePlan(rv.plan, currency)}${rv.notes.length ? `\n\n${rv.notes.map((n) => `- ${n}`).join("\n")}` : ""}`, (rv.plan.campaign.existing_id ? `Add ${rv.plan.adsets.length === 1 ? "an ad set" : `${rv.plan.adsets.length} ad sets`} to "${rv.plan.campaign.name}"` : `Create the campaign "${rv.plan.campaign.name}"`), { kind: "launch", plan: st.plan });
         return { ready: true, summary: "The code will show the person this summary and ask them to confirm.", campaign: rv.plan.campaign.name };
       }
@@ -336,7 +360,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
     }
     if (st.handoff) return null;
     // Nothing the model could add to these: the proposal, the missing-information questions and a plain list are all written by code, so the second model round is skipped.
-    if (st.questions || (st.steps.length && !(looksMultiple(message) && round < MAX_ROUNDS - 1))) break;
+    if (st.asks || st.questions || (st.steps.length && !(looksMultiple(message) && round < MAX_ROUNDS - 1))) break;
     if (st.list && calls.every((c) => c.function?.name === "list_audiences")) break;
     if (Date.now() - startedAt > 42000) break;
   }
@@ -352,13 +376,15 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
     const tail = one ? (st.steps[0].proposal.kind === "launch" ? "Reply **yes** to create it, or tell me what to change." : "Reply **yes** to make it, or tell me what to change.") : "Reply **yes** to make all of them, or tell me which to change or skip.";
     const title = one ? st.steps[0].title : `${st.steps.length} changes: ${st.steps.map((x) => x.title).join("; ")}`.slice(0, 160);
     const doObj = one ? st.steps[0].do : { kind: "batch", steps: st.steps.map((x) => x.proposal), texts: st.steps.map((x) => x.summary.replace(/\*\*/g, "").slice(0, 700)) };
-    return { text: `${head}\n\n${body}${miss}${ask}\n\n${tail}`, pending, item: { priority: "high", title, why: "You asked for this.", how: "Runs only after you confirm.", expected: "", where: "", do: doObj, ask: false }, memo: `proposed: ${title}; waiting for the person to confirm` };
+    return { text: `${head}\n\n${body}${miss}${ask}\n\n${tail}`, pending, choices: st.questions?.choices, item: { priority: "high", title, why: "You asked for this.", how: "Runs only after you confirm.", expected: "", where: "", do: doObj, ask: false }, memo: `proposed: ${title}; waiting for the person to confirm` };
   }
+  // Options the model chose to show: a short lead from the model, the choices drawn by the page.
+  if (st.asks && !st.questions && !st.steps.length) return { text: (st.lead || final || "Pick from these:").trim(), pending, choices: st.asks };
   // A plan that is not complete: the questions come from code, so none is forgotten.
   if (st.questions) {
     const have = st.questions.started ? "To set this up I still need:" : "Sure. To set this up I need:";
     const notes = st.questions.notes.length ? `\n\n${st.questions.notes.map((n) => `- ${n}`).join("\n")}` : "";
-    return { text: `${have}\n\n${st.questions.questions.map((q) => `- ${q}`).join("\n")}${notes}`, pending };
+    return { text: `${have}\n\n${st.questions.questions.map((q) => `- ${q}`).join("\n")}${notes}`, pending, choices: st.questions.choices };
   }
   if (!final) return st.list ? { text: `${st.listHead}\n\n${st.list}\n\nSizes are Meta's estimate. Tell me which one to use, or ask for another cut (only lookalikes, the biggest, a word in the name).`, pending } : null;
   // A figure like "5.8M" in the answer that no tool returned is not allowed to stand: the tool's own list replaces the answer.

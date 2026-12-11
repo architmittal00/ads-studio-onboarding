@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import Visual, { VerdictCard } from "./Visuals";
 import ActionDo from "./ActionDo";
+import Choices from "./Choices";
 import styles from "@/styles/Chat.module.css";
 
 const WHERE = [[/custom views/i, "/explore", "Custom Views"], [/custom rules/i, "/custom-rules", "Custom Rules"], [/bulk launch/i, "/bulk-launch-ads", "Bulk Launch Ads"], [/launch ad/i, "/launch-ad", "Launch Ad"], [/recommendations/i, "/recommendations", "Recommendations"], [/monitor/i, "/monitor", "Monitor"], [/catalog/i, "/catalog-ads", "Catalog Ads"], [/copy ads/i, "/copy-ads", "Copy Ads"]];
@@ -61,7 +62,7 @@ function Gist({ b, ...vp }) {
   );
 }
 
-function ReportView({ blocks, onAsk, onPin, pinKeys, msgId, accountId }) {
+function ReportView({ blocks, onAsk, onSend, onPin, pinKeys, msgId, accountId }) {
   const hasGist = blocks[0]?.type === "gist";
   // the props every widget in this answer gets: ask, pin (keyed by message and widget), and the account for period switching
   const of = (v) => ({ onAsk, accountId, onPin: onPin ? (vis) => onPin(vis, `${msgId}:${v.id}`) : undefined, pinned: !!pinKeys?.has(`${msgId}:${v.id}`) });
@@ -70,7 +71,7 @@ function ReportView({ blocks, onAsk, onPin, pinKeys, msgId, accountId }) {
       {blocks.map((b, i) => (
         <div key={i} className={styles.blockWrap}>
           {hasGist && i === 1 && <div className={styles.detailTag}>The detail</div>}
-          {b.type === "gist" ? <Gist b={b} of={of} /> : b.type === "markdown" ? <ChatMarkdown text={b.text} /> : b.type === "visual" ? <Safe><Visual v={b.visual} {...of(b.visual)} /></Safe> : b.type === "actions" ? <Actions items={b.items} accountId={accountId} /> : null}
+          {b.type === "gist" ? <Gist b={b} of={of} /> : b.type === "markdown" ? <ChatMarkdown text={b.text} /> : b.type === "visual" ? <Safe><Visual v={b.visual} {...of(b.visual)} /></Safe> : b.type === "choices" ? <Choices groups={b.groups} onSend={onSend} /> : b.type === "actions" ? <Actions items={b.items} accountId={accountId} /> : null}
         </div>
       ))}
     </div>

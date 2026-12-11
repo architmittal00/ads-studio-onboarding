@@ -111,7 +111,7 @@ export async function runChatTurn(params) {
     const out = await runOperator({ message, history, state: opState, ctx, currency: meta.currency, today, signal, bill: (json) => bill(usage, json, CHAT_MODEL), email });
     stopCheck();
     if (!out) return null;
-    const blocks = [{ type: "markdown", text: out.text }, ...(out.item ? [{ type: "actions", items: [out.item] }] : [])];
+    const blocks = [{ type: "markdown", text: out.text }, ...(out.choices?.length ? [{ type: "choices", groups: out.choices }] : []), ...(out.item ? [{ type: "actions", items: [out.item] }] : [])];
     return { ...reply(out.text, { intent: "operator", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}), ...(out.trace?.length ? { trace: out.trace.map((t) => `${t.tool}(${t.args}) -> ${t.result}`) } : {}) }), blocks };
   };
   if (opState || launchFromText(message) || audienceMention(message) || setupMention(message)) { const out = await operate(); if (out) return out; }
