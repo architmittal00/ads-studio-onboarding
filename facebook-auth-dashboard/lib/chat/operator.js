@@ -242,7 +242,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         const rv = await reviewPlan(a.plan, env);
         st.plan = cleanPlan(a.plan);
         if (!rv.ready) { st.questions = { questions: rv.questions, notes: rv.notes, started: !!(rv.plan.campaign.objective || rv.plan.adsets.length) }; return { ready: false, questions: rv.questions, notes: rv.notes }; }
-        add({ kind: "launch", plan: st.plan }, `${describePlan(rv.plan, currency)}${rv.notes.length ? `\n\n${rv.notes.map((n) => `- ${n}`).join("\n")}` : ""}`, `Create the campaign "${rv.plan.campaign.name}"`, { kind: "launch", plan: st.plan });
+        add({ kind: "launch", plan: st.plan }, `${describePlan(rv.plan, currency)}${rv.notes.length ? `\n\n${rv.notes.map((n) => `- ${n}`).join("\n")}` : ""}`, (rv.plan.campaign.existing_id ? `Add ${rv.plan.adsets.length === 1 ? "an ad set" : `${rv.plan.adsets.length} ad sets`} to "${rv.plan.campaign.name}"` : `Create the campaign "${rv.plan.campaign.name}"`), { kind: "launch", plan: st.plan });
         return { ready: true, summary: "The code will show the person this summary and ask them to confirm.", campaign: rv.plan.campaign.name };
       }
       if (name === "propose_adset_audience_change") {
