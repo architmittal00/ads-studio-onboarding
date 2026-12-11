@@ -1,9 +1,10 @@
 import { graphGet } from "../facebookGraph";
+import { nameHas } from "./engine/guards";
 import { logChatAction } from "./chatDb";
 import { chat, textOf } from "./llm";
 import { CHAT_MODEL } from "./models";
 import { cleanDo, executeAction, previewAction } from "./actions";
-import { forgetCatalog, resolveEntity } from "./catalog";
+import { forgetCatalog, resolveEntity, searchEntities } from "./catalog";
 import { proposeEdit, runEdit } from "./adsetAudience";
 import { APP_ACTIONS, catalogText, prepareWrite, runRead, runWrite } from "./appActions";
 import { computeCopy, describeCopy, resolveAudienceNames, runCopy } from "./adsetCopy";
@@ -58,12 +59,17 @@ const TOOLS = [
   fn("hand_off", "The message is not about listing, launching or changing the account's setup (it is a question about performance, results, why something changed, advice, or anything else). Call this and nothing else."),
 ];
 
+// Every change names the item the person meant, in the person's words; the code compares it with the item the id really is (see checkTarget in runOperator).
+const NEEDS_TARGET = ["propose_adset_audience_change", "propose_duplicate_adset", "propose_status_change", "propose_budget_change", "app_write"];
+for (const t of TOOLS) if (NEEDS_TARGET.includes(t.function.name)) { t.function.parameters.properties.target_name = { type: "string", description: "The name of the campaign / ad set / ad this change is for, as the person said it (or as it was named in the recent messages when they said 'it' / 'this'). The code checks it against the id." }; t.function.parameters.required = [...(t.function.parameters.required || []), "target_name"]; }
+
 const SYSTEM = ({ today, currency, plan, proposals }) => `You are Sentinel's operator inside a Meta (Facebook / Instagram) ad account. You look things up and prepare changes with tools.
 Rules:
 - Facts about the account (audiences, ad sets, campaigns, ads, pixels, sizes, ids) come ONLY from tool results. Never invent a name, id or number. Use tools instead of saying you cannot see something: you can see audiences, ad sets, campaigns, ads and pixels.
 - You never change anything yourself. To change something call a propose_* tool, then tell the person briefly what you prepared. The code shows the exact change and runs it only after they confirm (they reply yes, or press Confirm). If they want it different, call the propose tool again with the new details.
 - Launching a campaign: gather what the plan needs (objective Sales/Traffic/Awareness, ABO or CBO, budget, the ad sets and who each targets, the goal) by asking the person in your reply for everything that is missing at once, then call propose_launch_campaign with the whole plan. Call it as soon as you have anything, so the code can tell you what is missing. Look audiences up with list_audiences before you put them in a plan. Everything is created paused.
 - One message can ask for several things ("duplicate it, add audience X, then pause the old one", "pause these three and raise that budget"). Prepare EVERY one of them: call all the propose_* / app_write tools needed, together in the same step, one call per change. The code shows them as one numbered list and the person confirms once. Never drop part of a request. If a step needs something that does not exist yet (the id of an ad set that will only exist after an earlier step), prepare the others and say that step comes next. If the person wants to change or skip one of the waiting proposals, call the tools again for every change that should stay.
+- Every change tool takes target_name: the name the person used for that item. Use the id of the row of the lookup whose name is exactly that: "X - Copy 1" and "X" are different ad sets with different ids. Look up each differently named item (one find_adsets per name is fine, together in one step).
 - Duplicating / copying / cloning an existing ad set is NOT a launch: find the ad set (find_adsets; "this ad set" / "the one we just changed" is the one from the recent messages) and call propose_duplicate_adset. Do not ask for objective, ABO/CBO or budget, those are already set on the ad set.
 - The message may be voice-typed: "ambience" / "ambiance" mean campaign, "adsense" / "ad sense" mean ad set. "In paused state" says how the campaign is created (always paused), it is not a request to pause something. "CPO" means CBO.
 - An ad set is chosen only when its name matches what the person said (or they pointed at it: "the one we just created" is the newest in find_adsets). If the names are not clearly the same, or several fit, ask which one instead of picking the closest. Never change a different ad set than the one they meant.
@@ -101,8 +107,8 @@ async function listAudiencesTool(env, a) {
 
 const targetingNames = (t) => ({ audiences: (t?.custom_audiences || []).map((x) => x.name || x.id), excluded: (t?.excluded_custom_audiences || []).map((x) => x.name || x.id) });
 async function findAdsetsTool(ctx, a) {
-  const r = await resolveEntity({ ...ctx, maxAgeMs: 60000 }, String(a.query || ""), "adset").catch(() => null);
-  const cands = (r?.candidates || []).slice(0, 8);
+  const found = await searchEntities({ ...ctx, maxAgeMs: 60000 }, String(a.query || ""), "adset").catch(() => []);
+  const cands = found.slice(0, 10);
   const rows = await Promise.all(cands.map(async (c) => {
     try {
       const d = await graphGet(`/${c.id}`, ctx.token, { fields: "id,name,effective_status,created_time,daily_budget,lifetime_budget,optimization_goal,campaign{name},targeting{custom_audiences,excluded_custom_audiences}" });
@@ -110,7 +116,7 @@ async function findAdsetsTool(ctx, a) {
     } catch { return { id: c.id, name: c.name, status: STATUS_WORDS(c.status) }; }
   }));
   rows.sort((x, y) => String(y.created || "").localeCompare(String(x.created || "")));
-  return rows.length ? { match: r?.status, ad_sets: rows } : { ad_sets: [], note: "No ad set matched those words. Try fewer or different words." };
+  return rows.length ? { note: "Every ad set whose name has these words. Use the id of the row whose name is exactly what the person called the ad set.", ad_sets: rows } : { ad_sets: [], note: "No ad set matched those words. Try fewer or different words." };
 }
 async function findLevelTool(ctx, level, a) {
   const r = await resolveEntity({ ...ctx, maxAgeMs: 60000 }, String(a.query || ""), level).catch(() => null);
@@ -198,11 +204,28 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   const ID_TOKEN = /\b\d{12,}\b/g;
   const knownIds = new Set((JSON.stringify(waiting).match(ID_TOKEN) || []));
   const unseenIn = (args) => [...new Set(JSON.stringify(args || {}).match(ID_TOKEN) || [])].filter((id) => !knownIds.has(id));
+  const rowsByName = new Map(); // normalized ad set name -> id, from this turn's find_adsets
+  const nrm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const mainId = (name, a) => String(name === "app_write" ? ["adsetId", "campaignId", "adId", "entityId", "sourceAdId", "sourceCampaignId"].map((k) => a.params?.[k]).find(Boolean) || "" : a.adset_id || a.id || "");
+  const checkTarget = async (name, a) => {
+    const id = mainId(name, a); const want = String(a.target_name || "").trim();
+    if (!/^\d{12,}$/.test(id)) return null; // batch / other shapes: the id guard and the account check still apply
+    if (!want) return "Say which item this is for in target_name: the name the person used.";
+    let real; try { real = (await graphGet(`/${id}`, token, { fields: "name" })).name; } catch { return null; }
+    const exactId = rowsByName.get(nrm(want));
+    if (exactId && exactId !== id) return `The id ${id} is "${real}", but the person meant "${want}", which is the id ${exactId}. Use that one.`;
+    if (!nameHas(real, want)) return `The id ${id} is "${real}", not "${want}". Look "${want}" up with find_adsets / find_campaigns / find_ads and use the id of the row with exactly that name.`;
+    return null;
+  };
   const problem = (text) => { if (text && !st.problems.includes(text)) st.problems.push(text); return { ok: false, problem: text }; };
   const results = [];
 
   const exec = async (name, a) => {
     try {
+      if (NEEDS_TARGET.includes(name)) {
+        const t = await checkTarget(name, a);
+        if (t) return { ok: false, problem: t };
+      }
       if (/^(propose_(?!launch)|app_write)/.test(name)) {
         const bad = unseenIn(a);
         if (bad.length) return { ok: false, problem: `The id ${bad[0]} did not come from a lookup. Look the item up by name first (find_adsets / find_campaigns / find_ads, or app_read) and use the id of the row whose name matches exactly, then call this again.` };
@@ -275,6 +298,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       const out = await exec(c.function?.name, args);
       trace.push({ tool: c.function?.name, args: JSON.stringify(args).slice(0, 260), result: JSON.stringify(out).slice(0, 260) });
       results.push(JSON.stringify(out));
+      if (c.function?.name === "find_adsets") for (const r of out.ad_sets || []) rowsByName.set(nrm(r.name), String(r.id));
       if (/^(find_|list_|app_read)/.test(c.function?.name || "")) for (const id of JSON.stringify(out).match(ID_TOKEN) || []) knownIds.add(id);
       msgs.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(out).slice(0, 14000) });
     }

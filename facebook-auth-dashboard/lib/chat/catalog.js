@@ -75,6 +75,13 @@ export async function resolveEntity(ctx, text, level = null) {
   return res;
 }
 
+/** Every item whose name has all the typed words (the exact name first), not only the best match: "new users and all users" also finds its copies. */
+export async function searchEntities(ctx, text, level) {
+  const items = (await structure(ctx)).filter((x) => x.level === level && nameHas(x.name, text));
+  const want = norm(text);
+  return items.sort((a, b) => (norm(b.name) === want) - (norm(a.name) === want) || a.name.length - b.name.length);
+}
+
 const ORDINALS = { first: 0, "1st": 0, second: 1, "2nd": 1, third: 2, "3rd": 2, fourth: 3, "4th": 3, fifth: 4, "5th": 4, sixth: 5 };
 /**
  * Which of the options offered ("which one do you mean?") a reply picks: "1", "the second one", or words of its ad set / campaign ("the one in the Jackets ad set").
