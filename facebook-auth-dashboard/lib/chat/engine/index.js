@@ -10,7 +10,8 @@ import { parseReport } from "../report";
 import { SPECS, specFor } from "../skillspec";
 import { pickCandidate, quoteKnownNames, resolveEntity } from "../catalog";
 import { cleanDo, executeAction, proposeFromChat, resolveActions } from "../actions";
-import { audienceMention, launchFromText, runLaunchTurn } from "../launchChat";
+import { audienceMention, launchFromText } from "../launchChat";
+import { runOperator } from "../operator";
 import { logChatAction } from "../chatDb";
 import { runTool } from "../tools";
 import { buildGist } from "./gist";
@@ -86,9 +87,8 @@ const metaIsOn = (u) => u.intent === "explain_previous";
 export async function runChatTurn(params) {
   const { token, accountId, email, threadId, accountFacts = [], history = [], pending: pendingIn = null, lastEntities = null, lastFrame = null, lastProvenance = null, lastMemory = null, message: rawMessage, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
   // A pending "which one did you mean?" is answered only by a REPLY ("2", "the second", part of a name), never by a new full question: that question is simply asked, and the old clarification is dropped.
-  const launchDraft = pendingIn?.intent === "launch_campaign" || pendingIn?.intent === "adset_audience" ? pendingIn : null; // a campaign being set up (or an ad set audience change waiting for a yes) in this conversation
-  const audienceCtx = pendingIn?.intent === "audience_chat"; // the last answer was about the account's audiences: the next message is read by the same assistant
-  const pending = launchDraft || audienceCtx ? null : pendingIn?.ask === "which_entity" && newQuestionNotReply(rawMessage) ? null : pendingIn;
+  const opState = pendingIn?.intent === "operator" ? pendingIn : null; // the last answer was the operator's: the next message is read by it first
+  const pending = opState ? null : pendingIn?.ask === "which_entity" && newQuestionNotReply(rawMessage) ? null : pendingIn;
   // "Show the numbers behind this" after a short answer: the same question again, at full size.
   const detail = DETAIL_Q.test(String(rawMessage || "")) && lastProvenance?.size && lastProvenance.size !== "full" && lastProvenance.question ? lastProvenance : null;
   // "ok what was my spend yesterday?": a filler word in front is not part of the question
@@ -105,18 +105,16 @@ export async function runChatTurn(params) {
   const ctx = { userText, allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], seen: "", bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
   const reply = (text, extra = {}) => ({ answer: text, blocks: [{ type: "markdown", text }], followups: [], trace: [], ms: Date.now() - started, account: meta.name, ...extra });
 
-  // "launch a campaign with 3 ad sets on custom audiences": built step by step, confirmed once, created paused (lib/chat/launchChat.js). A message that is not about it drops the draft.
-  const launching = !!launchDraft || launchFromText(message);
-  // A message that only mentions the account's audiences ("share the list", "how big is it") is read by the same assistant, which has the audiences in front of it; it hands anything else back.
-  if (launching || audienceCtx || audienceMention(message)) {
-    onStatus(launching ? "Setting up the campaign…" : "Reading the audiences of this ad account…");
-    const out = await runLaunchTurn({ lookup: !launching, message, draft: launchDraft, history, token, accountId, currency: meta.currency, today, signal, bill: (json) => bill(usage, json, CHAT_MODEL) });
+  // Anything that looks at or changes how the account is set up (audiences, ad sets, launching, editing) is read by the operator: a model with tools, not keyword rules.
+  const operate = async () => {
+    onStatus("Looking at the account…");
+    const out = await runOperator({ message, history, state: opState, ctx, currency: meta.currency, today, signal, bill: (json) => bill(usage, json, CHAT_MODEL), email });
     stopCheck();
-    if (out) {
-      const blocks = [{ type: "markdown", text: out.text }, ...(out.item ? [{ type: "actions", items: [out.item] }] : [])];
-      return { ...reply(out.text, { intent: launchDraft?.intent === "adset_audience" ? "adset_audience" : launching ? "launch_campaign" : "list_audiences", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}) }), blocks };
-    }
-  }
+    if (!out) return null;
+    const blocks = [{ type: "markdown", text: out.text }, ...(out.item ? [{ type: "actions", items: [out.item] }] : [])];
+    return { ...reply(out.text, { intent: "operator", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}) }), blocks };
+  };
+  if (opState || launchFromText(message) || audienceMention(message)) { const out = await operate(); if (out) return out; }
 
   onStatus("Understanding your question…");
   const tail = history.slice(-4).map((h) => `${h.role}: ${h.content.slice(0, 300)}`).join("\n");
@@ -129,6 +127,7 @@ export async function runChatTurn(params) {
   stopCheck();
   const tUnderstand = Date.now() - mark;
   if (u.offTopic && !ON_TOPIC.test(message)) return reply(REFUSAL, { refused: true });
+  if (u.intent === "operate") { const out = await operate(); if (out) return out; u.intent = "explore"; }
   u.intent = routeOverride(message, u.intent); // a safety net over the model's classification: delivery-only questions are delivery questions
   // "these five ad sets" with nothing remembered to point at: ask which ones, never guess.
   if (history.length && !lastEntities?.items?.length && strongRefersBack(message) && !["site_audit", "explain_concept", "explain_previous", "save_context", "take_action"].includes(u.intent)) {
