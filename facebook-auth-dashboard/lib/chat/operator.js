@@ -6,7 +6,7 @@ import { cleanDo, executeAction, previewAction } from "./actions";
 import { resolveEntity } from "./catalog";
 import { proposeEdit, runEdit } from "./adsetAudience";
 import { APP_ACTIONS, catalogText, prepareWrite, runRead, runWrite } from "./appActions";
-import { computeCopy, describeCopy, runCopy } from "./adsetCopy";
+import { computeCopy, describeCopy, resolveAudienceNames, runCopy } from "./adsetCopy";
 import { TYPE_WORDS, cleanPlan, describePlan, executePlan, fetchAudiences, reviewPlan, sizeText } from "./launchPlan";
 
 // The operator: one model-driven loop for everything that LOOKS at or CHANGES how the account is set up (audiences, ad sets, campaigns, launching, pausing, budgets).
@@ -49,7 +49,7 @@ const TOOLS = [
   fn("propose_adset_audience_change", "Prepare a change to the custom audiences of an EXISTING ad set (add, remove, exclude). Use the ad set id from find_adsets. Audience names exactly as in list_audiences. Nothing changes until the person confirms.", {
     adset_id: { type: "string" }, add: { type: "array", items: { type: "string" } }, remove: { type: "array", items: { type: "string" } }, exclude_add: { type: "array", items: { type: "string" } }, exclude_remove: { type: "array", items: { type: "string" } },
   }, ["adset_id"]),
-  fn("propose_duplicate_adset", "Prepare duplicating an EXISTING ad set one or more times inside its own campaign (copies keep targeting, budget, goal and ads, and are created paused). Use for 'duplicate / copy / clone this ad set'. Never use propose_launch_campaign for this: nothing about the campaign needs to be asked. Use the ad set id from find_adsets.", { adset_id: { type: "string" }, copies: { type: "number", description: "how many copies, 1 to 5" } }, ["adset_id", "copies"]),
+  fn("propose_duplicate_adset", "Prepare duplicating an EXISTING ad set one or more times inside its own campaign (copies keep targeting, budget, goal and ads, and are created paused). Use for 'duplicate / copy / clone this ad set'. Never use propose_launch_campaign for this: nothing about the campaign needs to be asked. If the same message also asks to add an audience to the copy, pass it in add_audiences (one proposal does both); never drop part of what the person asked for. Use the ad set id from find_adsets.", { adset_id: { type: "string" }, copies: { type: "number", description: "how many copies, 1 to 5" }, add_audiences: { type: "array", items: { type: "string" }, description: "custom audience names (as in list_audiences) to add on every copy, when the person asked for that in the same message" } }, ["adset_id", "copies"]),
   fn("propose_status_change", "Prepare pausing or turning back on one campaign, ad set or ad (ids from find_*). Nothing changes until the person confirms.", { level: { type: "string", enum: ["campaign", "adset", "ad"] }, id: { type: "string" }, status: { type: "string", enum: ["PAUSED", "ACTIVE"] } }, ["level", "id", "status"]),
   fn("propose_budget_change", "Prepare raising or cutting the budget of one campaign or ad set by a percent (at most 50). Nothing changes until the person confirms.", { level: { type: "string", enum: ["campaign", "adset"] }, id: { type: "string" }, pct: { type: "number", description: "positive to raise, negative to cut" } }, ["level", "id", "pct"]),
   fn("app_read", "Look something up with one of the app's own actions listed in the APP ACTIONS catalog (campaign / ad set / ad details, history, pixels, events, creatives, partnership ads, rules...). Pass the action id and its params as an object. Use this for anything about the account's setup that find_* and list_audiences do not cover.", { action: { type: "string", enum: APP_ACTIONS.filter((a) => a.kind === "read").map((a) => a.id) }, params: { type: "object" } }, ["action"]),
@@ -186,12 +186,14 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
         return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
       }
       if (name === "propose_duplicate_adset") {
-        const spec = { adsetId: String(a.adset_id || ""), copies: Math.round(Number(a.copies) || 1) };
+        const aud = await resolveAudienceNames({ token, accountId }, a.add_audiences);
+        if (aud.error) return { ok: false, problem: aud.error };
+        const spec = { adsetId: String(a.adset_id || ""), copies: Math.round(Number(a.copies) || 1), ...(aud.ids.length ? { add: aud.ids } : {}) };
         const c = await computeCopy({ token, accountId, spec });
         if (c.error) return { ok: false, problem: c.error };
         st.proposal = { kind: "adset_copy", spec };
         st.summary = describeCopy(c);
-        st.item = { title: `Duplicate ${c.adset.name} ${c.copies}x`, do: { kind: "adset_copy", spec } };
+        st.item = { title: `Duplicate ${c.adset.name} ${c.copies}x${c.addNames.length ? ` and add ${c.addNames.join(", ")}` : ""}`, do: { kind: "adset_copy", spec } };
         return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
       }
       if (name === "app_read") return await runRead({ actionId: a.action, params: a.params, accountId, app: ctx.app });
