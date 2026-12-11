@@ -58,6 +58,7 @@ Rules:
 - You never change anything yourself. To change something call a propose_* tool, then tell the person briefly what you prepared. The code shows the exact change and runs it only after they confirm (they reply yes, or press Confirm). If they want it different, call the propose tool again with the new details.
 - Launching a campaign: gather what the plan needs (objective Sales/Traffic/Awareness, ABO or CBO, budget, the ad sets and who each targets, the goal) by asking the person in your reply for everything that is missing at once, then call propose_launch_campaign with the whole plan. Call it as soon as you have anything, so the code can tell you what is missing. Look audiences up with list_audiences before you put them in a plan. Everything is created paused.
 - The message may be voice-typed: "ambience" / "ambiance" mean campaign, "adsense" / "ad sense" mean ad set. "In paused state" says how the campaign is created (always paused), it is not a request to pause something. "CPO" means CBO.
+- An ad set is chosen only when its name matches what the person said (or they pointed at it: "the one we just created" is the newest in find_adsets). If the names are not clearly the same, or several fit, ask which one instead of picking the closest. Never change a different ad set than the one they meant.
 - Follow-ups ("add the first one to it", "how big is that?") refer to the recent messages; resolve them from there.
 - When you list audiences paste the \`display\` lines of list_audiences exactly. Do not write sizes yourself.
 - If the message is not about the account's setup (performance, results, advice, any other topic) call hand_off.
@@ -93,10 +94,11 @@ async function findAdsetsTool(ctx, a) {
   const cands = (r?.candidates || []).slice(0, 8);
   const rows = await Promise.all(cands.map(async (c) => {
     try {
-      const d = await graphGet(`/${c.id}`, ctx.token, { fields: "id,name,effective_status,daily_budget,lifetime_budget,optimization_goal,campaign{name},targeting{custom_audiences,excluded_custom_audiences}" });
-      return { id: d.id, name: d.name, status: STATUS_WORDS(d.effective_status), campaign: d.campaign?.name, daily_budget: d.daily_budget ? Number(d.daily_budget) / 100 : undefined, goal: d.optimization_goal, ...targetingNames(d.targeting) };
+      const d = await graphGet(`/${c.id}`, ctx.token, { fields: "id,name,effective_status,created_time,daily_budget,lifetime_budget,optimization_goal,campaign{name},targeting{custom_audiences,excluded_custom_audiences}" });
+      return { id: d.id, name: d.name, status: STATUS_WORDS(d.effective_status), created: String(d.created_time || "").slice(0, 16), campaign: d.campaign?.name, daily_budget: d.daily_budget ? Number(d.daily_budget) / 100 : undefined, goal: d.optimization_goal, ...targetingNames(d.targeting) };
     } catch { return { id: c.id, name: c.name, status: STATUS_WORDS(c.status) }; }
   }));
+  rows.sort((x, y) => String(y.created || "").localeCompare(String(x.created || "")));
   return rows.length ? { match: r?.status, ad_sets: rows } : { ad_sets: [], note: "No ad set matched those words. Try fewer or different words." };
 }
 async function findLevelTool(ctx, level, a) {
