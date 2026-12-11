@@ -39,7 +39,7 @@ export const APP_ACTIONS = [
   A("campaign_update", "write", "POST", "/api/fb/campaign-update", "Edit one campaign. Only list what changes.", "campaignId, edits {name?, status? ACTIVE|PAUSED, budget? (whole currency), bidStrategy?, spendCap? (null removes it), stopTime?}", { ids: ["campaignId"] }),
   A("campaign_budget_mode", "write", "POST", "/api/fb/campaign-budget-mode", "Switch a campaign between campaign budget (CBO) and ad set budgets (ABO).", "campaignId, to (campaign|adset), then for campaign: budget, budgetType (daily|lifetime); for adset: budgets [{adsetId, amount}] for EVERY ad set", { ids: ["campaignId"] }),
   A("entity_action", "write", "POST", "/api/fb/entity-action", "Pause, turn on, or set the daily / lifetime budget of one campaign, ad set or ad.", "entityId, action (pause|activate|set_daily_budget|set_lifetime_budget), value? (whole currency, for budgets)", { ids: ["entityId"] }),
-  A("entity_action_batch", "write", "POST", "/api/fb/entity-action-batch", "Pause or turn on many campaigns / ad sets / ads at once (up to 50).", "entityIds (array), action (pause|activate)", { ids: ["entityIds"] }),
+  A("entity_action_batch", "write", "POST", "/api/fb/entity-action-batch", "Pause or turn on many campaigns / ad sets / ads at once (up to 50).", "entityIds (array), action (pause only)", { ids: ["entityIds"] }),
   A("duplicate_ad", "write", "POST", "/api/fb/duplicate-ad", "Copy one ad into an ad set of this account (same creative). Created paused.", "sourceAdId, destinationAdsetId, name?", { ids: ["sourceAdId", "destinationAdsetId"], force: { status: "PAUSED" }, account: "accountId" }),
   A("duplicate_campaign", "write", "POST", "/api/fb/duplicate-campaign", "Duplicate a whole campaign (ad sets and ads) in this account. Created paused.", "sourceCampaignId, name?", { ids: ["sourceCampaignId"], force: { status: "PAUSED" } }),
   A("copy_ads", "write", "POST", "/api/fb/copy-ads/copy", "Copy ads (even across ad accounts) into existing ad set(s). Take items from copy_source_ads / copy_adset_ads.", "sourceAccountId, destAccountId, destAdsetId | destAdsetIds, items [from the copy_* reads]", { force: { finalStatus: "PAUSED" } }),
@@ -137,6 +137,9 @@ export async function prepareWrite({ actionId, params, token, accountId, userTex
   if (typeof userText === "string") for (const [k, v] of Object.entries(request)) {
     if (/^(source|dest)AccountId$/.test(k) && plain(v) !== plain(accountId) && !userText.replace(/\D/g, " ").split(/\s+/).includes(plain(v))) return { ok: false, problem: `Which ad account is that (${k})? I need the account the person named; I will not guess one.` };
   }
+  // Deleting (or archiving) is never done from the chat, and the bulk endpoint can only pause: say so instead of showing a card that cannot do what it says.
+  if (Object.values(request).some((v) => typeof v === "string" && /^(delete|deleted|remove|archive|archived)$/i.test(v.trim()))) return { ok: false, problem: "I do not delete or archive anything from the chat (it cannot be undone). I can pause it instead, or you can delete it in Ads Manager." };
+  if (action.id === "entity_action_batch" && String(request.action || "").toLowerCase() !== "pause") return { ok: false, problem: "In bulk I can only pause. To turn items on, ask for one item at a time so I can show exactly what will change." };
   const c = await checkIds(action, request, { token, accountId });
   if (c.error) return { ok: false, problem: c.error };
   return { ok: true, action, spec: { action: action.id, params: request }, summary: describeRequest(action, request, c.names), title: action.id === "adset_update" ? "Change an ad set" : action.about.split(/[.:]/)[0] };
