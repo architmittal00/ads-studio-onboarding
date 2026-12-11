@@ -44,6 +44,9 @@ export async function computeCopy({ token, accountId, spec }) {
   try { const sib = await graphGetAllPages(`/${adset.campaign_id}/adsets`, token, { fields: "name", limit: 200 }); taken = new Set((sib.data || []).map((a) => a.name)); } catch { /* numbering starts at 1 */ }
   const base = baseOf(adset.name);
   const names = []; for (let n = 1; names.length < copies; n++) { const nm = `${base} - Copy ${n}`; if (!taken.has(nm)) names.push(nm); }
+  // names the person chose for the copies ("call the copy QA multi"), in order; a name already used in the campaign is not taken twice
+  const wanted = (Array.isArray(spec.names) ? spec.names : []).map((x) => String(x || "").trim().slice(0, 120)).filter(Boolean);
+  wanted.forEach((w, i) => { if (i < names.length && !taken.has(w) && !names.includes(w)) names[i] = w; });
   const current = (adset.targeting?.custom_audiences || []).map((x) => String(x.id));
   return { adset, copies, names, adCount: (adset.ads?.data || []).length, addIds, addNames: addIds.map((id) => known.get(id)), currentIds: current, alreadyHave: addIds.every((id) => current.includes(id)) };
 }
