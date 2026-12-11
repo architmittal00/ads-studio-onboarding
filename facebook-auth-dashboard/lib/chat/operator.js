@@ -23,6 +23,7 @@ const PROMISE = /\b(one moment|a moment|let me (check|look|verify|find|see|confi
 const FAKE_PROPOSAL = /not made yet|reply \*{0,2}yes\*{0,2} to (make|create|run|confirm|apply)|here (is|are) the (\d+ )?changes?\b/i;
 // A question about how things stand NOW: answered only from a lookup in this very turn (earlier messages may describe changes that were only proposed).
 const STATE_Q = /\b(what|which|how many|is|are|does|do|show|list|tell me)\b[^.?!]*\b(target|audience|status|paused|active|budget|ad ?sets?|ads?|campaigns?|optimi[sz]ed|countries|ages?|pixels?|named|called|cbo|abo|created)\b/i;
+const RANK_CACHE = new Map(); // account|level|metric|days|order -> { at, rows }: asking again within 10 minutes does not repeat Meta's slow report
 const MAX_STEPS = 6;
 const MAX_ROUNDS = 6;
 
@@ -275,6 +276,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       }
       if (name === "hand_off") { st.handoff = true; return { ok: true }; }
       if (name === "list_audiences") { const r = await listAudiencesTool(env, a); if (a.show_to_person === true) st.list = r.display; st.listHead = a.show_to_person === true ? `This ad account has ${r.total_in_account} custom audiences${r.matching !== r.total_in_account ? `; ${r.matching} match what you asked` : ""}${r.shown < r.matching ? `, showing ${r.shown}` : ""}:` : ""; return r; }
+      if ((name === "find_adsets" || name === "find_ads") && (a.campaign_id || a.adset_id) && ![a.campaign_id, a.adset_id].filter(Boolean).every((x) => knownIds.has(String(x)))) return { ok: false, problem: "That id did not come from a lookup in this turn. Find the campaign / ad set first (find_campaigns / recent_campaigns / find_adsets) and use the id it returns." };
       if (name === "find_adsets") return await findAdsetsTool(ctx, a);
       if (name === "recent_campaigns") {
         const back = Math.max(0, Math.min(60, Number(a.days_back) || 0));
@@ -290,6 +292,8 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         const days = Math.max(1, Math.min(90, Number(a.days) || 30)); const lim = Math.max(1, Math.min(10, Number(a.limit) || 6));
         const idKey = `${level === "adset" ? "adset" : level}_id`; const nameKey = `${level === "adset" ? "adset" : level}_name`;
         const parentKey = level === "ad" ? "adset_name" : level === "adset" ? "campaign_name" : null;
+        const ck = `${accountId}|${level}|${metric}|${days}|${a.order || "best"}|${lim}`; const hit = RANK_CACHE.get(ck);
+        if (hit && Date.now() - hit.at < 600000) { for (const x of hit.rows) { knownIds.add(x.id); st.rankRows.set(String(x.name).trim().toLowerCase(), x); } return { level, metric, window_days: days, rows: hit.rows, cached: true }; }
         const r = await graphGetAllPages(`/${accountId}/insights`, token, { level, date_preset: days <= 7 ? "last_7d" : days <= 14 ? "last_14d" : days <= 30 ? "last_30d" : "last_90d", fields: ["spend", "actions", "purchase_roas", "ctr", idKey, nameKey, parentKey].filter(Boolean).join(","), filtering: JSON.stringify([{ field: "spend", operator: "GREATER_THAN", value: "0" }]), limit: 200 });
         const num = (v) => Number(v) || 0;
         const buys = (x) => num((x.actions || []).find((v) => /^(omni_purchase|purchase)$/.test(v.action_type))?.value);
@@ -305,6 +309,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
           } catch { /* the preview is an extra */ }
         }
         for (const x of rows) { knownIds.add(x.id); st.rankRows.set(String(x.name).trim().toLowerCase(), x); }
+        if (rows.length) RANK_CACHE.set(ck, { at: Date.now(), rows });
         return rows.length ? { level, metric, window_days: days, rows } : { note: `No ${level} with ${metric} in the last ${days} days.` };
       }
       if (name === "ask_user") {
@@ -373,7 +378,10 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   };
 
   const recent = history.slice(-6).map((h) => ({ role: h.role === "assistant" ? "assistant" : "user", content: String(h.content || "").slice(0, h.role === "assistant" ? 1800 : 600) }));
-  const msgs = [{ role: "system", content: SYSTEM({ today, currency, plan: st.plan, proposals: waiting }) }, ...recent, { role: "user", content: message }];
+  // A question of ours still open (options shown, nothing picked yet): said in the user turn itself so a side question is answered first, never replaced by the open question again.
+  const openQ = typeof state?.open === "string" && state.open ? state.open : null;
+  const userTurn = openQ ? `${message}\n\n[system note, not from the person: your previous message left this question open: "${openQ}". If this message answers it, carry on with the plan. If it asks or says something else, deal with THAT first (look things up, answer, or change the plan as asked) and mention the open question again in one short line only if you still need it.]` : message;
+  const msgs = [{ role: "system", content: SYSTEM({ today, currency, plan: st.plan, proposals: waiting }) }, ...recent, { role: "user", content: userTurn }];
   let final = "";
   const startedAt = Date.now();
   let nudged = false; let promised = 0;
@@ -433,7 +441,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
     return { text: `${head}\n\n${body}${miss}${ask}\n\n${tail}`, pending, choices: st.questions?.choices, item: { priority: "high", title, why: "You asked for this.", how: "Runs only after you confirm.", expected: "", where: "", do: doObj, ask: false }, memo: `proposed: ${title}; waiting for the person to confirm` };
   }
   // Options the model chose to show: a short lead from the model, the choices drawn by the page.
-  if (st.asks && !st.questions && !st.steps.length) return { text: (st.lead || final || "Pick from these:").trim(), pending, choices: st.asks, memo: `showed the person these options, numbered in this order (a reply like \"the first one\" / \"both\" / \"#2\" refers to them; options are what to use, never invent others):\n${st.asks.map((q) => `${q.title}${q.multi ? " (several allowed)" : ""}:\n${q.options.map((o, i) => `${i + 1}. ${o.label}${o.adId ? ` [id ${o.adId}]` : ""} -> ${o.send}`).join("\n")}`).join("\n")}`.slice(0, 1800) };
+  if (st.asks && !st.questions && !st.steps.length) return { text: (st.lead || final || "Pick from these:").trim(), pending: { ...pending, open: (st.lead || "a choice").slice(0, 200) }, choices: st.asks, memo: `showed the person these options, numbered in this order (a reply like \"the first one\" / \"both\" / \"#2\" refers to them; options are what to use, never invent others):\n${st.asks.map((q) => `${q.title}${q.multi ? " (several allowed)" : ""}:\n${q.options.map((o, i) => `${i + 1}. ${o.label}${o.adId ? ` [id ${o.adId}]` : ""} -> ${o.send}`).join("\n")}`).join("\n")}`.slice(0, 1800) };
   // A plan that is not complete: the questions come from code, so none is forgotten.
   if (st.questions) {
     const have = st.questions.started ? "To set this up I still need:" : "Sure. To set this up I need:";

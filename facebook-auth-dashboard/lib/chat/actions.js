@@ -170,6 +170,7 @@ const ACTION_TITLE = (spec, text) => ({ pause: `Pause ${spec.name}`, resume: `Tu
  */
 export async function proposeFromChat({ token, accountId, slots, currency, search, userText = "" }) {
   const kind = { pause: "pause", resume: "resume", raise_budget: "budget", cut_budget: "budget" }[slots.action];
+  if (slots?.name) slots = { ...slots, name: String(slots.name).replace(/^(the\s+)?(whole|entire|complete|full|all of)\s+(of\s+)?(the\s+)?/i, "").replace(/\s+(campaign|ad ?set|ad)$/i, "").trim() || slots.name };
   if (!kind || !slots.name) return { text: "Tell me what to do and to which campaign, ad set or ad, for example \"pause the LAL CBO campaign\" or \"raise the budget of the Interest ABO ad set by 15%\"." };
   const levels = slots.level ? [slots.level] : ["campaign", "adset", "ad"];
   const found = [];

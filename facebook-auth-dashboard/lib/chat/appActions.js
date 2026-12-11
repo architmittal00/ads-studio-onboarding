@@ -110,7 +110,20 @@ const LABEL = (k) => k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpper
 const show = (v, names) => (Array.isArray(v) ? v.map((x) => show(x, names)).join(", ") : v && typeof v === "object" ? Object.entries(v).map(([k, x]) => `${k} ${show(x, names)}`).join("; ") : names[String(v)] ? `${names[String(v)]} (${v})` : String(v));
 
 /** What the person is shown before confirming: the action and every value of the request, with names for the ids. */
+// "Edit one ad set" as a sentence of what changes: the ad set's name, then each edit in plain words
+const EDIT_WORDS = { name: "New name", status: "Status", budget: "Daily budget", bidStrategy: "Bid strategy", bidAmount: "Bid amount", roasFloor: "ROAS floor", startTime: "Start", endTime: "End", attributionSetting: "Attribution", gender: "Gender", locations: "Locations" };
+function plainEdits(e) {
+  if (!e || typeof e !== "object") return [];
+  const out = []; const { ageMin, ageMax, ...rest } = e;
+  if (ageMin != null || ageMax != null) out.push(`Ages: ${ageMin ?? "(same)"}-${ageMax ?? "(same)"}`);
+  for (const [k, v] of Object.entries(rest)) out.push(`${EDIT_WORDS[k] || LABEL(k)}: ${show(v, {})}`);
+  return out;
+}
 export function describeRequest(action, request, names) {
+  if (action.id === "adset_update" && request.edits) {
+    const who = show(request.adsetId, names);
+    return `**Change ad set "${who}"**\n${plainEdits(request.edits).map((x) => `- ${x}`).join("\n")}\n- Nothing else about it changes`;
+  }
   const lines = Object.entries(request).filter(([k]) => k !== "accountId" || action.id.startsWith("copy")).map(([k, v]) => `- ${LABEL(k)}: ${show(v, names).slice(0, 400)}`);
   return `**${action.about.split(/[.:]/)[0]}**\n${lines.join("\n")}${/^(copy_|duplicate_)/.test(action.id) ? "\n- Created paused: nothing spends until you turn it on" : ""}`;
 }
@@ -126,7 +139,7 @@ export async function prepareWrite({ actionId, params, token, accountId, userTex
   }
   const c = await checkIds(action, request, { token, accountId });
   if (c.error) return { ok: false, problem: c.error };
-  return { ok: true, action, spec: { action: action.id, params: request }, summary: describeRequest(action, request, c.names), title: action.about.split(/[.:]/)[0] };
+  return { ok: true, action, spec: { action: action.id, params: request }, summary: describeRequest(action, request, c.names), title: action.id === "adset_update" ? "Change an ad set" : action.about.split(/[.:]/)[0] };
 }
 
 /** Runs a confirmed write, re-checking the ids first. -> { ok, text, memo } */
@@ -140,7 +153,8 @@ export async function runWrite({ spec, token, accountId, app }) {
   if (!r.ok) return { ok: false, text: `The app did not accept it: ${String(r.data?.error || r.data?.message || `error ${r.status}`).slice(0, 300)}. Nothing was changed.` };
   const extra = r.data?.id ? ` New id: ${r.data.id}.` : r.data?.copied_adset_id ? ` New id: ${r.data.copied_adset_id}.` : "";
   const warn = r.data?.renameError ? ` (renaming failed: ${r.data.renameError})` : "";
-  return { ok: true, text: `Done: ${action.about.split(/[.:]/)[0].toLowerCase()}.${extra}${warn}`, memo: `${action.id} done at the person's confirmation`, data: r.data };
+  const did = action.id === "adset_update" && request.edits ? `changed the ad set (${plainEdits(request.edits).join("; ")})` : action.about.split(/[.:]/)[0].toLowerCase();
+  return { ok: true, text: `Done: ${did}.${extra}${warn}`, memo: `${action.id} done at the person's confirmation`, data: r.data };
 }
 
 /** Result of a read, trimmed so it fits the model's window. */
