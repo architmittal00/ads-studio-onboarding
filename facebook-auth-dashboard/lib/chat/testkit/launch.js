@@ -400,6 +400,15 @@ export async function runLaunchTests() {
       ok("delete and bulk activate are refused with a reason", !r1.ok && /delete|archive/i.test(r1.problem) && !r2.ok && /only pause/.test(r2.problem), JSON.stringify([r1, r2]).slice(0, 300));
     } finally { teardown(); }
   }
+  // asking for something the model can look up is sent back to look it up first
+  {
+    const a1 = { id: "120252508588880425", name: "T2", effective_status: "PAUSED", campaign_id: "7770001", targeting: {} };
+    const { account } = setup([say("I need to find the ad set named T2 first. Could you confirm which campaign it belongs to?"), call("find_adsets", { query: "T2" }), call("app_write", { action: "adset_update", target_name: "T2", params: { adsetId: "120252508588880425", edits: { name: "T2 QA" } } }), say("Prepared.")], { adsets: [a1] });
+    try {
+      const t = await run(account, "rename T2 to T2 QA");
+      ok("'which campaign is it in?' is not asked when a lookup can answer it", (t.trace || []).some((x) => x.tool === "find_adsets") && /T2 QA/.test(t.text), t.text);
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);

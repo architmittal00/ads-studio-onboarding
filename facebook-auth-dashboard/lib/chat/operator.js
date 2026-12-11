@@ -24,6 +24,9 @@ const FAKE_PROPOSAL = /not made yet|reply \*{0,2}yes\*{0,2} to (make|create|run|
 // A question about how things stand NOW: answered only from a lookup in this very turn (earlier messages may describe changes that were only proposed).
 const STATE_Q = /\b(what|which|how many|is|are|does|do|show|list|tell me)\b[^.?!]*\b(target|audience|status|paused|active|budget|ad ?sets?|ads?|campaigns?|optimi[sz]ed|countries|ages?|pixels?|named|called|cbo|abo|created)\b/i;
 const RANK_CACHE = new Map(); // account|level|metric|days|order -> { at, rows }: asking again within 10 minutes does not repeat Meta's slow report
+// The model asking the person for something it can look up itself (which campaign an ad set belongs to), before any lookup
+const ASKS_LOOKUP = /\b(could|can|would) you (please )?(confirm|tell me|provide|specify|clarify)\b|\bI need (to find|to know|the (exact )?name)\b/i;
+const WRITE_VERB = /\b(rename|pause|resume|duplicate|copy|clone|change|update|edit|set|add|remove|exclude|activate|raise|cut|increase|decrease|optimi[sz]e)\b/i;
 const MAX_STEPS = 6;
 const MAX_ROUNDS = 6;
 
@@ -387,7 +390,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   const msgs = [{ role: "system", content: SYSTEM({ today, currency, plan: st.plan, proposals: waiting }) }, ...recent, { role: "user", content: userTurn }];
   let final = "";
   const startedAt = Date.now();
-  let nudged = false; let promised = 0;
+  let nudged = false; let promised = 0; let asked = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const json = await chat({ messages: msgs, tools: TOOLS, model: CHAT_MODEL.id, maxTokens: 2500, temperature: 0, signal, timeoutMs: 55000 });
     bill?.(json);
@@ -401,6 +404,8 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       // A proposal the model typed itself, or a statement about the account's current state with no lookup this turn: not allowed to stand.
       if (!st.steps.length && !st.questions && !st.asks && !st.list && round < MAX_ROUNDS - 1 && promised < 2) {
         const fake = FAKE_PROPOSAL.test(final); const stale = !trace.length && STATE_Q.test(message) && !YES.test(message) && !NO.test(message);
+        const lazy = !fake && !stale && !trace.length && !asked && ASKS_LOOKUP.test(final) && WRITE_VERB.test(message) && /\b[A-Za-z]*\d[A-Za-z0-9_-]*\b|"[^"]+"|[A-Z][a-z]+ [A-Z]/.test(message);
+        if (lazy) { asked = true; msgs.push({ role: "assistant", content: final }, { role: "user", content: "[system] You asked the person for something you can look up yourself. They named the item: find it now with find_adsets / find_campaigns / find_ads (all levels if the level is unclear), then prepare the change. Ask only if the lookups really find nothing or several equally good matches." }); continue; }
         if (fake || stale) { promised++; msgs.push({ role: "assistant", content: final }, { role: "user", content: fake ? "[system] Your reply contains a change proposal you wrote yourself. Only the tools produce proposals (propose_* / app_write); the code then writes the text. Call the right tool now. If nothing is ready, answer without the words 'not made yet' or 'reply yes'." : "[system] You answered a question about how things stand now without looking anything up in this turn. Earlier messages may describe changes that were only proposed, never made. Look it up now (find_adsets / find_campaigns / find_ads / app_read) and answer only from what the tools return." }); continue; }
       }
       // Ids in an answer must come from a lookup in this turn (or a change waiting for a yes): never from memory. One nudge to look them up, then the answer is withheld.
