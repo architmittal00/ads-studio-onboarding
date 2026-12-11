@@ -25,12 +25,12 @@ const PLAN_SCHEMA = {
   type: "object",
   description: "The WHOLE campaign plan so far (keep what the person already settled, from CURRENT PLAN). Leave null what was not said.",
   properties: {
-    campaign: { type: "object", properties: { name: { type: ["string", "null"] }, objective: { type: ["string", "null"], enum: ["SALES", "TRAFFIC", "AWARENESS", null] }, budget_mode: { type: ["string", "null"], enum: ["ABO", "CBO", null], description: "ABO = budget on each ad set; CBO = one campaign budget. 'CPO' / 'Advantage+ campaign budget' mean CBO." }, budget_period: { type: ["string", "null"], enum: ["DAILY", "LIFETIME", null] }, budget_amount: { type: ["number", "null"], description: "CBO only: the campaign budget in the account currency" } } },
+    campaign: { type: "object", properties: { existing_campaign_id: { type: ["string", "null"], description: "ONLY when adding ad sets to a campaign that already exists (one just created, or one the person names): its id from find_campaigns. Then the plan holds only the NEW ad sets." }, name: { type: ["string", "null"] }, objective: { type: ["string", "null"], enum: ["SALES", "TRAFFIC", "AWARENESS", null] }, budget_mode: { type: ["string", "null"], enum: ["ABO", "CBO", null], description: "ABO = budget on each ad set; CBO = one campaign budget. 'CPO' / 'Advantage+ campaign budget' mean CBO." }, budget_period: { type: ["string", "null"], enum: ["DAILY", "LIFETIME", null] }, budget_amount: { type: ["number", "null"], description: "CBO only: the campaign budget in the account currency" } } },
     adsets: { type: "array", items: { type: "object", properties: {
       name: { type: ["string", "null"] },
       audience: { type: "object", properties: { kind: { type: ["string", "null"], enum: ["custom", "interests", "broad", "advantage_plus", null] }, names: { type: "array", items: { type: "string" }, description: "custom audience names exactly as in list_audiences, or interest words" }, exclude: { type: "array", items: { type: "string" } } } },
       countries: { type: "array", items: { type: "string" } }, age_min: { type: ["number", "null"] }, age_max: { type: ["number", "null"] }, gender: { type: ["string", "null"], enum: ["all", "male", "female", null] },
-      goal: { type: ["string", "null"], enum: ["purchases", "add_to_cart", "initiate_checkout", "landing_page_views", "link_clicks", "reach", "impressions", null] },
+      goal: { type: ["string", "null"], enum: ["purchases", "purchase_value", "add_to_cart", "initiate_checkout", "landing_page_views", "link_clicks", "reach", "impressions", null] },
       budget_amount: { type: ["number", "null"], description: "ABO only: this ad set's daily budget" }, pixel: { type: ["string", "null"] } } } },
     ads: { type: "array", items: { type: "object", properties: { name: { type: ["string", "null"] }, copy_from_ad: { type: "string", description: "name of an existing ad whose creative is reused" } } } },
     unsupported: { type: "array", items: { type: "string" }, description: "things asked for that this plan cannot hold: lead forms, app installs, engagement goals, manual placements, schedules, special ad categories" },
@@ -47,7 +47,7 @@ const TOOLS = [
   fn("find_campaigns", "Find campaigns by words of their name (id, status, objective, whether the budget is on the campaign).", { query: { type: "string" } }, ["query"]),
   fn("find_ads", "Find ads by words of their name (id, status, ad set).", { query: { type: "string" } }, ["query"]),
   fn("list_pixels", "The ad account's pixels (datasets)."),
-  fn("propose_launch_campaign", "Check a campaign plan and, when it is complete, prepare it for the person to confirm. Returns either `questions` (what is still missing: ask them in your reply) or a `summary`. Nothing is created until the person confirms. Everything is created paused. Call it every time the plan changes.", { plan: PLAN_SCHEMA }, ["plan"]),
+  fn("propose_launch_campaign", "Check a campaign plan and, when it is complete, prepare it for the person to confirm. Returns either `questions` (what is still missing: ask them in your reply) or a `summary`. Nothing is created until the person confirms. Everything is created paused. Optimise for purchase value / highest value is the goal purchase_value (not purchases). To add or re-create ad sets in a campaign that already exists (for example one ad set of a launch failed), look the campaign up with find_campaigns and put its id in campaign.existing_campaign_id; the plan then holds only the new ad sets. Never propose creating a second campaign with the same name. Call it every time the plan changes.", { plan: PLAN_SCHEMA }, ["plan"]),
   fn("propose_adset_audience_change", "Prepare a change to the custom audiences of an EXISTING ad set (add, remove, exclude). Use the ad set id from find_adsets. Audience names exactly as in list_audiences. Nothing changes until the person confirms.", {
     adset_id: { type: "string" }, add: { type: "array", items: { type: "string" } }, remove: { type: "array", items: { type: "string" } }, exclude_add: { type: "array", items: { type: "string" } }, exclude_remove: { type: "array", items: { type: "string" } },
   }, ["adset_id"]),
@@ -140,10 +140,12 @@ async function runProposalNow(p, { token, accountId, email, currency, app }) {
 }
 
 /** One operator turn; `trace` lists each tool the model called with a short form of its arguments and result (shown in the answer's details, for finding out why it did what it did). */
+// History is shown to the model with these markers; it must never copy them into an answer.
+const unleak = (t) => String(t || "").replace(/\s*…?\(earlier answer, shortened\)/g, "").replace(/\n?\[Notes from that answer[^\]]*\]/g, "").trim();
 export async function runOperator(params) {
   const trace = [];
   const out = await runOperatorInner({ ...params, trace });
-  return out ? { ...out, trace } : out;
+  return out ? { ...out, ...(typeof out.text === "string" ? { text: unleak(out.text) } : {}), trace } : out;
 }
 
 /** Several confirmed changes, one after the other (they are independent: one failing does not stop the rest). The result lists each. */

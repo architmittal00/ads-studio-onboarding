@@ -99,6 +99,19 @@ export async function runLaunchTests() {
       ok("done message", /Created, paused/.test(t3.text), t3.text);
     } finally { teardown(); }
   }
+  // purchase value goal; Advantage+ keeps a narrow age range as a suggestion; a failed ad set is explained without Meta codes
+  {
+    const plan = { campaign: { objective: "SALES", budget_mode: "ABO" }, adsets: [{ audience: { kind: "advantage_plus", names: [] }, goal: "purchase_value", budget_amount: 500, age_min: 25, age_max: 35 }], ads: [] };
+    const { writes, account } = setup([call("propose_launch_campaign", { plan })]);
+    try {
+      const t1 = await run(account, "launch a sales campaign, one advantage+ ad set, optimise for purchase value, ages 25-35");
+      ok("purchase value shown as the goal", /purchase value/.test(t1.text), t1.text);
+      await run(account, "yes", t1.pending);
+      const s = writes.find((w) => /\/adsets$/.test(w.path));
+      ok("purchase value sent as VALUE", s?.params.optimization_goal === "VALUE", JSON.stringify(s?.params));
+      ok("Advantage+ narrow age is a suggestion, hard cap 65", s?.params.targeting.age_max === 65 && JSON.stringify(s?.params.targeting.age_range) === "[25,35]", JSON.stringify(s?.params.targeting));
+    } finally { teardown(); }
+  }
   // changing the audiences of an existing ad set: find it, propose, confirm, write with the rest of the targeting kept
   {
     const adset = { id: "5550001", name: "new users and all users", effective_status: "PAUSED", targeting: { geo_locations: { countries: ["IN"] }, age_min: 18, custom_audiences: [{ id: "111111", name: "Buyers 180d" }] } };
