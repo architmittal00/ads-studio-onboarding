@@ -1,3 +1,4 @@
+import { useRouter } from "next/router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Head from "next/head";
 import { getServerSession } from "next-auth/next";
@@ -106,6 +107,7 @@ function AssistantFooter({ meta, text }) {
 }
 
 export default function Chat() {
+  const router = useRouter();
   const { adAccounts, accountsLoading, selectedAccountId, setSelectedAccountId } = useAccounts();
   const { runs, unread, allowance, setAllowance, lastDone, lastThread, lastError, send: startSend, stop, watch, setViewing } = useChatRuns();
   const [threads, setThreads] = useState([]);
@@ -256,6 +258,22 @@ export default function Chat() {
       else if (j.run?.status === "running") watch(id, j.run);
     } catch (e) { if (activeRef.current === id) { setLoadingThread(false); setError(e.message); } }
   }
+
+  // The open conversation lives in the address (?c=<id>) so a reload keeps it; the last one is also remembered in this browser.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current || !threadsLoaded || !router.isReady) return;
+    restored.current = true;
+    let want = typeof router.query.c === "string" ? router.query.c : "";
+    if (!want) { try { want = localStorage.getItem("chat:last") || ""; } catch { /* no storage */ } }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reopen the conversation named in the address
+    if (want && threads.some((t) => t.id === want)) openThread(want);
+  });
+  useEffect(() => {
+    if (!restored.current || !router.isReady) return;
+    try { if (activeId) localStorage.setItem("chat:last", activeId); else localStorage.removeItem("chat:last"); } catch { /* no storage */ }
+    if ((router.query.c || null) !== activeId) router.replace({ pathname: "/chat", query: activeId ? { c: activeId } : {} }, undefined, { shallow: true });
+  }, [activeId, router]);
 
   async function removeThread(e, id) {
     e.stopPropagation();
