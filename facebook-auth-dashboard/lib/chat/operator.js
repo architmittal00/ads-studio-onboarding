@@ -194,7 +194,7 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
   let final = "";
   const startedAt = Date.now();
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const json = await chat({ messages: msgs, tools: TOOLS, model: CHAT_MODEL.id, maxTokens: 2500, temperature: 0, signal, timeoutMs: 55000, fast: true });
+    const json = await chat({ messages: msgs, tools: TOOLS, model: CHAT_MODEL.id, maxTokens: 2500, temperature: 0, signal, timeoutMs: 55000 });
     bill?.(json);
     const m = json.choices?.[0]?.message || {};
     let calls = m.tool_calls || [];

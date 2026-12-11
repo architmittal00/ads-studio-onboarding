@@ -23,7 +23,7 @@ export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, 
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "HTTP-Referer": process.env.APP_URL || "http://localhost", "X-Title": "Sentinel chat" },
-      body: JSON.stringify({ model, messages, ...(tools ? { tools, tool_choice: "auto" } : {}), temperature, max_tokens: maxTokens, usage: { include: true }, provider: { data_collection: "deny", ...(tools ? { require_parameters: true } : fast ? { sort: "throughput" } : {}) }, ...(withReasoning ? {} : { reasoning: { enabled: false } }) }),
+      body: JSON.stringify({ model, messages, ...(tools ? { tools, tool_choice: "auto" } : {}), temperature, max_tokens: maxTokens, usage: { include: true }, provider: { data_collection: "deny", ...(fast && !tools ? { sort: "throughput" } : {}) }, ...(withReasoning ? {} : { reasoning: { enabled: false } }) }),
     });
     return { r, t: await r.text() };
   };
