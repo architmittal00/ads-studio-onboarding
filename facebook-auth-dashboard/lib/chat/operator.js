@@ -210,7 +210,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       return { text: out.text, pending: { intent: "operator" }, memo: out.memo, executed: true };
     }
   }
-  const st = { plan: state?.plan || null, steps: [], problems: [], questions: null, asks: null, list: null, handoff: false };
+  const st = { plan: state?.plan || null, steps: [], problems: [], questions: null, asks: null, rankRows: new Map(), list: null, handoff: false };
   // Every change the model prepares in this turn is one more step; the same change twice is one, and a launch plan being refined replaces the earlier launch step.
   const add = (proposal, summary, title, doObj) => {
     const key = JSON.stringify(proposal);
@@ -269,12 +269,24 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         const buys = (x) => num((x.actions || []).find((v) => /^(omni_purchase|purchase)$/.test(v.action_type))?.value);
         const score = { purchases: buys, roas: (x) => num((x.purchase_roas || [])[0]?.value), spend: (x) => num(x.spend), ctr: (x) => num(x.ctr) }[metric];
         const dir = a.order === "worst" ? -1 : 1;
-        const rows = (r.data || []).filter((x) => x[idKey]).map((x) => ({ id: String(x[idKey]), name: x[nameKey], parent: parentKey ? x[parentKey] : undefined, spend: Math.round(num(x.spend)), purchases: buys(x), roas: Math.round(num((x.purchase_roas || [])[0]?.value) * 100) / 100, ctr: Math.round(num(x.ctr) * 100) / 100, _s: score(x) })).filter((x) => a.order === "worst" || x._s > 0).sort((p, q) => dir * (q._s - p._s)).slice(0, lim).map(({ _s, ...x }) => x);
-        for (const x of rows) knownIds.add(x.id);
+        const rows = (r.data || []).filter((x) => x[idKey]).map((x) => ({ id: String(x[idKey]), name: x[nameKey], parent: parentKey ? x[parentKey] : undefined, spend: Math.round(num(x.spend)), purchases: buys(x), roas: Math.round(num((x.purchase_roas || [])[0]?.value) * 100) / 100, ctr: Math.round(num(x.ctr) * 100) / 100, _s: score(x) })).filter((x) => a.order === "worst" || x._s > 0).sort((p, q) => dir * (q._s - p._s)).filter((x, i, all) => all.findIndex((y) => y.name === x.name) === i).slice(0, lim).map(({ _s, ...x }) => x);
+        for (const x of rows) { knownIds.add(x.id); st.rankRows.set(String(x.name).trim().toLowerCase(), x); }
         return rows.length ? { level, metric, window_days: days, rows } : { note: `No ${level} with ${metric} in the last ${days} days.` };
       }
       if (name === "ask_user") {
         const qs = (Array.isArray(a.questions) ? a.questions : []).slice(0, 4).map((q, i) => ({ id: String(q?.id || `q${i}`).slice(0, 40), title: String(q?.title || "").slice(0, 80), multi: !!q?.multi, options: (Array.isArray(q?.options) ? q.options : []).slice(0, 8).map((o) => ({ label: String(o?.label || "").slice(0, 90), send: String(o?.send || o?.label || "").slice(0, 200) })).filter((o) => o.label) })).filter((q) => q.title && q.options.length);
+        // options that are rows from a ranking get their figures from the data (not from the model's words), are listed once, and may be picked together
+        const money = (v) => `${currency === "INR" ? "₹" : ""}${Number(v).toLocaleString("en-IN")}`;
+        for (const q of qs) {
+          let fromRows = 0; const seenL = new Set();
+          q.options = q.options.filter((o) => { const k = o.label.toLowerCase(); if (seenL.has(k)) return false; seenL.add(k); return true; }).map((o) => {
+            const row = st.rankRows.get(o.label.trim().toLowerCase()) || [...st.rankRows.values()].find((r) => o.label.toLowerCase().includes(String(r.name).toLowerCase()));
+            if (!row) return o;
+            fromRows++;
+            return { ...o, label: row.name, note: `${row.purchases} purchases · ROAS ${row.roas} · ${money(row.spend)} spent${row.parent ? ` · ${row.parent}` : ""}` };
+          });
+          if (fromRows > 1) q.multi = true;
+        }
         if (!qs.length) return { ok: false, problem: "No usable options." };
         st.asks = qs; st.lead = String(a.lead || "").slice(0, 300); return { ok: true, shown: true };
       }

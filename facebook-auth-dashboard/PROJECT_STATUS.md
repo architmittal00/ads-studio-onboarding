@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Option cards polish (2026-12-11)
+Live check showed duplicate ads, truncated names, no figures and single-pick. Now: ranking rows are de-duplicated by name, options matching a ranked row get their figures (purchases, ROAS, spend, parent) from the data and render as a second line, several ranked options are always multi-select, long names wrap.
+
 ### Ask Sentinel: tappable options instead of typed questions (2026-12-11)
 Questions with a short set of answers now come with option buttons (`components/chat/Choices.js`, block type `choices`; one question = tap sends, several or `multi` = pick then "Send N selected"; typing still works). Code-written plan questions (goal, ABO/CBO, audience type, which audience, pixel, custom conversion) emit `choices` from `reviewPlan`. The operator got two generic tools: `top_performers` (rank campaigns / ad sets / ads by purchases, ROAS, spend or CTR, best or worst, whole account, from insights, not name search) and `ask_user` (any list of options, optional multi-select, `lead` sentence). Prompt: never ask age/gender/countries (defaults), never limit "top ad" to the campaign being built. Fixes "no ads in the account" answers that came from a name search.
 
