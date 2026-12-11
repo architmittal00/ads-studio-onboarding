@@ -184,11 +184,19 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
     st.steps = st.steps.filter((x) => JSON.stringify(x.proposal) !== key && !(proposal.kind === "launch" && x.proposal.kind === "launch"));
     if (st.steps.length < MAX_STEPS) st.steps.push({ proposal, summary, title, do: doObj });
   };
+  // Ids the model may use in a change: only ones that a lookup in this conversation returned (or that a waiting proposal already holds). It must never type one from memory.
+  const ID_TOKEN = /\b\d{12,}\b/g;
+  const knownIds = new Set((JSON.stringify(waiting).match(ID_TOKEN) || []));
+  const unseenIn = (args) => [...new Set(JSON.stringify(args || {}).match(ID_TOKEN) || [])].filter((id) => !knownIds.has(id));
   const problem = (text) => { if (text && !st.problems.includes(text)) st.problems.push(text); return { ok: false, problem: text }; };
   const results = [];
 
   const exec = async (name, a) => {
     try {
+      if (/^(propose_(?!launch)|app_write)/.test(name)) {
+        const bad = unseenIn(a);
+        if (bad.length) return { ok: false, problem: `The id ${bad[0]} did not come from a lookup. Look the item up by name first (find_adsets / find_campaigns / find_ads, or app_read) and use the id of the row whose name matches exactly, then call this again.` };
+      }
       if (name === "hand_off") { st.handoff = true; return { ok: true }; }
       if (name === "list_audiences") { const r = await listAudiencesTool(env, a); if (a.show_to_person === true) st.list = r.display; st.listHead = a.show_to_person === true ? `This ad account has ${r.total_in_account} custom audiences${r.matching !== r.total_in_account ? `; ${r.matching} match what you asked` : ""}${r.shown < r.matching ? `, showing ${r.shown}` : ""}:` : ""; return r; }
       if (name === "find_adsets") return await findAdsetsTool(ctx, a);
@@ -256,6 +264,7 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
       let args = {}; try { args = JSON.parse(c.function?.arguments || "{}"); } catch { args = {}; }
       const out = await exec(c.function?.name, args);
       results.push(JSON.stringify(out));
+      if (/^(find_|list_|app_read)/.test(c.function?.name || "")) for (const id of JSON.stringify(out).match(ID_TOKEN) || []) knownIds.add(id);
       msgs.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(out).slice(0, 14000) });
     }
     if (st.handoff) return null;
