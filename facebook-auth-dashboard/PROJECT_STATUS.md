@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Copy Ads: filter by ad type (2026-12-11)
+The Ad tab of /copy-ads has an "Ad type" chip row in the filter bar: Static, Video, Carousel, Catalog, Partnership, Existing post, Dynamic creative (only types present in the loaded ads show, each with a count; several chips = any of them). `adTypeTags` in lib/adCopy.js reads the creative (card count, video id, product set, branded-content flags) and source-ads.js sends it as `adTypes`; filtering is client-side (`applyAdTypeFilter`, lib/copyAdsFilters.js). Not live-verified in a browser yet.
+
 ### Live battery round 4: first real create attempt (2026-12-11)
 Round 4 reached the confirm step of "ad set in today's campaign, optimised for Premium Customer, with a top ad" for the first time, and Meta refused the ad set: Promoted Object Invalid (custom conversion + pixel_id shape). Fixed: executePlan now uses adsetPayloadVariants (the Launch tab's retry across promoted_object shapes). Also: top_performers fetches the top 80 ads by spend in one sorted page (first turn was 70-97 s), message for an existing campaign no longer says "the campaign was created".
 

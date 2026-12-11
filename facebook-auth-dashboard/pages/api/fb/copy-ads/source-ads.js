@@ -1,6 +1,6 @@
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../../auth/[...nextauth]";
-import { fetchCopyableAds, classifyAd, DEFAULT_COPY_METRIC_KEYS } from "@/lib/adCopy";
+import { fetchCopyableAds, classifyAd, adTypeTags, DEFAULT_COPY_METRIC_KEYS } from "@/lib/adCopy";
 import { normalizeStatus } from "@/lib/statusNormalize";
 import { deriveRowMetrics } from "@/lib/insightsMetrics";
 
@@ -78,6 +78,7 @@ export default async function handler(req, res) {
       // the exact same existing post) than an ordinary ad.
       kind,
       isBrandedContent: !!isBrandedContent,
+      adTypes: adTypeTags(ad),
       ...deriveRowMetrics(insightsByAdId.get(ad.id) || {}, metricKeys, []),
     };
   }
