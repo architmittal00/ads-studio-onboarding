@@ -272,7 +272,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       }
       if (name === "app_read") return await runRead({ actionId: a.action, params: a.params, accountId, app: ctx.app });
       if (name === "app_write") {
-        const w = await prepareWrite({ actionId: a.action, params: a.params, token, accountId });
+        const w = await prepareWrite({ actionId: a.action, params: a.params, token, accountId, userText: ctx.userText });
         if (!w.ok) return problem(w.problem);
         add({ kind: "app_action", spec: w.spec }, w.summary, w.title, { kind: "app_action", spec: w.spec });
         return { ok: true, summary: "Prepared. The code will show the person the exact change and ask them to confirm.", prepared_so_far: st.steps.length, next: "If the person asked for more things than are prepared so far, call the tools for the rest NOW, all together. If everything they asked for is prepared, reply with one short sentence." };

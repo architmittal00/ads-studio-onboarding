@@ -67,7 +67,9 @@ export function buildRequest(action, params, accountId) {
   const p = params && typeof params === "object" && !Array.isArray(params) ? { ...params } : {};
   Object.assign(p, action.force || {});
   if (action.account) p[action.account] = accountId;
-  if (action.kind === "read" && /accountId/.test(action.params) && !p.accountId && !/accountIds/.test(action.params)) p.accountId = accountId;
+  // The ad account is the conversation's, always: whatever the model typed for it (an invented or another account's id) is replaced, never trusted.
+  if (/\baccountIds\b/.test(action.params)) p.accountIds = accountId;
+  if (/\baccountId\b/.test(action.params)) p.accountId = accountId;
   return p;
 }
 
@@ -114,10 +116,14 @@ export function describeRequest(action, request, names) {
 }
 
 /** Prepares (never runs) a write. -> { ok:false, problem } | { ok:true, spec:{action, params}, summary } */
-export async function prepareWrite({ actionId, params, token, accountId }) {
+export async function prepareWrite({ actionId, params, token, accountId, userText }) {
   const action = appAction(actionId);
   if (!action || action.kind !== "write") return { ok: false, problem: `"${actionId}" is not a change I can make. Check the list.` };
   const request = buildRequest(action, params, accountId);
+  // Another ad account (source / destination of a cross-account copy) must be one the person named or this conversation's own: never one the model typed from nowhere.
+  if (typeof userText === "string") for (const [k, v] of Object.entries(request)) {
+    if (/^(source|dest)AccountId$/.test(k) && plain(v) !== plain(accountId) && !userText.replace(/\D/g, " ").split(/\s+/).includes(plain(v))) return { ok: false, problem: `Which ad account is that (${k})? I need the account the person named; I will not guess one.` };
+  }
   const c = await checkIds(action, request, { token, accountId });
   if (c.error) return { ok: false, problem: c.error };
   return { ok: true, action, spec: { action: action.id, params: request }, summary: describeRequest(action, request, c.names), title: action.about.split(/[.:]/)[0] };
