@@ -26,6 +26,7 @@ function setup(steps, { adsets = [] } = {}) {
   graphHooks.graphGet = async (path, token, params = {}) => {
     const p = String(path);
     if (/customaudiences/.test(p)) return { data: AUDIENCES };
+    if (/customconversions/.test(p)) return { data: [{ id: "777001", name: "VIP Customer", pixel: { id: "999999" } }, { id: "777002", name: "COD Purchase" }] };
     if (/adspixels/.test(p)) return { data: [{ id: "999999", name: "Main pixel" }] };
     if (/\/adsets$/.test(p)) return { data: adsets };
     if (/\/campaigns$/.test(p)) return { data: [] };
@@ -130,6 +131,18 @@ export async function runLaunchTests() {
     const no = ["what was my ROAS last week", "how many purchases yesterday", "which campaign has the best CPA", "spend by day for the last 7 days", "compare conversion rate this week"];
     ok("account-setup questions go to the operator", yes.every((q) => setupMention(q)), yes.filter((q) => !setupMention(q)).join(" | "));
     ok("performance questions stay with the reporting chat", no.every((q) => !setupMention(q)), no.filter((q) => setupMention(q)).join(" | "));
+  }
+  // optimise for a saved custom conversion (not a pixel name)
+  {
+    const plan = { campaign: { objective: "SALES", budget_mode: "ABO" }, adsets: [{ audience: { kind: "advantage_plus", names: [] }, custom_conversion: "VIP Customer", budget_amount: 500 }], ads: [] };
+    const { writes, account } = setup([call("propose_launch_campaign", { plan })]);
+    try {
+      const t1 = await run(account, "launch a sales campaign with one adset, advantage+, optimised for VIP Customer, 500 a day");
+      ok("custom conversion shown by name", /custom conversion VIP Customer/.test(t1.text) && !/pixel called/.test(t1.text), t1.text);
+      await run(account, "yes", t1.pending);
+      const s2 = writes.find((w) => /\/adsets$/.test(w.path));
+      ok("promoted_object carries the custom conversion", s2?.params.promoted_object?.custom_conversion_id === "777001" && s2.params.optimization_goal === "OFFSITE_CONVERSIONS", JSON.stringify(s2?.params.promoted_object));
+    } finally { teardown(); }
   }
   // purchase value goal; Advantage+ keeps a narrow age range as a suggestion; a failed ad set is explained without Meta codes
   {
