@@ -360,6 +360,19 @@ export async function runLaunchTests() {
       ok("the chosen copy name is used, not 'T1 - Copy 1'", /"QA multi"/.test(t.text) && !/T1 - Copy 1/.test(t.text), t.text);
     } finally { teardown(); }
   }
+  // an open question is carried with the next message, so a side question is answered first
+  {
+    const { account } = setup([call("ask_user", { lead: "Which ad?", questions: [{ id: "ad", title: "Ad", multi: true, options: [{ label: "Hero video", send: "use Hero video" }] }] }), say("x")]);
+    try {
+      const t1 = await run(account, "add a top ad to the new ad set");
+      ok("an ask_user turn leaves the open question in the pending state", t1.pending?.open === "Which ad?", JSON.stringify(t1.pending));
+      let seen = "";
+      const prev = llmHooks.chat; llmHooks.chat = async (o) => { seen = JSON.stringify(o.messages); return { choices: [{ message: say("It is CBO.") }], usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0 } }; };
+      await run(account, "is it CBO or ABO?", t1.pending);
+      ok("the next message carries the open question as a note", /left this question open: \\"Which ad\?\\"/.test(seen), seen.slice(-300));
+      llmHooks.chat = prev;
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);

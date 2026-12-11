@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Live battery round 2 fixes (2026-12-11)
+Round 2 (same 10 threads, fixed confirm gate): status answers now correct, duplicate/pause/info flows fine. Still wrong: the open ask_user question was re-asked 3x in a row (and each turn took 50-70 s) -> the open question is carried in pending (`open`) and appended to the next user turn as a system note ("answer the new message first"); ranking lookups cached 10 min; edit confirmations read "Change ad set X: New name: Y / Ages: 30-40" and "Done: changed the ad set (...)" instead of "Edit one ad set"; "pause the whole <campaign>" filler words stripped; find_adsets/find_ads reject campaign/ad set ids that were not looked up this turn.
+
 ### Live battery round 1 (10 threads x ~12 turns, test campaign only) and fixes (2026-12-11)
 Found: (1) model-typed fake "Here is the change, not made yet" proposals and state answers ("T2 is active", "daily budget ₹200", "campaign is active" when it was paused) given with no lookup -> guards: FAKE_PROPOSAL / STATE_Q nudge the model to look up first, fake text is replaced by an honest line; (2) "ad sets in campaign X" found nothing -> find_adsets/find_ads take campaign_id/adset_id, find_campaigns returns real status + CBO budget; (3) after ask_user the options were not in history ("use the first one" failed, the open question was re-asked for 8 turns) -> options saved in the message memo; side-question rule; (4) invented ad set names went stale -> name left to code; (5) bare "yes" with nothing waiting ran a list tool; (6) "set budget to 1,00,000" became a silent +10% card -> exact amounts are refused with a clear message.
 
