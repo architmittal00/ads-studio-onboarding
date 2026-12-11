@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Option cards: row layout + ad previews (2026-12-11)
+Ranked options are now a list of rows: tick box / radio, name (2-line clamp) with its ad set, aligned Purchases / ROAS / Spent columns, and for ads a 72px creative thumbnail whose click opens the existing CreativeLightbox preview. Short answers stay pills. "Continue with N selected" bar for multi-pick.
+
 ### Option cards polish (2026-12-11)
 Live check showed duplicate ads, truncated names, no figures and single-pick. Now: ranking rows are de-duplicated by name, options matching a ranked row get their figures (purchases, ROAS, spend, parent) from the data and render as a second line, several ranked options are always multi-select, long names wrap.
 
