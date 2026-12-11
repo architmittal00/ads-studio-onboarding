@@ -381,6 +381,16 @@ export async function runLaunchTests() {
       ok("a picked ad is found by id and its creative reused", rv.plan.ads[0]?.creativeId === "777001" && !rv.questions.some((q) => /ad/.test(q)), JSON.stringify(rv.questions) + JSON.stringify(rv.plan.ads));
     } finally { teardown(); }
   }
+  // plain answers that mention things created earlier are not rewritten; a bare yes is answered plainly
+  {
+    const { account } = setup([say("The campaign created today is Sentinel Testing Archit; it was launched today and is paused.")]);
+    try {
+      const t = await run(account, "which campaign is the one for today?");
+      ok("a description of an earlier campaign is not replaced by the 'no change made' line", /Sentinel Testing Archit/.test(t.text) && !/not made any change/.test(t.text), t.text);
+      const y = await run(account, "yes");
+      ok("a bare yes with nothing waiting is answered plainly, no model call", /Yes to what/.test(y.text), y.text);
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);
