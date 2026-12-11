@@ -114,6 +114,18 @@ export async function runProposal(p, { token, accountId, email, currency }) {
   return { ok: out.ok, text: out.ok ? `${out.done}\n\n${out.change.text}` : out.error, memo: out.ok ? "changed in the account at the person's confirmation" : undefined };
 }
 
+/** Some providers answer a tool call as plain text ("find_adsets(query=\"new users\")", "list_audiences"). Read it as the call it is, when the name is one of ours. */
+function textCall(text) {
+  const t = String(text || "").trim();
+  const m = t.match(/^`?([a-z_]+)`?\s*(?:\(([\s\S]*)\))?\s*$/);
+  const names = TOOLS.map((x) => x.function.name);
+  if (!m || !names.includes(m[1])) return null;
+  let args = {};
+  const raw = (m[2] || "").trim();
+  if (raw) { try { args = JSON.parse(raw); } catch { for (const kv of raw.matchAll(/(\w+)\s*[=:]\s*("([^"]*)"|'([^']*)'|[^,)]+)/g)) args[kv[1]] = kv[3] ?? kv[4] ?? kv[2]; } }
+  return { id: `text-${m[1]}`, type: "function", function: { name: m[1], arguments: JSON.stringify(args) } };
+}
+
 const numbersIn = (t) => (String(t).match(/\b\d[\d,.]*\s?[KkMm]\b/g) || []).map((x) => x.replace(/\s/g, "").toLowerCase());
 
 /**
@@ -185,7 +197,8 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
     const json = await chat({ messages: msgs, tools: TOOLS, model: CHAT_MODEL.id, maxTokens: 2500, temperature: 0, signal, timeoutMs: 55000, fast: true });
     bill?.(json);
     const m = json.choices?.[0]?.message || {};
-    const calls = m.tool_calls || [];
+    let calls = m.tool_calls || [];
+    if (!calls.length) { const tc = textCall(textOf(m)); if (tc) calls = [tc]; }
     if (!calls.length) { final = textOf(m); break; }
     msgs.push({ role: "assistant", content: m.content || "", tool_calls: calls });
     for (const c of calls) {
