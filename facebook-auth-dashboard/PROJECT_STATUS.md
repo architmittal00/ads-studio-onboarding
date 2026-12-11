@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Live battery round 3 fixes (2026-12-11)
+Round 3 (A, D, G, H, I, J): bare yes, delete refusal, state answers, duplicate with names all behave. Remaining: a model-typed campaign id / pixel name in a launch plan -> launch plan ids are now checked like other changes and fall back to the campaign being worked on; independent lookups in one model step run in parallel (first turn of the today's-campaign flow took ~70 s); ask-the-person-first answers are nudged to look it up (find_*), a bare yes is answered in code.
+
 ### Live battery round 2, more fixes (2026-12-11)
 Picked ads are used by id (copy_from_ad_id; same-named ads count as one); chat never prepares a delete card and bulk actions are pause-only (the bulk endpoint already refused delete, but the card claimed it); the "I have not made any change" guard no longer rewrites harmless answers like "the campaign created today..."; a bare "yes" with nothing waiting is answered in code ("Yes to what?").
 

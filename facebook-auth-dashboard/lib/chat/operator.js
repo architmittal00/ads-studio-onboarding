@@ -77,6 +77,7 @@ for (const t of TOOLS) if (NEEDS_TARGET.includes(t.function.name)) { t.function.
 
 const SYSTEM = ({ today, currency, plan, proposals }) => `You are Sentinel's operator inside a Meta (Facebook / Instagram) ad account. You look things up and prepare changes with tools.
 Rules:
+- Pixel: leave the ad set's pixel null unless the person named one; the code uses the account's pixel (and asks when there are several). Never invent a pixel name. Issue independent lookups together in one step.
 - You never delete or archive anything. If asked to delete, say you cannot (it is irreversible) and offer to pause instead; do not prepare a card that says delete.
 - A bare "yes" / "ok" with no change waiting for confirmation and no question of yours open means nothing: ask what they are agreeing to. Never run a list or lookup tool for it.
 - Leave an ad set's name field null unless the person gave one: the code names it from its audience (a name you invent goes stale when the audience changes). When the person gives names ("call them QA D1 and QA D2"), put them in the plan.
@@ -252,7 +253,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   };
   // Ids the model may use in a change: only ones that a lookup in this conversation returned (or that a waiting proposal already holds). It must never type one from memory.
   const ID_TOKEN = /\b\d{12,}\b/g;
-  const knownIds = new Set((JSON.stringify(waiting).match(ID_TOKEN) || []));
+  const knownIds = new Set((JSON.stringify([waiting, state?.plan || null]).match(ID_TOKEN) || [])); // ids of a waiting change and of the plan being refined count as looked up
   const unseenIn = (args) => [...new Set(JSON.stringify(args || {}).match(ID_TOKEN) || [])].filter((id) => !knownIds.has(id));
   const rowsByName = new Map(); // normalized ad set name -> id, from this turn's find_adsets
   const nrm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -339,6 +340,13 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       if (name === "find_ads") return await findLevelTool(ctx, "ad", a);
       if (name === "list_pixels") { const r = await graphGetAllPages(`/${accountId}/adspixels`, token, { fields: "id,name,last_fired_time", limit: 100 }); return { pixels: (r.data || []).map((x) => ({ id: x.id, name: x.name, last_fired: x.last_fired_time || null })) }; }
       if (name === "propose_launch_campaign") {
+        // ids in a launch plan are checked like in every other change: only ones a lookup (or the plan already being refined) returned. A made-up campaign id falls back to the one being worked on.
+        const cm = a.plan?.campaign;
+        if (cm?.existing_campaign_id && !knownIds.has(String(cm.existing_campaign_id))) {
+          const carried = st.plan?.campaign?.existing_id;
+          if (carried) cm.existing_campaign_id = carried; else return { ok: false, problem: `The campaign id ${cm.existing_campaign_id} did not come from a lookup. Find the campaign first (recent_campaigns / find_campaigns) and use its id.` };
+        }
+        for (const ad of Array.isArray(a.plan?.ads) ? a.plan.ads : []) if (ad?.copy_from_ad_id && !knownIds.has(String(ad.copy_from_ad_id))) ad.copy_from_ad_id = null;
         const rv = await reviewPlan(a.plan, env);
         st.plan = cleanPlan(a.plan);
         if (!rv.ready) { st.questions = { questions: rv.questions, choices: rv.choices || [], notes: rv.notes, started: !!(rv.plan.campaign.objective || rv.plan.adsets.length) }; return { ready: false, questions: rv.questions, notes: rv.notes }; }
@@ -419,9 +427,14 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       break;
     }
     msgs.push({ role: "assistant", content: m.content || "", tool_calls: calls });
-    for (const c of calls) {
-      let args = {}; try { args = JSON.parse(c.function?.arguments || "{}"); } catch { args = {}; }
-      const out = await exec(c.function?.name, args);
+    // Independent lookups (ones that need no id from a sibling call) run together: the first turn of "add a top ad to today's campaign" waited on three of them in a row.
+    const argsOf = (c) => { try { return JSON.parse(c.function?.arguments || "{}"); } catch { return {}; } };
+    const par = calls.length > 1 && calls.every((c) => /^(find_|list_|recent_|top_performers|app_read)/.test(c.function?.name || "") && !argsOf(c).campaign_id && !argsOf(c).adset_id);
+    const outs = par ? await Promise.all(calls.map((c) => exec(c.function?.name, argsOf(c)))) : null;
+    for (let ci = 0; ci < calls.length; ci++) {
+      const c = calls[ci];
+      const args = argsOf(c);
+      const out = par ? outs[ci] : await exec(c.function?.name, args);
       trace.push({ tool: c.function?.name, args: JSON.stringify(args).slice(0, 260), result: JSON.stringify(out).slice(0, 260) });
       results.push(JSON.stringify(out));
       if (c.function?.name === "find_adsets") for (const r of out.ad_sets || []) rowsByName.set(nrm(r.name), String(r.id));
