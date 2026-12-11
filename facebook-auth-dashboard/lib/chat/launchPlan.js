@@ -46,6 +46,7 @@ export function cleanPlan(raw) {
       goal: pick(x.goal, ["purchases", "purchase_value", "add_to_cart", "initiate_checkout", "landing_page_views", "link_clicks", "reach", "impressions"]),
       budget_amount: num(x.budget_amount, 1, 100000000),
       pixel: str(x.pixel, 120),
+      custom_conversion: str(x.custom_conversion, 120),
     };
   });
   const ads = (Array.isArray(p.ads) ? p.ads : []).slice(0, MAX_ADS).map((a) => ({ name: str(a?.name, 120), copy_from_ad: str(a?.copy_from_ad, 200) })).filter((a) => a.copy_from_ad);
@@ -125,6 +126,10 @@ export async function reviewPlan(rawPlan, env) {
   const needPixel = obj && plan.adsets.some((a) => (OBJECTIVES[c.objective].goals[a.goal || Object.keys(obj.goals)[0]] || {}).pixel);
   const pixels = needPixel ? await (env.cache.pixels ||= graphGet(`/${env.accountId}/adspixels`, env.token, { fields: "id,name", limit: 100 }).then((r) => r.data || []).catch(() => [])) : [];
 
+  // "optimise for <a custom conversion>": looked up in the account (a saved custom conversion carries its own event, so it needs no event type and no pixel choice)
+  const wantsCC = plan.adsets.some((a) => a.custom_conversion);
+  const conversions = wantsCC ? await (env.cache.conversions ||= graphGet(`/${env.accountId}/customconversions`, env.token, { fields: "id,name,pixel{id}", limit: 100 }).then((r) => r.data || []).catch(() => [])) : [];
+
   plan.adsets.forEach((a, i) => {
     const n = i + 1; const who = plan.adsets.length > 1 ? `Ad set ${n}` : "The ad set";
     a.countries = a.countries.length ? a.countries : ["IN"];
@@ -152,9 +157,15 @@ export async function reviewPlan(rawPlan, env) {
     const goal = obj && goalKey ? obj.goals[goalKey] : null;
     if (obj && a.goal && !goal) { notes.push(`${who}: "${a.goal.replace(/_/g, " ")}" is not a goal for a ${obj.label} campaign, so I used ${Object.values(obj.goals)[0].label}.`); a.goal = null; }
     a.goal = obj ? (goal ? goalKey : Object.keys(obj.goals)[0]) : a.goal;
+    // custom conversion goal
+    if (a.custom_conversion) {
+      const f = findByName(conversions, a.custom_conversion);
+      if (f.hit) { a.customConversionId = f.hit.id; a.customConversionName = f.hit.name; a.pixelId = f.hit.pixel?.id || null; a.goal = obj?.goals.purchases ? "purchases" : a.goal; }
+      else questions.push(`${who}: ${f.options.length ? `"${a.custom_conversion}" matches more than one custom conversion (${f.options.map((x) => x.name).join(", ")}). Which one?` : `I could not find a custom conversion called "${a.custom_conversion}". This account has: ${conversions.slice(0, 12).map((x) => x.name).join(", ") || "none"}.`}`);
+    }
     // pixel
     const g = obj && a.goal ? obj.goals[a.goal] : null;
-    if (g?.pixel) {
+    if (g?.pixel && !a.customConversionId) {
       if (a.pixel) {
         const f = findByName(pixels, a.pixel);
         if (f.hit) a.pixelId = f.hit.id; else questions.push(`${who}: I could not find a pixel called "${a.pixel}". ${pixels.length ? `This account has: ${pixels.map((x) => x.name).join(", ")}.` : ""}`);
@@ -230,7 +241,7 @@ export function describePlan(plan, currency) {
     const who = au.kind === "custom" ? `custom audience ${au.resolved.map((x) => x.name).join(" + ")}` : au.kind === "interests" ? `interests ${(au.interests || []).map((x) => x.name).join(", ")}` : au.kind === "advantage_plus" ? "Advantage+ audience" : "broad (no audience set)";
     const ex = au.excluded.length ? `, excluding ${au.excluded.map((x) => x.name).join(" + ")}` : "";
     const g = obj.goals[a.goal];
-    lines.push(`${i + 1}. **${a.name}** · ${who}${ex} · ${a.countries.join(", ")} · ages ${a.age_min || 18}–${a.age_max || 65}${a.gender && a.gender !== "all" ? ` · ${a.gender}` : ""} · optimised for ${g.label}${a.pixelId ? " (pixel set)" : ""}${c.budget_mode === "ABO" ? ` · ${money(currency, a.budget_amount)} a day` : ""}`);
+    lines.push(`${i + 1}. **${a.name}** · ${who}${ex} · ${a.countries.join(", ")} · ages ${a.age_min || 18}–${a.age_max || 65}${a.gender && a.gender !== "all" ? ` · ${a.gender}` : ""} · optimised for ${a.customConversionName ? `custom conversion ${a.customConversionName}` : g.label}${a.pixelId ? " (pixel set)" : ""}${c.budget_mode === "ABO" ? ` · ${money(currency, a.budget_amount)} a day` : ""}`);
   });
   lines.push(plan.ads.length ? `- Ads in every ad set: ${plan.ads.map((x) => `"${x.name}" (the creative of the existing ad "${x.sourceName}")`).join(", ")}` : "- No ads yet: the ad sets are created empty (add ads with Launch Ad or Bulk Launch Ads).");
   lines.push("- Everything is created **paused**, so nothing spends until you turn it on.");
@@ -240,7 +251,7 @@ export function describePlan(plan, currency) {
 const fieldsFor = (plan, a, currency) => {
   const au = a.audience; const obj = OBJECTIVES[plan.campaign.objective]; const g = obj.goals[a.goal];
   return {
-    name: a.name, optimizationGoal: g.opt, pixelId: a.pixelId, customEventType: g.event,
+    name: a.name, optimizationGoal: g.opt, pixelId: a.pixelId, customEventType: a.customConversionId ? undefined : g.event, customConversionId: a.customConversionId || undefined,
     countries: a.countries.map((k) => ({ key: k, type: "country" })), ageMin: a.age_min || 18, ageMax: a.age_max || 65, gender: a.gender || "all",
     audienceType: au.kind === "custom" ? "custom_audience" : au.kind === "interests" ? "interest" : au.kind === "advantage_plus" ? "advantage_plus" : "broad",
     customAudiences: au.resolved, interests: au.interests || [],

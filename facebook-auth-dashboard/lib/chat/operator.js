@@ -31,7 +31,7 @@ const PLAN_SCHEMA = {
       audience: { type: "object", properties: { kind: { type: ["string", "null"], enum: ["custom", "interests", "broad", "advantage_plus", null] }, names: { type: "array", items: { type: "string" }, description: "custom audience names exactly as in list_audiences, or interest words" }, exclude: { type: "array", items: { type: "string" } } } },
       countries: { type: "array", items: { type: "string" } }, age_min: { type: ["number", "null"] }, age_max: { type: ["number", "null"] }, gender: { type: ["string", "null"], enum: ["all", "male", "female", null] },
       goal: { type: ["string", "null"], enum: ["purchases", "purchase_value", "add_to_cart", "initiate_checkout", "landing_page_views", "link_clicks", "reach", "impressions", null] },
-      budget_amount: { type: ["number", "null"], description: "ABO only: this ad set's daily budget" }, pixel: { type: ["string", "null"] } } } },
+      budget_amount: { type: ["number", "null"], description: "ABO only: this ad set's daily budget" }, pixel: { type: ["string", "null"] }, custom_conversion: { type: ["string", "null"], description: "the NAME of a saved custom conversion to optimise for (from app_read custom_conversions), e.g. 'VIP Customer'. It is not a pixel." } } } },
     ads: { type: "array", items: { type: "object", properties: { name: { type: ["string", "null"] }, copy_from_ad: { type: "string", description: "name of an existing ad whose creative is reused" } } } },
     unsupported: { type: "array", items: { type: "string" }, description: "things asked for that this plan cannot hold: lead forms, app installs, engagement goals, manual placements, schedules, special ad categories" },
   },
@@ -44,10 +44,11 @@ const TOOLS = [
     show_to_person: { type: "boolean", description: "true ONLY when the person asked to see the list (the code then shows it right away). false when you are only looking audiences up to use in a plan or an ad set change." },
   }),
   fn("find_adsets", "Find ad sets by words of their name; each row has its id, status, campaign, budget and the custom audiences it targets now. Use to get an ad set's id and current audiences.", { query: { type: "string" } }, ["query"]),
+  fn("recent_campaigns", "Campaigns CREATED recently (newest first) with id, name, status, objective: use for 'the campaign I created today / yesterday / this week'. days_back 0 = today.", { days_back: { type: "number" } }),
   fn("find_campaigns", "Find campaigns by words of their name (id, status, objective, whether the budget is on the campaign).", { query: { type: "string" } }, ["query"]),
   fn("find_ads", "Find ads by words of their name (id, status, ad set).", { query: { type: "string" } }, ["query"]),
   fn("list_pixels", "The ad account's pixels (datasets)."),
-  fn("propose_launch_campaign", "Check a campaign plan and, when it is complete, prepare it for the person to confirm. Returns either `questions` (what is still missing: ask them in your reply) or a `summary`. Nothing is created until the person confirms. Everything is created paused. Optimise for purchase value / highest value is the goal purchase_value (not purchases). To add or re-create ad sets in a campaign that already exists (for example one ad set of a launch failed), look the campaign up with find_campaigns and put its id in campaign.existing_campaign_id; the plan then holds only the new ad sets. Never propose creating a second campaign with the same name. Call it every time the plan changes.", { plan: PLAN_SCHEMA }, ["plan"]),
+  fn("propose_launch_campaign", "Check a campaign plan and, when it is complete, prepare it for the person to confirm. Returns either `questions` (what is still missing: ask them in your reply) or a `summary`. Nothing is created until the person confirms. Everything is created paused. Optimise for purchase value / highest value is the goal purchase_value (not purchases). To add or re-create ad sets in a campaign that already exists (for example one ad set of a launch failed), look the campaign up with find_campaigns and put its id in campaign.existing_campaign_id; the plan then holds only the new ad sets. Never propose creating a second campaign with the same name. 'The campaign I created today/yesterday' is found with recent_campaigns (days_back), never by searching the word 'today'. 'Optimise for <custom conversion name>' sets the ad set's custom_conversion (look the names up with app_read custom_conversions), it is not a pixel. Call it every time the plan changes.", { plan: PLAN_SCHEMA }, ["plan"]),
   fn("propose_adset_audience_change", "Prepare a change to the custom audiences of an EXISTING ad set (add, remove, exclude). Use the ad set id from find_adsets. Audience names exactly as in list_audiences. Nothing changes until the person confirms.", {
     adset_id: { type: "string" }, add: { type: "array", items: { type: "string" } }, remove: { type: "array", items: { type: "string" } }, exclude_add: { type: "array", items: { type: "string" } }, exclude_remove: { type: "array", items: { type: "string" } },
   }, ["adset_id"]),
@@ -245,6 +246,14 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       if (name === "hand_off") { st.handoff = true; return { ok: true }; }
       if (name === "list_audiences") { const r = await listAudiencesTool(env, a); if (a.show_to_person === true) st.list = r.display; st.listHead = a.show_to_person === true ? `This ad account has ${r.total_in_account} custom audiences${r.matching !== r.total_in_account ? `; ${r.matching} match what you asked` : ""}${r.shown < r.matching ? `, showing ${r.shown}` : ""}:` : ""; return r; }
       if (name === "find_adsets") return await findAdsetsTool(ctx, a);
+      if (name === "recent_campaigns") {
+        const back = Math.max(0, Math.min(60, Number(a.days_back) || 0));
+        const since = new Date(`${today}T00:00:00Z`); since.setUTCDate(since.getUTCDate() - back); const from = since.toISOString().slice(0, 10);
+        const r = await graphGet(`/${accountId}/campaigns`, token, { fields: "id,name,created_time,effective_status,objective", limit: 100 });
+        const rows = (r.data || []).filter((c) => String(c.created_time || "").slice(0, 10) >= from).sort((x, y) => String(y.created_time).localeCompare(String(x.created_time))).slice(0, 15);
+        for (const c of rows) knownIds.add(String(c.id));
+        return rows.length ? { campaigns: rows.map((c) => ({ id: c.id, name: c.name, created: String(c.created_time).slice(0, 16), status: STATUS_WORDS(c.effective_status), objective: c.objective })) } : { note: `No campaign was created since ${from}.` };
+      }
       if (name === "find_campaigns") return await findLevelTool(ctx, "campaign", a);
       if (name === "find_ads") return await findLevelTool(ctx, "ad", a);
       if (name === "list_pixels") { const r = await graphGet(`/${accountId}/adspixels`, token, { fields: "id,name,last_fired_time", limit: 50 }); return { pixels: (r.data || []).map((x) => ({ id: x.id, name: x.name, last_fired: x.last_fired_time || null })) }; }
