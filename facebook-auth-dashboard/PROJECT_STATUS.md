@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Live battery round 2, more fixes (2026-12-11)
+Picked ads are used by id (copy_from_ad_id; same-named ads count as one); chat never prepares a delete card and bulk actions are pause-only (the bulk endpoint already refused delete, but the card claimed it); the "I have not made any change" guard no longer rewrites harmless answers like "the campaign created today..."; a bare "yes" with nothing waiting is answered in code ("Yes to what?").
+
 ### Live battery round 2 fixes (2026-12-11)
 Round 2 (same 10 threads, fixed confirm gate): status answers now correct, duplicate/pause/info flows fine. Still wrong: the open ask_user question was re-asked 3x in a row (and each turn took 50-70 s) -> the open question is carried in pending (`open`) and appended to the next user turn as a system note ("answer the new message first"); ranking lookups cached 10 min; edit confirmations read "Change ad set X: New name: Y / Ages: 30-40" and "Done: changed the ad set (...)" instead of "Edit one ad set"; "pause the whole <campaign>" filler words stripped; find_adsets/find_ads reject campaign/ad set ids that were not looked up this turn.
 

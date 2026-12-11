@@ -175,7 +175,7 @@ async function runProposalNow(p, { token, accountId, email, currency, app }) {
 // History is shown to the model with these markers; it must never copy them into an answer.
 const unleak = (t) => String(t || "").replace(/\s*…?\(earlier answer, shortened\)/g, "").replace(/\n?\[Notes from that answer[^\]]*\]/g, "").trim();
 // A completion the model claims without any change having been run (it has no way to run one itself) is replaced by the truth.
-const CLAIMS_DONE = /\b(has|have|was|were) (now |just |successfully )*(been )?(created|added|duplicated|paused|resumed|updated|changed|launched|renamed)\b|\bI('ve| have)? (now |just |successfully )*(created|added|launched|paused|changed|duplicated|renamed)\b|\bad set id\s*:/i;
+const CLAIMS_DONE = /\b(has|have) (now |just |successfully )*(been )?(created|added|duplicated|paused|resumed|updated|changed|launched|renamed)\b(?! (today|yesterday|earlier|before|on |at |by |last |this ))|\b(was|were) (now |just |successfully )+(created|added|duplicated|paused|resumed|updated|changed|launched|renamed)\b|\bI('ve| have)? (now |just |successfully )*(created|added|launched|paused|changed|duplicated|renamed)\b|\bad set id\s*:/i;
 export async function runOperator(params) {
   const trace = [];
   const out = await runOperatorInner({ ...params, trace });
@@ -237,6 +237,8 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       return { text: out.text, pending: { intent: "operator" }, memo: out.memo, executed: true };
     }
   }
+  // A bare yes with nothing waiting and no open question agrees to nothing: say so plainly (the model must not guess what was meant, nor run a lookup for it).
+  if (!waiting.length && !state?.open && !state?.plan && YES.test(message) && message.trim().split(/\s+/).length <= 3) return { text: "Yes to what? Nothing is waiting for your confirmation right now. Tell me what you would like to do, for example \"pause T1\" or \"add an ad set to today's campaign\".", pending: { intent: "operator" } };
   const st = { plan: state?.plan || null, steps: [], problems: [], questions: null, asks: null, rankRows: new Map(), list: null, handoff: false };
   // Every change the model prepares in this turn is one more step; the same change twice is one, and a launch plan being refined replaces the earlier launch step.
   const add = (proposal, summary, title, doObj) => {
