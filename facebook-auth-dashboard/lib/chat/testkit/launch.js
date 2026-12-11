@@ -13,6 +13,7 @@ const AUDIENCES = [
   { id: "333333", name: "LAL 1% Buyers", subtype: "LOOKALIKE", approximate_count_lower_bound: 5000000, approximate_count_upper_bound: 5800000 },
   { id: "444444", name: "ATC 25 Sept", subtype: "WEBSITE", approximate_count_lower_bound: 61000, approximate_count_upper_bound: 71800 },
 ];
+const calls = (...cs) => ({ content: "", tool_calls: cs.flatMap((c) => c.tool_calls) });
 const call = (name, args, id = `c${Math.random()}`) => ({ content: "", tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
 const say = (content) => ({ content });
 let n = 0;
@@ -137,7 +138,7 @@ export async function runLaunchTests() {
     const runApp = (msg, st = null) => runOperator({ message: msg, history: [], state: st, ctx: { token: "t", accountId: account, today: "2026-12-11", app: { origin: "https://app.test", cookie: "sid=1" } }, currency: "INR", today: "2026-12-11", email: "t@example.com", bill: () => {} });
     try {
       const t = await runApp("rename the ad set new users and all users to renamed and set its budget to 3500");
-      ok("a catalog change is shown with the ad set's name and values, not sent yet", t.pending?.proposal?.kind === "app_action" && /new users and all users \(5550001\)/.test(t.text) && /3500/.test(t.text) && seen.length === 0, t.text);
+      ok("a catalog change is shown with the ad set's name and values, not sent yet", t.pending?.proposals?.[0]?.kind === "app_action" && /new users and all users \(5550001\)/.test(t.text) && /3500/.test(t.text) && seen.length === 0, t.text);
       const y = await runApp("yes", t.pending);
       const sent = seen[0];
       ok("sent to the app's own route with the person's session", sent && sent.url === "https://app.test/api/fb/adset-update" && sent.init.method === "POST" && sent.init.headers.cookie === "sid=1" && JSON.parse(sent.init.body).edits.budget === 3500, JSON.stringify(seen));
@@ -146,7 +147,7 @@ export async function runLaunchTests() {
       const { account: acct2 } = setup([call("app_write", { action: "entity_action", params: { entityId: "5559999", action: "pause" } }), say("ok")], { adsets: [{ ...other, account_id: "1" }] });
       graphHooksAcct(acct2);
       const bad = await runOperator({ message: "pause it", history: [], state: null, ctx: { token: "t", accountId: acct2, today: "2026-12-11", app: { origin: "https://app.test", cookie: "" } }, currency: "INR", today: "2026-12-11", email: "t@example.com", bill: () => {} });
-      ok("an ad object of another ad account is not prepared", !bad?.pending?.proposal, bad?.text);
+      ok("an ad object of another ad account is not prepared", !bad?.pending?.proposals?.length, bad?.text);
     } finally { globalThis.fetch = realFetch; teardown(); }
   }
   // duplicate a copy and add an audience in the same message: one proposal does both; the new copy is named with the next free number
@@ -159,6 +160,26 @@ export async function runLaunchTests() {
       await run(account, "yes", t.pending);
       const upd = writes.find((w) => /^\/8000\d+$/.test(w.path));
       ok("the copy gets the new name and both audiences", !!upd && upd.params.name === "new users and all users - Copy 2" && /444444/.test(JSON.stringify(upd.params.targeting)) && /111111/.test(JSON.stringify(upd.params.targeting)), JSON.stringify(writes));
+    } finally { teardown(); }
+  }
+  // four things in one message: one numbered proposal, one confirmation, all four run in order; a step that cannot be prepared is said, not dropped
+  {
+    const a1 = { id: "5550001", name: "new users and all users", effective_status: "PAUSED", campaign_id: "7770001", targeting: { custom_audiences: [{ id: "111111", name: "Buyers 180d" }] } };
+    const a2 = { id: "5550003", name: "old users", effective_status: "ACTIVE", campaign_id: "7770001", daily_budget: "100000", targeting: {} };
+    const { writes, account } = setup([calls(
+      call("propose_duplicate_adset", { adset_id: "5550001", copies: 2, add_audiences: ["ATC 25 Sept"] }, "m1"),
+      call("propose_adset_audience_change", { adset_id: "5550001", add: ["Website visitors 30d"] }, "m2"),
+      call("propose_status_change", { level: "adset", id: "5550003", status: "PAUSED" }, "m3"),
+      call("propose_adset_audience_change", { adset_id: "5550001", add: ["No such audience"] }, "m4"),
+    ), say("Prepared.")], { adsets: [a1, a2] });
+    try {
+      const t = await run(account, "duplicate new users and all users twice with ATC 25 Sept, also add Website visitors 30d to it, pause old users, and add No such audience");
+      ok("one numbered proposal with every step", /Here are the 3 changes/.test(t.text) && /\*\*1\.\*\*/.test(t.text) && /\*\*3\.\*\*/.test(t.text) && t.item?.do?.kind === "batch" && t.item.do.steps.length === 3 && t.pending?.proposals?.length === 3, t.text);
+      ok("the step that could not be prepared is said", /Not prepared/.test(t.text) && /No such audience/.test(t.text), t.text);
+      ok("nothing written before yes", writes.length === 0);
+      const y = await run(account, "yes", t.pending);
+      ok("all three ran and the result lists them", /Done: all 3 changes/.test(y.text) && /1\. Done/.test(y.text) && /3\. Done/.test(y.text), y.text);
+      ok("copies, audience edit and pause were all written", writes.filter((w) => /copies$/.test(w.path)).length === 2 && writes.some((w) => /5550001$/.test(w.path)) && writes.some((w) => /5550003$/.test(w.path) && w.params.status === "PAUSED"), JSON.stringify(writes.map((w) => w.path)));
     } finally { teardown(); }
   }
   // pausing: proposed, shown, run on yes

@@ -17,6 +17,7 @@ import { TYPE_WORDS, cleanPlan, describePlan, executePlan, fetchAudiences, revie
 
 const YES = /^\W*(yes|y|yep|yeah|yup|confirm(ed)?|go ahead|do it|launch( it)?|proceed|create( it)?|ok(ay)?|sure|looks good|perfect|correct|haan|ha)\b/i;
 const NO = /^\W*(no|nope|cancel|stop|never ?mind|forget it|abort|don'?t)\b/i;
+const MAX_STEPS = 6;
 const MAX_ROUNDS = 6;
 
 const PLAN_SCHEMA = {
@@ -57,11 +58,12 @@ const TOOLS = [
   fn("hand_off", "The message is not about listing, launching or changing the account's setup (it is a question about performance, results, why something changed, advice, or anything else). Call this and nothing else."),
 ];
 
-const SYSTEM = ({ today, currency, plan, proposal }) => `You are Sentinel's operator inside a Meta (Facebook / Instagram) ad account. You look things up and prepare changes with tools.
+const SYSTEM = ({ today, currency, plan, proposals }) => `You are Sentinel's operator inside a Meta (Facebook / Instagram) ad account. You look things up and prepare changes with tools.
 Rules:
 - Facts about the account (audiences, ad sets, campaigns, ads, pixels, sizes, ids) come ONLY from tool results. Never invent a name, id or number. Use tools instead of saying you cannot see something: you can see audiences, ad sets, campaigns, ads and pixels.
 - You never change anything yourself. To change something call a propose_* tool, then tell the person briefly what you prepared. The code shows the exact change and runs it only after they confirm (they reply yes, or press Confirm). If they want it different, call the propose tool again with the new details.
 - Launching a campaign: gather what the plan needs (objective Sales/Traffic/Awareness, ABO or CBO, budget, the ad sets and who each targets, the goal) by asking the person in your reply for everything that is missing at once, then call propose_launch_campaign with the whole plan. Call it as soon as you have anything, so the code can tell you what is missing. Look audiences up with list_audiences before you put them in a plan. Everything is created paused.
+- One message can ask for several things ("duplicate it, add audience X, then pause the old one", "pause these three and raise that budget"). Prepare EVERY one of them: call all the propose_* / app_write tools needed, together in the same step, one call per change. The code shows them as one numbered list and the person confirms once. Never drop part of a request. If a step needs something that does not exist yet (the id of an ad set that will only exist after an earlier step), prepare the others and say that step comes next. If the person wants to change or skip one of the waiting proposals, call the tools again for every change that should stay.
 - Duplicating / copying / cloning an existing ad set is NOT a launch: find the ad set (find_adsets; "this ad set" / "the one we just changed" is the one from the recent messages) and call propose_duplicate_adset. Do not ask for objective, ABO/CBO or budget, those are already set on the ad set.
 - The message may be voice-typed: "ambience" / "ambiance" mean campaign, "adsense" / "ad sense" mean ad set. "In paused state" says how the campaign is created (always paused), it is not a request to pause something. "CPO" means CBO.
 - An ad set is chosen only when its name matches what the person said (or they pointed at it: "the one we just created" is the newest in find_adsets). If the names are not clearly the same, or several fit, ask which one instead of picking the closest. Never change a different ad set than the one they meant.
@@ -74,7 +76,7 @@ Today: ${today}. Account currency: ${currency}.
 CURRENT PLAN (a campaign being set up, may be empty): ${JSON.stringify(plan || {})}
 APP ACTIONS:
 ${catalogText()}
-PROPOSAL WAITING FOR THE PERSON'S CONFIRMATION: ${proposal ? JSON.stringify(proposal).slice(0, 700) : "none"}`;
+PROPOSALS WAITING FOR THE PERSON'S CONFIRMATION: ${proposals?.length ? JSON.stringify(proposals).slice(0, 1500) : "none"}`;
 
 const STATUS_WORDS = (s) => String(s || "").toLowerCase().replace(/_/g, " ");
 const SUBTYPE_OF = { website: "WEBSITE", engagement: "ENGAGEMENT", lookalike: "LOOKALIKE", customer_list: "CUSTOM", instagram: "IG_BUSINESS", catalog: "CLAIM" };
@@ -128,6 +130,19 @@ export async function runProposal(p, { token, accountId, email, currency, app })
   return { ok: out.ok, text: out.ok ? `${out.done}\n\n${out.change.text}` : out.error, memo: out.ok ? "changed in the account at the person's confirmation" : undefined };
 }
 
+/** Several confirmed changes, one after the other (they are independent: one failing does not stop the rest). The result lists each. */
+export async function runProposals(list, env) {
+  if (list.length === 1) return runProposal(list[0], env);
+  const rows = [];
+  for (const p of list.slice(0, MAX_STEPS)) {
+    let out; try { out = await runProposal(p, env); } catch (e) { out = { ok: false, text: String(e?.message || e).slice(0, 200) }; }
+    rows.push(out);
+  }
+  const done = rows.filter((r) => r.ok).length;
+  const head = done === rows.length ? `Done: all ${rows.length} changes were made.` : `${done} of ${rows.length} changes were made. The others did not go through, nothing was changed for those.`;
+  return { ok: done === rows.length, text: `${head}\n\n${rows.map((r, i) => `${i + 1}. ${r.ok ? "Done" : "Not done"}: ${String(r.text).split("\n")[0]}`).join("\n")}`, memo: rows.map((r) => r.memo).filter(Boolean).join("; ") || undefined };
+}
+
 /** Some providers answer a tool call as plain text ("find_adsets(query=\"new users\")", "list_audiences"). Read it as the call it is, when the name is one of ours. */
 function textCall(text) {
   const t = String(text || "").trim();
@@ -150,14 +165,22 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
   const { token, accountId } = ctx;
   const env = { token, accountId, currency, cache: {} };
   // The change that was shown: a plain yes runs it, a plain no drops it.
-  if (state?.proposal && state.ask === "confirm") {
+  const waiting = state?.proposals?.length ? state.proposals : state?.proposal ? [state.proposal] : [];
+  if (waiting.length && state.ask === "confirm") {
     if (NO.test(message)) return { text: "Cancelled. Nothing was changed.", pending: { intent: "operator" } };
     if (YES.test(message) && message.trim().split(/\s+/).length <= 6) {
-      const out = await runProposal(state.proposal, { token, accountId, email, currency, app: ctx.app });
+      const out = await runProposals(waiting, { token, accountId, email, currency, app: ctx.app });
       return { text: out.text, pending: { intent: "operator" }, memo: out.memo };
     }
   }
-  const st = { plan: state?.plan || null, proposal: null, questions: null, list: null, handoff: false, item: null, summary: null };
+  const st = { plan: state?.plan || null, steps: [], problems: [], questions: null, list: null, handoff: false };
+  // Every change the model prepares in this turn is one more step; the same change twice is one, and a launch plan being refined replaces the earlier launch step.
+  const add = (proposal, summary, title, doObj) => {
+    const key = JSON.stringify(proposal);
+    st.steps = st.steps.filter((x) => JSON.stringify(x.proposal) !== key && !(proposal.kind === "launch" && x.proposal.kind === "launch"));
+    if (st.steps.length < MAX_STEPS) st.steps.push({ proposal, summary, title, do: doObj });
+  };
+  const problem = (text) => { if (text && !st.problems.includes(text)) st.problems.push(text); return { ok: false, problem: text }; };
   const results = [];
 
   const exec = async (name, a) => {
@@ -172,48 +195,38 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
         const rv = await reviewPlan(a.plan, env);
         st.plan = cleanPlan(a.plan);
         if (!rv.ready) { st.questions = { questions: rv.questions, notes: rv.notes, started: !!(rv.plan.campaign.objective || rv.plan.adsets.length) }; return { ready: false, questions: rv.questions, notes: rv.notes }; }
-        st.proposal = { kind: "launch", plan: st.plan };
-        st.summary = `${describePlan(rv.plan, currency)}${rv.notes.length ? `\n\n${rv.notes.map((n) => `- ${n}`).join("\n")}` : ""}`;
-        st.item = { title: `Create the campaign "${rv.plan.campaign.name}"`, do: { kind: "launch", plan: st.plan } };
+        add({ kind: "launch", plan: st.plan }, `${describePlan(rv.plan, currency)}${rv.notes.length ? `\n\n${rv.notes.map((n) => `- ${n}`).join("\n")}` : ""}`, `Create the campaign "${rv.plan.campaign.name}"`, { kind: "launch", plan: st.plan });
         return { ready: true, summary: "The code will show the person this summary and ask them to confirm.", campaign: rv.plan.campaign.name };
       }
       if (name === "propose_adset_audience_change") {
         const p = await proposeEdit({ token, accountId, edit: { adset_id: a.adset_id, add: a.add, remove: a.remove, exclude_add: a.exclude_add, exclude_remove: a.exclude_remove } });
-        if (!p.spec) return { ok: false, problem: p.text };
-        st.proposal = { kind: "adset_audience", spec: p.spec };
-        st.summary = p.text.replace(/^Here is the change, not made yet:\n\n/, "");
-        st.item = { title: `Change the audiences of ${p.summary.adset.name}`, do: { kind: "adset_audience", spec: p.spec } };
+        if (!p.spec) return problem(p.text);
+        add({ kind: "adset_audience", spec: p.spec }, p.text.replace(/^Here is the change, not made yet:\n\n/, ""), `Change the audiences of ${p.summary.adset.name}`, { kind: "adset_audience", spec: p.spec });
         return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
       }
       if (name === "propose_duplicate_adset") {
         const aud = await resolveAudienceNames({ token, accountId }, a.add_audiences);
-        if (aud.error) return { ok: false, problem: aud.error };
+        if (aud.error) return problem(aud.error);
         const spec = { adsetId: String(a.adset_id || ""), copies: Math.round(Number(a.copies) || 1), ...(aud.ids.length ? { add: aud.ids } : {}) };
         const c = await computeCopy({ token, accountId, spec });
-        if (c.error) return { ok: false, problem: c.error };
-        st.proposal = { kind: "adset_copy", spec };
-        st.summary = describeCopy(c);
-        st.item = { title: `Duplicate ${c.adset.name} ${c.copies}x${c.addNames.length ? ` and add ${c.addNames.join(", ")}` : ""}`, do: { kind: "adset_copy", spec } };
+        if (c.error) return problem(c.error);
+        add({ kind: "adset_copy", spec }, describeCopy(c), `Duplicate ${c.adset.name} ${c.copies}x${c.addNames.length ? ` and add ${c.addNames.join(", ")}` : ""}`, { kind: "adset_copy", spec });
         return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
       }
       if (name === "app_read") return await runRead({ actionId: a.action, params: a.params, accountId, app: ctx.app });
       if (name === "app_write") {
         const w = await prepareWrite({ actionId: a.action, params: a.params, token, accountId });
-        if (!w.ok) return { ok: false, problem: w.problem };
-        st.proposal = { kind: "app_action", spec: w.spec };
-        st.summary = w.summary;
-        st.item = { title: w.title, do: { kind: "app_action", spec: w.spec } };
+        if (!w.ok) return problem(w.problem);
+        add({ kind: "app_action", spec: w.spec }, w.summary, w.title, { kind: "app_action", spec: w.spec });
         return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
       }
       if (name === "propose_status_change" || name === "propose_budget_change") {
         const spec = cleanDo(name === "propose_status_change" ? { kind: a.status === "ACTIVE" ? "resume" : "pause", level: a.level, id: a.id } : { kind: "budget", level: a.level, id: a.id, pct: a.pct });
-        if (!spec) return { ok: false, problem: "That change is not allowed (a budget moves by at most 50% in one step, and the id must be a real one from find_*)." };
+        if (!spec) return problem("That change is not allowed (a budget moves by at most 50% in one step, and the id must be a real one from find_*).");
         const pv = await previewAction({ token, accountId, spec, currency });
-        if (!pv.ok) return { ok: false, problem: pv.error };
+        if (!pv.ok) return problem(pv.error);
         const full = { ...spec, name: pv.entity.name };
-        st.proposal = { kind: spec.kind, spec: full };
-        st.summary = `**${pv.entity.name}** (${spec.level === "adset" ? "ad set" : spec.level})\n- ${pv.change.text}`;
-        st.item = { title: `${spec.kind === "pause" ? "Pause" : spec.kind === "resume" ? "Turn back on" : "Change the budget of"} ${pv.entity.name}`, do: full };
+        add({ kind: spec.kind, spec: full }, `**${pv.entity.name}** (${spec.level === "adset" ? "ad set" : spec.level})\n- ${pv.change.text}`, `${spec.kind === "pause" ? "Pause" : spec.kind === "resume" ? "Turn back on" : "Change the budget of"} ${pv.entity.name}`, full);
         return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
       }
       return { ok: false, problem: `Unknown tool ${name}` };
@@ -224,7 +237,7 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
   };
 
   const recent = history.slice(-6).map((h) => ({ role: h.role === "assistant" ? "assistant" : "user", content: String(h.content || "").slice(0, h.role === "assistant" ? 1800 : 600) }));
-  const msgs = [{ role: "system", content: SYSTEM({ today, currency, plan: st.plan, proposal: state?.proposal || null }) }, ...recent, { role: "user", content: message }];
+  const msgs = [{ role: "system", content: SYSTEM({ today, currency, plan: st.plan, proposals: waiting }) }, ...recent, { role: "user", content: message }];
   let final = "";
   const startedAt = Date.now();
   for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -243,16 +256,23 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
     }
     if (st.handoff) return null;
     // Nothing the model could add to these: the proposal, the missing-information questions and a plain list are all written by code, so the second model round is skipped.
-    if (st.proposal || st.questions) break;
+    if (st.steps.length || st.questions) break;
     if (st.list && calls.every((c) => c.function?.name === "list_audiences")) break;
     if (Date.now() - startedAt > 42000) break;
   }
 
-  const pending = st.proposal ? { intent: "operator", ask: "confirm", proposal: st.proposal, ...(st.plan ? { plan: st.plan } : {}) } : { intent: "operator", ...(st.plan ? { plan: st.plan } : {}) };
-  // A proposal: the exact change is written by code from Meta's current state; the model's words only add context.
-  if (st.proposal && st.summary) {
-    const text = st.proposal.kind === "launch" ? `Here is what I will create. Nothing is made until you confirm:\n\n${st.summary}\n\nReply **yes** to create it, or tell me what to change.` : `Here is the change, not made yet:\n\n${st.summary}\n\nReply **yes** to make it, or tell me what to change.`;
-    return { text, pending, item: { priority: "high", title: st.item.title, why: "You asked for this.", how: "Runs only after you confirm.", expected: "", where: "", do: st.item.do, ask: false }, memo: `proposed: ${st.item.title}; waiting for the person to confirm` };
+  const pending = st.steps.length ? { intent: "operator", ask: "confirm", proposals: st.steps.map((x) => x.proposal), ...(st.plan ? { plan: st.plan } : {}) } : { intent: "operator", ...(st.plan ? { plan: st.plan } : {}) };
+  // The changes: the exact text is written by code from Meta's current state; the model's words only add context. Steps that could not be prepared are said, never dropped.
+  if (st.steps.length) {
+    const one = st.steps.length === 1;
+    const miss = st.problems.length ? `\n\n**Not prepared:**\n${st.problems.map((x) => `- ${x}`).join("\n")}` : "";
+    const ask = st.questions ? `\n\n**Still needed for the campaign:**\n${st.questions.questions.map((x) => `- ${x}`).join("\n")}` : "";
+    const body = one ? st.steps[0].summary : st.steps.map((x, i) => `**${i + 1}.** ${x.summary}`).join("\n\n");
+    const head = one ? (st.steps[0].proposal.kind === "launch" ? "Here is what I will create. Nothing is made until you confirm:" : "Here is the change, not made yet:") : `Here are the ${st.steps.length} changes, not made yet:`;
+    const tail = one ? (st.steps[0].proposal.kind === "launch" ? "Reply **yes** to create it, or tell me what to change." : "Reply **yes** to make it, or tell me what to change.") : "Reply **yes** to make all of them, or tell me which to change or skip.";
+    const title = one ? st.steps[0].title : `${st.steps.length} changes: ${st.steps.map((x) => x.title).join("; ")}`.slice(0, 160);
+    const doObj = one ? st.steps[0].do : { kind: "batch", steps: st.steps.map((x) => x.proposal), texts: st.steps.map((x) => x.summary.replace(/\*\*/g, "").slice(0, 700)) };
+    return { text: `${head}\n\n${body}${miss}${ask}\n\n${tail}`, pending, item: { priority: "high", title, why: "You asked for this.", how: "Runs only after you confirm.", expected: "", where: "", do: doObj, ask: false }, memo: `proposed: ${title}; waiting for the person to confirm` };
   }
   // A plan that is not complete: the questions come from code, so none is forgotten.
   if (st.questions) {
