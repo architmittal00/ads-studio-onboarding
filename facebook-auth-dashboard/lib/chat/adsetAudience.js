@@ -1,4 +1,4 @@
-import { graphGet } from "../facebookGraph";
+import { graphGet, graphGetAllPages } from "../facebookGraph";
 import { updateAdSet } from "../adsetEdit";
 import { fetchAudiences } from "./launchPlan";
 
@@ -16,7 +16,7 @@ export async function findAdsets({ token, accountId }, typed) {
   const seen = new Map();
   for (const w of [...ws].sort((a, b) => b.length - a.length).slice(0, 3)) {
     try {
-      const r = await graphGet(`/${accountId}/adsets`, token, { fields: "id,name,effective_status,created_time,account_id,targeting{custom_audiences,excluded_custom_audiences}", filtering: JSON.stringify([{ field: "name", operator: "CONTAIN", value: w }]), limit: 100 });
+      const r = await graphGetAllPages(`/${accountId}/adsets`, token, { fields: "id,name,effective_status,created_time,account_id,targeting{custom_audiences,excluded_custom_audiences}", filtering: JSON.stringify([{ field: "name", operator: "CONTAIN", value: w }]), limit: 100 });
       for (const a of r.data || []) seen.set(a.id, a);
     } catch { /* try the next word */ }
   }

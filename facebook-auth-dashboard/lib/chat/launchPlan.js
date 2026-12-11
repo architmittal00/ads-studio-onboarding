@@ -124,11 +124,11 @@ export async function reviewPlan(rawPlan, env) {
   const needAudiences = plan.adsets.some((a) => a.audience.kind === "custom" || a.audience.exclude.length);
   const audiences = needAudiences ? await fetchAudiences(env) : [];
   const needPixel = obj && plan.adsets.some((a) => (OBJECTIVES[c.objective].goals[a.goal || Object.keys(obj.goals)[0]] || {}).pixel);
-  const pixels = needPixel ? await (env.cache.pixels ||= graphGet(`/${env.accountId}/adspixels`, env.token, { fields: "id,name", limit: 100 }).then((r) => r.data || []).catch(() => [])) : [];
+  const pixels = needPixel ? await (env.cache.pixels ||= graphGetAllPages(`/${env.accountId}/adspixels`, env.token, { fields: "id,name", limit: 100 }).then((r) => r.data || []).catch(() => [])) : [];
 
   // "optimise for <a custom conversion>": looked up in the account (a saved custom conversion carries its own event, so it needs no event type and no pixel choice)
   const wantsCC = plan.adsets.some((a) => a.custom_conversion);
-  const conversions = wantsCC ? await (env.cache.conversions ||= graphGet(`/${env.accountId}/customconversions`, env.token, { fields: "id,name,pixel{id}", limit: 100 }).then((r) => r.data || []).catch(() => [])) : [];
+  const conversions = wantsCC ? await (env.cache.conversions ||= graphGetAllPages(`/${env.accountId}/customconversions`, env.token, { fields: "id,name,pixel{id}", limit: 100 }).then((r) => r.data || []).catch(() => [])) : [];
 
   plan.adsets.forEach((a, i) => {
     const n = i + 1; const who = plan.adsets.length > 1 ? `Ad set ${n}` : "The ad set";
