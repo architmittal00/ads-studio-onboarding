@@ -4,6 +4,7 @@ import { chatConfigured, getChatAction, listChatActions, logChatAction, markChat
 import { cleanDo, executeAction, previewAction, undoAction } from "@/lib/chat/actions";
 import { accountMeta } from "@/lib/chat/tools";
 import { describePlan, executePlan, reviewPlan } from "@/lib/chat/launchPlan";
+import { computeEdit, describeEdit, runEdit } from "@/lib/chat/adsetAudience";
 
 // Actions from the chat. The browser sends WHAT to do (kind, level, entity id, percent); the server checks the item belongs to the ad account,
 // recomputes the change from Meta's current values, and only then writes.
@@ -49,6 +50,16 @@ export default async function handler(req, res) {
         return res.status(200).json(r.ready ? { ok: true, entity: { name: r.plan.campaign.name }, change: { text: describePlan(r.plan, currency).replace(/\*\*/g, "") } } : { ok: false, error: r.questions[0]?.replace(/\*\*/g, "") || "This plan is not complete yet." });
       }
       if (op === "run") return res.status(200).json(await executePlan({ token, accountId, plan: req.body.do.plan, currency }));
+      return res.status(400).json({ ok: false, error: "Unknown operation" });
+    }
+    // Changing the custom audiences of an existing ad set: recomputed from the ad set as it is in Meta now, checked to belong to this ad account.
+    if (req.body?.do?.kind === "adset_audience") {
+      const spec = req.body.do.spec;
+      if (op === "preview") {
+        const c = await computeEdit({ token, accountId, spec });
+        return res.status(200).json(c.error ? { ok: false, error: c.error } : { ok: true, entity: { name: c.adset.name }, change: { text: describeEdit(c).replace(/\*\*/g, "") } });
+      }
+      if (op === "run") return res.status(200).json(await runEdit({ token, accountId, spec }));
       return res.status(400).json({ ok: false, error: "Unknown operation" });
     }
     const spec = cleanDo(req.body?.do);

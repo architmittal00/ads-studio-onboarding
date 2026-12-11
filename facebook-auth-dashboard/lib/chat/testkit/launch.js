@@ -109,6 +109,27 @@ export async function runLaunchTests() {
       ok("the model says it is not about audiences: handed back", t3 === null);
     } finally { teardown(); }
   }
+  // changing the audiences of an existing ad set: found by a fuzzy name, shown, written only after yes, through the ad set editor's merge
+  {
+    const writes = setup([{ talk: "edit_adset", edit: { adset: "new and all users", add: ["Website visitors 30d"] } }]);
+    const adset = { id: "444444", name: "new users and all users", account_id: "1", effective_status: "PAUSED", targeting: { geo_locations: { countries: ["IN"] }, age_min: 18, custom_audiences: [{ id: "111111", name: "Buyers 180d" }] } };
+    const getHook = graphHooks.graphGet;
+    graphHooks.graphGet = async (path, token, params) => {
+      if (/\/adsets$/.test(path)) return { data: [adset] };
+      if (/^\/444444$/.test(path)) return adset.targeting && params?.fields?.startsWith("daily_budget") ? { targeting: adset.targeting } : adset;
+      return getHook(path, token, params);
+    };
+    try {
+      const t = await runLaunchTurn({ ...base, accountId: "act_1", message: "can you add Website visitors 30d: 4.6M people to the adset which we created, something like new and all users", draft: { intent: "audience_chat" }, lookup: true });
+      ok("an audience is added to an existing ad set, not read as 'turn it on'", t.item?.do?.kind === "adset_audience" && /Buyers 180d → \*\*Buyers 180d, Website visitors 30d/.test(t.text) && t.pending?.intent === "adset_audience", t.text);
+      ok("nothing written before yes", writes.length === 0);
+      const y = await runLaunchTurn({ ...base, accountId: "act_1", message: "yes", draft: t.pending });
+      const w = writes.find((x) => /^\/?444444$/.test(x.path.replace(/^\//, "")) || /444444/.test(x.path));
+      const sent = w && (typeof w.params.targeting === "string" ? JSON.parse(w.params.targeting) : w.params.targeting);
+      ok("written with both audiences and the rest of the targeting kept", !!sent && sent.custom_audiences.map((c) => c.id).join() === "111111,222222" && sent.age_min === 18 && !!sent.geo_locations, JSON.stringify(w));
+      ok("says what changed", /Changed: new users and all users/.test(y.text), y.text);
+    } finally { teardown(); }
+  }
   // the payloads, without the model
   {
     const r = await (async () => { setup([{}]); try { return await reviewPlan({ campaign: { objective: "AWARENESS", budget_mode: "ABO" }, adsets: [{ audience: { kind: "advantage_plus" }, budget_amount: 100 }] }, { token: "t", accountId: "act_1", currency: "INR", cache: {} }); } finally { teardown(); } })();

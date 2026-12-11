@@ -86,8 +86,9 @@ const metaIsOn = (u) => u.intent === "explain_previous";
 export async function runChatTurn(params) {
   const { token, accountId, email, threadId, accountFacts = [], history = [], pending: pendingIn = null, lastEntities = null, lastFrame = null, lastProvenance = null, lastMemory = null, message: rawMessage, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, onAction = () => {}, signal, shouldStop = () => false } = params;
   // A pending "which one did you mean?" is answered only by a REPLY ("2", "the second", part of a name), never by a new full question: that question is simply asked, and the old clarification is dropped.
-  const launchDraft = pendingIn?.intent === "launch_campaign" ? pendingIn : null; // a campaign being set up in this conversation
-  const pending = launchDraft ? null : pendingIn?.ask === "which_entity" && newQuestionNotReply(rawMessage) ? null : pendingIn;
+  const launchDraft = pendingIn?.intent === "launch_campaign" || pendingIn?.intent === "adset_audience" ? pendingIn : null; // a campaign being set up (or an ad set audience change waiting for a yes) in this conversation
+  const audienceCtx = pendingIn?.intent === "audience_chat"; // the last answer was about the account's audiences: the next message is read by the same assistant
+  const pending = launchDraft || audienceCtx ? null : pendingIn?.ask === "which_entity" && newQuestionNotReply(rawMessage) ? null : pendingIn;
   // "Show the numbers behind this" after a short answer: the same question again, at full size.
   const detail = DETAIL_Q.test(String(rawMessage || "")) && lastProvenance?.size && lastProvenance.size !== "full" && lastProvenance.question ? lastProvenance : null;
   // "ok what was my spend yesterday?": a filler word in front is not part of the question
@@ -107,13 +108,13 @@ export async function runChatTurn(params) {
   // "launch a campaign with 3 ad sets on custom audiences": built step by step, confirmed once, created paused (lib/chat/launchChat.js). A message that is not about it drops the draft.
   const launching = !!launchDraft || launchFromText(message);
   // A message that only mentions the account's audiences ("share the list", "how big is it") is read by the same assistant, which has the audiences in front of it; it hands anything else back.
-  if (launching || audienceMention(message)) {
+  if (launching || audienceCtx || audienceMention(message)) {
     onStatus(launching ? "Setting up the campaign…" : "Reading the audiences of this ad account…");
     const out = await runLaunchTurn({ lookup: !launching, message, draft: launchDraft, history, token, accountId, currency: meta.currency, today, signal, bill: (json) => bill(usage, json, CHAT_MODEL) });
     stopCheck();
     if (out) {
       const blocks = [{ type: "markdown", text: out.text }, ...(out.item ? [{ type: "actions", items: [out.item] }] : [])];
-      return { ...reply(out.text, { intent: launching ? "launch_campaign" : "list_audiences", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}) }), blocks };
+      return { ...reply(out.text, { intent: launchDraft?.intent === "adset_audience" ? "adset_audience" : launching ? "launch_campaign" : "list_audiences", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}) }), blocks };
     }
   }
 
