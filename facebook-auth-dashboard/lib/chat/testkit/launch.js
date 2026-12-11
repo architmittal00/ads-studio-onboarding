@@ -2,7 +2,7 @@ import { testHooks as graphHooks } from "../../facebookGraph";
 import { testHooks as llmHooks } from "../llm";
 import { audienceMention, launchFromText, setupMention } from "../launchChat";
 import { runOperator } from "../operator";
-import { cleanPlan, findByName, reviewPlan } from "../launchPlan";
+import { cleanPlan, findByName, reviewPlan, executePlan } from "../launchPlan";
 import { buildRequest, appAction, prepareWrite } from "../appActions";
 
 // The operator (lib/chat/operator.js) offline: the model is replaced by a SCRIPT of what a model would do each round (call a tool, then answer), the ad account by a small fake.
@@ -427,6 +427,20 @@ export async function runLaunchTests() {
     try {
       const t = await run(account, "launch a sales campaign, one broad ad set, 500 a day, optimise for purchases");
       ok("the proposal says which pixel it will use", /pixel: Main pixel/.test(t.text), t.text);
+    } finally { teardown(); }
+  }
+  // a custom conversion Meta refuses in one shape is retried in the next one (as the Launch tab does)
+  {
+    const plan = { campaign: { objective: "SALES", budget_mode: "ABO", name: "QA variants" }, adsets: [{ audience: { kind: "broad", names: [] }, goal: "purchases", custom_conversion: "VIP Customer", budget_amount: 500 }], ads: [] };
+    const { account, writes } = setup([say("x")]);
+    const first = graphHooks.graphPost;
+    graphHooks.graphPost = async (path, token, params) => {
+      if (/adsets$/.test(path) && params.promoted_object?.pixel_id && params.promoted_object?.custom_conversion_id) { writes.push({ path, params, refused: true }); throw new Error("Invalid parameter — Promoted Object Invalid — The promoted object you have specified has an invalid combination of parameters. (code 100, subcode 1885014)"); }
+      return first(path, token, params);
+    };
+    try {
+      const out = await executePlan({ token: "t", accountId: account, plan, currency: "INR" });
+      ok("a refused custom-conversion shape is retried in another shape", out.ok && writes.some((w) => w.refused) && writes.some((w) => /adsets$/.test(w.path) && !w.refused && w.params.promoted_object?.custom_conversion_id && !w.params.promoted_object?.pixel_id), JSON.stringify(out).slice(0, 300));
     } finally { teardown(); }
   }
   // no cancels

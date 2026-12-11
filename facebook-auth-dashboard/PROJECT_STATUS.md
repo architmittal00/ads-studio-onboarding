@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Live battery round 4: first real create attempt (2026-12-11)
+Round 4 reached the confirm step of "ad set in today's campaign, optimised for Premium Customer, with a top ad" for the first time, and Meta refused the ad set: Promoted Object Invalid (custom conversion + pixel_id shape). Fixed: executePlan now uses adsetPayloadVariants (the Launch tab's retry across promoted_object shapes). Also: top_performers fetches the top 80 ads by spend in one sorted page (first turn was 70-97 s), message for an existing campaign no longer says "the campaign was created".
+
 ### Live battery round 3 fixes (2026-12-11)
 Round 3 (A, D, G, H, I, J): bare yes, delete refusal, state answers, duplicate with names all behave. Remaining: a model-typed campaign id / pixel name in a launch plan -> launch plan ids are now checked like other changes and fall back to the campaign being worked on; independent lookups in one model step run in parallel (first turn of the today's-campaign flow took ~70 s); ask-the-person-first answers are nudged to look it up (find_*), a bare yes is answered in code.
 

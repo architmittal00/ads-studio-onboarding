@@ -1,4 +1,5 @@
 import { graphGet, graphGetAllPages, graphPost } from "../facebookGraph";
+import { adsetPayloadVariants } from "../campaignLaunch";
 import { buildGenericAdsetPayload, buildGenericCampaignPayload, toMinorUnits } from "../campaignLaunch";
 import { searchDetailedTargeting } from "../metaInterestSearch";
 
@@ -323,7 +324,17 @@ export async function executePlan({ token, accountId, plan: rawPlan, currency })
     const payload = { ...adsets[i], campaign_id: campaignId };
     let adsetId = null;
     try {
-      adsetId = (await graphPost(`/${accountId}/adsets`, token, payload)).id;
+      // A custom conversion can be written into the ad set in a few shapes and which one Meta takes depends on the campaign (the Launch tab tries them in turn): so does this.
+      let catalog = false;
+      if (plan.campaign.existing_id && payload.promoted_object?.custom_conversion_id) { try { catalog = !!(await graphGet(`/${plan.campaign.existing_id}`, token, { fields: "promoted_object" }))?.promoted_object?.product_catalog_id; } catch { /* decide by trial */ } }
+      const variants = adsetPayloadVariants(payload, { catalog });
+      let made = null; let lastErr = null;
+      for (let v = 0; v < variants.length; v++) {
+        try { made = await graphPost(`/${accountId}/adsets`, token, variants[v]); break; }
+        catch (err) { lastErr = err; if (!(v < variants.length - 1 && /subcode 1885014|Promoted Object Invalid/i.test(err.message || ""))) break; }
+      }
+      if (!made) throw lastErr || new Error("Meta did not accept the ad set.");
+      adsetId = made.id;
       steps.push({ type: "adset", name: payload.name, success: true, id: adsetId });
     } catch (err) { steps.push({ type: "adset", name: payload.name, success: false, error: err.message }); continue; }
     for (const ad of plan.ads) {
@@ -339,5 +350,5 @@ export async function executePlan({ token, accountId, plan: rawPlan, currency })
   const doneLine = `Created, paused: ${plan.campaign.existing_id ? `in the existing campaign "${campaign.name}",` : `the campaign "${campaign.name}" with`} ${okSets} of ${adsets.length} ad set${adsets.length === 1 ? "" : "s"}${plan.ads.length ? ` and ${adsOk} ad${adsOk === 1 ? "" : "s"}` : ""}. Nothing is switched on: review it in Ads Manager, or tell me to turn it on.`;
   const failBlock = failed.map((s) => { const e = plainMetaError(s.error); return `✗ ${s.type === "adset" ? "Ad set" : "Ad"} "${s.name}" was not created\n   Why: ${e.why}${e.fix ? `\n   Fix: ${e.fix}` : ""}`; }).join("\n");
   const done = `${doneLine}${failed.length ? `\n\n${failBlock}` : ""}`;
-  return { ok: okSets > 0, steps, campaignId, done, error: okSets ? undefined : `The campaign was created (paused) but Meta did not accept any ad set: ${failed[0]?.error || "unknown error"}` };
+  return { ok: okSets > 0, steps, campaignId, done, error: okSets ? undefined : `${plan.campaign.existing_id ? "No ad set was created in the existing campaign" : "The campaign was created (paused) but Meta did not accept any ad set"}: ${failed[0]?.error || "unknown error"}` };
 }

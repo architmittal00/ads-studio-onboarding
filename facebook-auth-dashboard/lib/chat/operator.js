@@ -301,7 +301,10 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         const parentKey = level === "ad" ? "adset_name" : level === "adset" ? "campaign_name" : null;
         const ck = `${accountId}|${level}|${metric}|${days}|${a.order || "best"}|${lim}`; const hit = RANK_CACHE.get(ck);
         if (hit && Date.now() - hit.at < 600000) { for (const x of hit.rows) { knownIds.add(x.id); st.rankRows.set(String(x.name).trim().toLowerCase(), x); } return { level, metric, window_days: days, rows: hit.rows, cached: true }; }
-        const r = await graphGetAllPages(`/${accountId}/insights`, token, { level, date_preset: days <= 7 ? "last_7d" : days <= 14 ? "last_14d" : days <= 30 ? "last_30d" : "last_90d", fields: ["spend", "actions", "purchase_roas", "ctr", idKey, nameKey, parentKey].filter(Boolean).join(","), filtering: JSON.stringify([{ field: "spend", operator: "GREATER_THAN", value: "0" }]), limit: 200 });
+        const params = { level, date_preset: days <= 7 ? "last_7d" : days <= 14 ? "last_14d" : days <= 30 ? "last_30d" : "last_90d", fields: ["spend", "actions", "purchase_roas", "ctr", idKey, nameKey, parentKey].filter(Boolean).join(","), filtering: JSON.stringify([{ field: "spend", operator: "GREATER_THAN", value: "0" }]) };
+        // Fast path: only the biggest spenders (they are where the winners are), one page, sorted by Meta. The full walk over every row is the fallback.
+        let r = await graphGet(`/${accountId}/insights`, token, { ...params, sort: JSON.stringify(["spend_descending"]), limit: 80 }).catch(() => null);
+        if (!r || !Array.isArray(r.data) || !r.data.length) r = await graphGetAllPages(`/${accountId}/insights`, token, { ...params, limit: 200 });
         const num = (v) => Number(v) || 0;
         const buys = (x) => num((x.actions || []).find((v) => /^(omni_purchase|purchase)$/.test(v.action_type))?.value);
         const score = { purchases: buys, roas: (x) => num((x.purchase_roas || [])[0]?.value), spend: (x) => num(x.spend), ctr: (x) => num(x.ctr) }[metric];
