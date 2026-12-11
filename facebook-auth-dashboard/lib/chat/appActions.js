@@ -1,5 +1,4 @@
 import { graphGet } from "../facebookGraph";
-import { EDIT_AD_FIELDS, describeEditability } from "../adEdit";
 
 // Everything a person can do by hand in this app, as one catalog the chat can use. Each entry is one of the app's own API routes (pages/api/...): the chat calls the very same route the screen calls,
 // with the person's own session, so every check the screen has (id formats, limits, Meta's error text) applies unchanged. New screen feature => one line here and the chat can do it.
@@ -152,9 +151,13 @@ export async function prepareWrite({ actionId, params, token, accountId, userTex
   // An ad built from an existing post (partnership ads, boosted posts), a catalog or a carousel cannot have its text changed: say so now, not after the person said yes.
   if (action.id === "ad_update" && request.copy && Object.values(request.copy).some(Boolean)) {
     try {
-      const ad = await graphGet(`/${request.adId}`, token, { fields: EDIT_AD_FIELDS });
-      const e = describeEditability(ad);
-      if (!e.copy) return { ok: false, problem: `${e.reason} So I cannot change its text. I can rename it, pause it or turn it on, or swap in a different creative.` };
+      const ad = await graphGet(`/${request.adId}`, token, { fields: "creative{id,product_set_id,effective_object_story_id,facebook_branded_content,instagram_branded_content,branded_content,object_story_spec{link_data{child_attachments}}}" });
+      const c2 = ad.creative || {};
+      const spec = c2.object_story_spec;
+      const why = c2.product_set_id ? "Catalog ads use a template filled from the product set."
+        : !spec && c2.effective_object_story_id ? (c2.facebook_branded_content || c2.instagram_branded_content || c2.branded_content ? "This is a partnership (branded content) ad built from an existing post: its text lives on the post, not the ad." : "This ad uses an existing Page or Instagram post: its text lives on the post, not the ad.")
+        : spec?.link_data?.child_attachments?.length ? "Carousel ads cannot be edited here yet." : null;
+      if (why) return { ok: false, problem: `${why} So I cannot change its text. I can rename it, pause it or turn it on, or swap in a different creative.` };
     } catch { /* the app route checks again when it runs */ }
   }
   return { ok: true, action, spec: { action: action.id, params: request }, summary: describeRequest(action, request, c.names), title: action.id === "adset_update" ? "Change an ad set" : action.about.split(/[.:]/)[0] };
