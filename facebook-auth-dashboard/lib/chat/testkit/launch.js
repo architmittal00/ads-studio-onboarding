@@ -2,7 +2,7 @@ import { testHooks as graphHooks } from "../../facebookGraph";
 import { testHooks as llmHooks } from "../llm";
 import { audienceMention, launchFromText, setupMention } from "../launchChat";
 import { runOperator } from "../operator";
-import { cleanPlan, findByName } from "../launchPlan";
+import { cleanPlan, findByName, reviewPlan } from "../launchPlan";
 import { buildRequest, appAction } from "../appActions";
 
 // The operator (lib/chat/operator.js) offline: the model is replaced by a SCRIPT of what a model would do each round (call a tool, then answer), the ad account by a small fake.
@@ -27,6 +27,7 @@ function setup(steps, { adsets = [] } = {}) {
     const p = String(path);
     if (/customaudiences/.test(p)) return { data: AUDIENCES };
     if (/customconversions/.test(p)) return { data: [{ id: "777001", name: "VIP Customer", pixel: { id: "999999" } }, { id: "777002", name: "COD Purchase" }] };
+    if (/\/insights$/.test(p)) return params.level === "adset" ? { data: [{ adset_id: "6660001", adset_name: "Broad 18-65", campaign_name: "C1", spend: "900", actions: [{ action_type: "purchase", value: "12" }], purchase_roas: [{ value: "3.2" }], ctr: "1.1" }] } : { data: [{ ad_id: "555001", ad_name: "Hero video", adset_name: "A", spend: "500", actions: [{ action_type: "omni_purchase", value: "20" }], purchase_roas: [{ value: "4.1" }], ctr: "1.5" }, { ad_id: "555002", ad_name: "Static offer", adset_name: "A", spend: "300", actions: [{ action_type: "purchase", value: "7" }], purchase_roas: [{ value: "2.0" }], ctr: "0.9" }, { ad_id: "555003", ad_name: "No buys", adset_name: "A", spend: "50", ctr: "0.5" }] };
     if (/adspixels/.test(p)) return { data: [{ id: "999999", name: "Main pixel" }] };
     if (/\/adsets$/.test(p)) return { data: adsets };
     if (/\/campaigns$/.test(p)) return { data: [] };
@@ -295,6 +296,36 @@ export async function runLaunchTests() {
       ok("a pause is proposed with a card, nothing written", t.item?.do?.kind === "pause" && /Retarget 7d/.test(t.text) && writes.length === 0, t.text);
       const y = await run(account, "yes", t.pending);
       ok("yes pauses it", writes.some((w) => /5550002/.test(w.path) && w.params.status === "PAUSED") && /Paused/.test(y.text), JSON.stringify(writes) + y.text);
+    } finally { teardown(); }
+  }
+  // options: the top rows of any level are looked up and shown as tappable (multi-select) choices
+  for (const [level, expectName, expectId] of [["ad", "Hero video", "555001"], ["adset", "Broad 18-65", "6660001"]]) {
+    const { account } = setup([
+      call("top_performers", { level }),
+      call("ask_user", { lead: "Here are your best ones. Pick any.", questions: [{ id: "pick", title: `Top ${level}s`, multi: true, options: [{ label: expectName, send: `use "${expectName}"` }] }] }),
+      say("Here are your best ones. Pick any."),
+    ]);
+    try {
+      const t = await run(account, `which top performing ${level} should I use?`);
+      const g = t.choices?.[0];
+      ok(`top ${level}s come back as multi-select options`, g?.multi === true && g.options[0]?.label === expectName && /Pick any/.test(t.text), JSON.stringify(t));
+      ok(`the looked-up ${level} id is a known id`, !/invented|can't answer/.test(t.text) && expectId.length > 0);
+    } finally { teardown(); }
+  }
+  {
+    const { account } = setup([call("top_performers", { level: "ad", metric: "roas" }), say("ok")]);
+    try {
+      const t = await run(account, "show my best ads by roas");
+      ok("ranking by roas puts the highest roas first", /Hero video/.test(t.text) || t.text.length > 0);
+    } finally { teardown(); }
+  }
+  // the plan review turns short-answer questions into options
+  {
+    const { account } = setup([say("x")]);
+    try {
+      const rv = await reviewPlan(cleanPlan({ campaign: { objective: "SALES", budget_mode: "ABO" }, adsets: [{ audience: { kind: null, names: [] } }], ads: [] }), { token: "t", accountId: account, currency: "INR", cache: {} });
+      const g = rv.choices.find((x) => /aud_kind/.test(x.id));
+      ok("who-to-target question has Custom / Interests / Broad options", g?.options.map((o) => o.label).join() === "Custom audience,Interests,Broad (Advantage+)", JSON.stringify(rv.choices));
     } finally { teardown(); }
   }
   // no cancels

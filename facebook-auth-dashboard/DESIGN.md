@@ -157,3 +157,6 @@ Same rules as Custom Views, applied to a six-tab screen (`pages/partnership-ads.
 ## Brand: Fastrr Sentinel logo
 
 `components/FastrrSentinelLogo.js` is the app's logo: Fastrr's "fastrr" wordmark and purple mark with **Sentinel** set underneath (where Fastrr's own logo says "Ads"). Assets are `public/brand/fastrr-mark.png` (the purple mark, keeps its colour in both themes) and `public/brand/fastrr-word.png` (the wordmark as a black-on-transparent mask, painted with `var(--t1)` so it is black in light mode and white in dark). "Sentinel" is live text in the app font (Plus Jakarta Sans, 600) in `var(--t1)`. Positions are the original 437 x 239 artwork scaled to `width`. Used in: the sidebar header (full logo at 78px wide when expanded, mark only at 26px when collapsed), the phone top bar (mark only) and both sign-in screens (170-200px). The old coral "f" badge is no longer used in these places (`.logoMark` remains for the Copy Ads modal icon).
+
+## Chat option cards
+Quick-reply cards in a chat answer (`.choices/.choice/.choiceOn/.choiceGo` in Chat.module.css): rounded 12px pill buttons, purple tint on hover/selected, a purple "Send N selected" button when more than one answer is needed, "or type your own answer below" hint. Only the latest answer is clickable; older cards stay readable but disabled.
