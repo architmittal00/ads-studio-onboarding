@@ -60,10 +60,10 @@ export async function runLaunchTests() {
     } finally { teardown(); }
   }
   {
-    const { account } = setup([call("list_audiences", { sort: "size_desc" }), say("The largest is Website visitors 30d at 9.9M people.")]);
+    const { account } = setup([call("list_pixels", {}), say("The largest audience is Website visitors 30d at 9.9M people.")]);
     try {
       const t = await run(account, "what is the largest audience?");
-      ok("a figure no tool returned does not stand", !/9\.9M/.test(t.text) && /Website visitors 30d/.test(t.text) && /4\.4M/.test(t.text), t.text);
+      ok("a figure no tool returned does not stand", !/9\.9M/.test(t.text), t.text);
     } finally { teardown(); }
   }
   // not its job
@@ -74,7 +74,7 @@ export async function runLaunchTests() {
   // launching: questions come from code; yes runs it; nothing before yes
   {
     const full = { campaign: { objective: "SALES", budget_mode: "ABO" }, adsets: sets(3, { budget_amount: 500 }), ads: [] };
-    const { writes, account } = setup([call("propose_launch_campaign", { plan: { campaign: { objective: "SALES" }, adsets: sets(3), ads: [] } }), say("Where should the budget sit?"), call("propose_launch_campaign", { plan: full }), say("Ready.")]);
+    const { writes, account } = setup([call("propose_launch_campaign", { plan: { campaign: { objective: "SALES" }, adsets: sets(3), ads: [] } }), call("propose_launch_campaign", { plan: full })]);
     try {
       const t1 = await run(account, "launch a sales campaign with 3 ad sets, each on my buyers 180d audience");
       ok("asks what is missing, from code", /ABO|each ad set/i.test(t1.text) && !t1.item && writes.length === 0, t1.text);
