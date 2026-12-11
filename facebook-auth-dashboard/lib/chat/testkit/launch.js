@@ -3,7 +3,7 @@ import { testHooks as llmHooks } from "../llm";
 import { audienceMention, launchFromText, setupMention } from "../launchChat";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName, reviewPlan } from "../launchPlan";
-import { buildRequest, appAction } from "../appActions";
+import { buildRequest, appAction, prepareWrite } from "../appActions";
 
 // The operator (lib/chat/operator.js) offline: the model is replaced by a SCRIPT of what a model would do each round (call a tool, then answer), the ad account by a small fake.
 // What is checked is the code around the model: tools see the account, what is asked/shown comes from code, a figure the tools did not return cannot stand, and nothing is
@@ -389,6 +389,15 @@ export async function runLaunchTests() {
       ok("a description of an earlier campaign is not replaced by the 'no change made' line", /Sentinel Testing Archit/.test(t.text) && !/not made any change/.test(t.text), t.text);
       const y = await run(account, "yes");
       ok("a bare yes with nothing waiting is answered plainly, no model call", /Yes to what/.test(y.text), y.text);
+    } finally { teardown(); }
+  }
+  // delete is never prepared, in bulk the only action is pause
+  {
+    const { account } = setup([say("x")]);
+    try {
+      const r1 = await prepareWrite({ actionId: "entity_action_batch", params: { entityIds: ["120252523314650425"], action: "delete" }, token: "t", accountId: account });
+      const r2 = await prepareWrite({ actionId: "entity_action_batch", params: { entityIds: ["120252523314650425"], action: "activate" }, token: "t", accountId: account });
+      ok("delete and bulk activate are refused with a reason", !r1.ok && /delete|archive/i.test(r1.problem) && !r2.ok && /only pause/.test(r2.problem), JSON.stringify([r1, r2]).slice(0, 300));
     } finally { teardown(); }
   }
   // no cancels
