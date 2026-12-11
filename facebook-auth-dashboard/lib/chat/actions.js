@@ -168,7 +168,7 @@ const ACTION_TITLE = (spec, text) => ({ pause: `Pause ${spec.name}`, resume: `Tu
  * "Pause the LAL campaign": find the one item the words point at and preview the change. Never runs it.
  * search(level, text) -> [{ id, name, status }]. -> { text, spec, item } to confirm, or { text } when it cannot go ahead (not found, several matches, refused).
  */
-export async function proposeFromChat({ token, accountId, slots, currency, search }) {
+export async function proposeFromChat({ token, accountId, slots, currency, search, userText = "" }) {
   const kind = { pause: "pause", resume: "resume", raise_budget: "budget", cut_budget: "budget" }[slots.action];
   if (!kind || !slots.name) return { text: "Tell me what to do and to which campaign, ad set or ad, for example \"pause the LAL CBO campaign\" or \"raise the budget of the Interest ABO ad set by 15%\"." };
   const levels = slots.level ? [slots.level] : ["campaign", "adset", "ad"];
@@ -182,6 +182,8 @@ export async function proposeFromChat({ token, accountId, slots, currency, searc
   let pct = null;
   let note = "";
   if (kind === "budget") {
+    // "set the budget to 1,00,000": an exact amount is not a percent, and guessing a 10% step would change something the person did not ask for
+    if (!slots.pct && /\b(to|at|=)\s*(₹|rs\.?|inr)?\s*\d[\d,]*(\.\d+)?\s*(k|lakh|lac|cr|crore)?\b/i.test(userText)) return { text: `You gave an exact amount. I change a budget in percentage steps (at most ${MAX_PCT}% at a time), so say how much to raise or cut it by, for example "raise it by 20%". I have not changed anything.` };
     pct = slots.pct || 10;
     if (!slots.pct) note = " You did not give a percentage, so I used 10%, the usual safe step.";
     if (pct > MAX_PCT) return { text: `I change a budget by at most ${MAX_PCT}% in one step. Tell me a smaller step, or do it in two steps a few days apart.` };

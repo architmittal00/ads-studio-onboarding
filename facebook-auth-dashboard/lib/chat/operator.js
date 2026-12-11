@@ -19,6 +19,10 @@ import { TYPE_WORDS, cleanPlan, describePlan, executePlan, fetchAudiences, revie
 const YES = /^\W*(yes|y|yep|yeah|yup|confirm(ed)?|go ahead|do it|launch( it)?|proceed|create( it)?|ok(ay)?|sure|looks good|perfect|correct|haan|ha)\b/i;
 const NO = /^\W*(no|nope|cancel|stop|never ?mind|forget it|abort|don'?t)\b/i;
 const PROMISE = /\b(one moment|a moment|let me (check|look|verify|find|see|confirm|pull|fetch|take a look)|i('| wi)ll (check|look|verify|find|now|pull|fetch|confirm|get)|checking (that|now)|give me a (moment|second|sec))\b/i;
+// Text only the code may write: a model that types it has made up a proposal that nothing backs.
+const FAKE_PROPOSAL = /not made yet|reply \*{0,2}yes\*{0,2} to (make|create|run|confirm|apply)|here (is|are) the (\d+ )?changes?\b/i;
+// A question about how things stand NOW: answered only from a lookup in this very turn (earlier messages may describe changes that were only proposed).
+const STATE_Q = /\b(what|which|how many|is|are|does|do|show|list|tell me)\b[^.?!]*\b(target|audience|status|paused|active|budget|ad ?sets?|ads?|campaigns?|optimi[sz]ed|countries|ages?|pixels?|named|called|cbo|abo|created)\b/i;
 const MAX_STEPS = 6;
 const MAX_ROUNDS = 6;
 
@@ -44,10 +48,10 @@ const TOOLS = [
     sort: { type: "string", enum: ["size_desc", "size_asc", "name"] }, limit: { type: "integer", description: "default 30" },
     show_to_person: { type: "boolean", description: "true ONLY when the person asked to see the list (the code then shows it right away). false when you are only looking audiences up to use in a plan or an ad set change." },
   }),
-  fn("find_adsets", "Find ad sets by words of their name; each row has its id, status, campaign, budget and the custom audiences it targets now. Use to get an ad set's id and current audiences.", { query: { type: "string" } }, ["query"]),
+  fn("find_adsets", "Find ad sets, by words of their name OR by the campaign they are in (campaign_id from find_campaigns / recent_campaigns: lists every ad set of that campaign). Each row has its id, status, campaign, budget and the custom audiences it targets now. Use to get an ad set's id, status and current audiences. Status, budget and targeting questions are answered from these rows, never from memory.", { query: { type: "string" }, campaign_id: { type: "string", description: "list all ad sets of this campaign" } }),
   fn("recent_campaigns", "Campaigns CREATED recently (newest first) with id, name, status, objective: use for 'the campaign I created today / yesterday / this week'. days_back 0 = today.", { days_back: { type: "number" } }),
-  fn("find_campaigns", "Find campaigns by words of their name (id, status, objective, whether the budget is on the campaign).", { query: { type: "string" } }, ["query"]),
-  fn("find_ads", "Find ads by words of their name (id, status, ad set).", { query: { type: "string" } }, ["query"]),
+  fn("find_campaigns", "Find campaigns by words of their name (id, status, objective, daily/lifetime budget when it sits on the campaign = CBO). A campaign's status is read here, never guessed.", { query: { type: "string" } }, ["query"]),
+  fn("find_ads", "Find ads by words of their name, or list the ads of an ad set / campaign (adset_id / campaign_id from earlier lookups). Rows: id, status, ad set.", { query: { type: "string" }, adset_id: { type: "string" }, campaign_id: { type: "string" } }),
   fn("list_pixels", "The ad account's pixels (datasets)."),
   fn("propose_launch_campaign", "Check a campaign plan and, when it is complete, prepare it for the person to confirm. Returns either `questions` (what is still missing: ask them in your reply) or a `summary`. Nothing is created until the person confirms. Everything is created paused. Optimise for purchase value / highest value is the goal purchase_value (not purchases). To add or re-create ad sets in a campaign that already exists (for example one ad set of a launch failed), look the campaign up with find_campaigns and put its id in campaign.existing_campaign_id; the plan then holds only the new ad sets. Never propose creating a second campaign with the same name. 'The campaign I created today/yesterday' is found with recent_campaigns (days_back), never by searching the word 'today'. 'Optimise for <custom conversion name>' sets the ad set's custom_conversion (look the names up with app_read custom_conversions), it is not a pixel. Call it every time the plan changes.", { plan: PLAN_SCHEMA }, ["plan"]),
   fn("propose_adset_audience_change", "Prepare a change to the custom audiences of an EXISTING ad set (add, remove, exclude). Use the ad set id from find_adsets. Audience names exactly as in list_audiences. Nothing changes until the person confirms.", {
@@ -69,6 +73,10 @@ for (const t of TOOLS) if (NEEDS_TARGET.includes(t.function.name)) { t.function.
 
 const SYSTEM = ({ today, currency, plan, proposals }) => `You are Sentinel's operator inside a Meta (Facebook / Instagram) ad account. You look things up and prepare changes with tools.
 Rules:
+- A bare "yes" / "ok" with no change waiting for confirmation and no question of yours open means nothing: ask what they are agreeing to. Never run a list or lookup tool for it.
+- Leave an ad set's name field null unless the person gave one: the code names it from its audience (a name you invent goes stale when the audience changes). When the person gives names ("call them QA D1 and QA D2"), put them in the plan.
+- If the person asks a side question while one of yours is still open (which ad? which campaign?), answer the side question first (from a lookup), then repeat the open question in one short line. Never answer a side question by only repeating the open one.
+- Status, budget, audience, name and optimisation of an existing campaign / ad set / ad are read with find_campaigns / find_adsets / find_ads in THIS turn, every time. Earlier messages may describe changes that were only proposed, never made. "The ad sets of campaign X": find_campaigns (to get its id) then find_adsets with campaign_id. "Pause the whole campaign X": find_campaigns then propose_status_change with level campaign. A campaign with a budget (campaign_daily_budget) is CBO: its ad sets have no budget of their own.
 - If the person says the new ad set(s) go into an existing campaign ("the campaign launched/created today", "this campaign", a name), set plan.campaign.existing_campaign_id BEFORE anything else: the campaign's goal and budget (ABO/CBO) come from Meta, so never ask for a budget, ABO/CBO or goal for it. Find it with recent_campaigns / find_campaigns. If more than one campaign fits, or none is named at all, call ask_user (title "Which campaign?", options from the lookup, label = name + created date + status) and wait: never pick one silently. When exactly one fits, the proposal names it and nothing is made until they confirm.
 - Never reply with a promise ("let me check", "one moment"): do the lookup in the same turn, then answer.
 - Age range, gender and countries have defaults (ages 18–65, all genders, India): never ask for them; use the defaults and mention them in the summary.
@@ -114,7 +122,13 @@ async function listAudiencesTool(env, a) {
 }
 
 const targetingNames = (t) => ({ audiences: (t?.custom_audiences || []).map((x) => x.name || x.id), excluded: (t?.excluded_custom_audiences || []).map((x) => x.name || x.id) });
+const ID_ONLY = /^\d{8,}$/;
 async function findAdsetsTool(ctx, a) {
+  if (ID_ONLY.test(String(a.campaign_id || ""))) {
+    const r = await graphGetAllPages(`/${a.campaign_id}/adsets`, ctx.token, { fields: "id,name,effective_status,created_time,daily_budget,lifetime_budget,optimization_goal,campaign{name},targeting{custom_audiences,excluded_custom_audiences}", limit: 100 }).catch(() => ({ data: [] }));
+    const rows = (r.data || []).filter((d) => d.effective_status !== "DELETED").map((d) => ({ id: d.id, name: d.name, status: STATUS_WORDS(d.effective_status), created: String(d.created_time || "").slice(0, 16), campaign: d.campaign?.name, daily_budget: d.daily_budget ? Number(d.daily_budget) / 100 : undefined, goal: d.optimization_goal, ...targetingNames(d.targeting) })).sort((x, y) => String(y.created).localeCompare(String(x.created)));
+    return rows.length ? { note: "Every ad set of that campaign (archived ones are not listed by Meta unless asked).", ad_sets: rows } : { ad_sets: [], note: "That campaign has no ad sets." };
+  }
   const found = await searchEntities({ ...ctx, maxAgeMs: 60000 }, String(a.query || ""), "adset").catch(() => []);
   const cands = found.slice(0, 10);
   const rows = await Promise.all(cands.map(async (c) => {
@@ -127,8 +141,15 @@ async function findAdsetsTool(ctx, a) {
   return rows.length ? { note: "Every ad set whose name has these words. Use the id of the row whose name is exactly what the person called the ad set.", ad_sets: rows } : { ad_sets: [], note: "No ad set matched those words. Try fewer or different words." };
 }
 async function findLevelTool(ctx, level, a) {
+  if (level === "ad" && (ID_ONLY.test(String(a.adset_id || "")) || ID_ONLY.test(String(a.campaign_id || "")))) {
+    const parent = ID_ONLY.test(String(a.adset_id || "")) ? a.adset_id : a.campaign_id;
+    const r = await graphGetAllPages(`/${parent}/ads`, ctx.token, { fields: "id,name,effective_status,adset{name}", limit: 100 }).catch(() => ({ data: [] }));
+    const rows = (r.data || []).filter((d) => d.effective_status !== "DELETED").slice(0, 40).map((d) => ({ id: d.id, name: d.name, status: STATUS_WORDS(d.effective_status), ad_set: d.adset?.name }));
+    return rows.length ? { ads: rows } : { ads: [], note: "No ads there." };
+  }
   const r = await resolveEntity({ ...ctx, maxAgeMs: 60000 }, String(a.query || ""), level).catch(() => null);
-  const rows = (r?.candidates || []).slice(0, 10).map((c) => ({ id: c.id, name: c.name, status: STATUS_WORDS(c.status) }));
+  let rows = (r?.candidates || []).slice(0, 10).map((c) => ({ id: c.id, name: c.name, status: STATUS_WORDS(c.status) }));
+  if (level === "campaign") rows = await Promise.all(rows.map(async (c) => { try { const d = await graphGet(`/${c.id}`, ctx.token, { fields: "effective_status,objective,daily_budget,lifetime_budget" }); return { ...c, status: STATUS_WORDS(d.effective_status), objective: d.objective, ...(d.daily_budget ? { campaign_daily_budget: Number(d.daily_budget) / 100 } : {}), ...(d.lifetime_budget ? { campaign_lifetime_budget: Number(d.lifetime_budget) / 100 } : {}), budget_on: d.daily_budget || d.lifetime_budget ? "campaign (CBO)" : "ad sets (ABO)" }; } catch { return c; } }));
   return rows.length ? { match: r?.status, [level === "ad" ? "ads" : "campaigns"]: rows } : { note: "Nothing matched those words." };
 }
 
@@ -364,6 +385,11 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       final = textOf(m);
       // A promise to do something next ("let me check, one moment") with no tool call is a dead end for the person: make the model do it now, or say plainly what it needs.
       if (PROMISE.test(final) && promised < 2 && round < MAX_ROUNDS - 1 && !st.steps.length && !st.questions && !st.asks) { promised++; msgs.push({ role: "assistant", content: final }, { role: "user", content: "[system] You said you would check or do something next, but you made no tool call, so nothing happens and the person is left waiting. Do it now with the tools (look up what you need, then answer or call propose_launch_campaign / ask_user). If you cannot, say exactly what you need from them instead of promising." }); continue; }
+      // A proposal the model typed itself, or a statement about the account's current state with no lookup this turn: not allowed to stand.
+      if (!st.steps.length && !st.questions && !st.asks && !st.list && round < MAX_ROUNDS - 1 && promised < 2) {
+        const fake = FAKE_PROPOSAL.test(final); const stale = !trace.length && STATE_Q.test(message) && !YES.test(message) && !NO.test(message);
+        if (fake || stale) { promised++; msgs.push({ role: "assistant", content: final }, { role: "user", content: fake ? "[system] Your reply contains a change proposal you wrote yourself. Only the tools produce proposals (propose_* / app_write); the code then writes the text. Call the right tool now. If nothing is ready, answer without the words 'not made yet' or 'reply yes'." : "[system] You answered a question about how things stand now without looking anything up in this turn. Earlier messages may describe changes that were only proposed, never made. Look it up now (find_adsets / find_campaigns / find_ads / app_read) and answer only from what the tools return." }); continue; }
+      }
       // Ids in an answer must come from a lookup in this turn (or a change waiting for a yes): never from memory. One nudge to look them up, then the answer is withheld.
       const seenIds = new Set([...knownIds, ...(results.join(" ").match(ID_TOKEN) || [])]);
       const invented = [...new Set(final.match(ID_TOKEN) || [])].filter((id) => !seenIds.has(id));
@@ -371,6 +397,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         if (!nudged && round < MAX_ROUNDS - 1) { nudged = true; msgs.push({ role: "assistant", content: final }, { role: "user", content: "[system] Your answer states ids that no tool returned in this turn. Do not answer from memory: look the items up now (find_campaigns / find_adsets / find_ads / app_read, e.g. entity_details for an ad set's campaign) and answer using only the ids they return." }); continue; }
         final = "I can't answer that reliably: I have no looked-up ids to base it on, and I won't state ids from memory. Ask me again and I will check Meta for the exact campaign and ad set ids first.";
       }
+      if (FAKE_PROPOSAL.test(final) && !st.steps.length) final = "I have not prepared any change yet, so nothing is waiting for your confirmation. Tell me what to change and I will prepare it.";
       break;
     }
     msgs.push({ role: "assistant", content: m.content || "", tool_calls: calls });
@@ -404,7 +431,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
     return { text: `${head}\n\n${body}${miss}${ask}\n\n${tail}`, pending, choices: st.questions?.choices, item: { priority: "high", title, why: "You asked for this.", how: "Runs only after you confirm.", expected: "", where: "", do: doObj, ask: false }, memo: `proposed: ${title}; waiting for the person to confirm` };
   }
   // Options the model chose to show: a short lead from the model, the choices drawn by the page.
-  if (st.asks && !st.questions && !st.steps.length) return { text: (st.lead || final || "Pick from these:").trim(), pending, choices: st.asks };
+  if (st.asks && !st.questions && !st.steps.length) return { text: (st.lead || final || "Pick from these:").trim(), pending, choices: st.asks, memo: `showed the person these options, numbered in this order (a reply like \"the first one\" / \"both\" / \"#2\" refers to them; options are what to use, never invent others):\n${st.asks.map((q) => `${q.title}${q.multi ? " (several allowed)" : ""}:\n${q.options.map((o, i) => `${i + 1}. ${o.label}${o.adId ? ` [id ${o.adId}]` : ""} -> ${o.send}`).join("\n")}`).join("\n")}`.slice(0, 1800) };
   // A plan that is not complete: the questions come from code, so none is forgotten.
   if (st.questions) {
     const have = st.questions.started ? "To set this up I still need:" : "Sure. To set this up I need:";

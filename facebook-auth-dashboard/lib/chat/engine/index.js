@@ -210,7 +210,7 @@ export async function runChatTurn(params) {
     }
     // names are found by their WORDS (the person types spaces where the account has underscores), at the level asked
     const search = async (level, text) => { const r = await resolveEntity(ctx, text, level).catch(() => null); return (r?.candidates || []).map((x) => ({ id: x.id, name: x.name, status: x.status })); };
-    const p = await proposeFromChat({ token, accountId, slots: u.slots, currency: meta.currency, search });
+    const p = await proposeFromChat({ token, accountId, userText: message, slots: u.slots, currency: meta.currency, search });
     const blocks = [{ type: "markdown", text: p.text }, ...(p.item ? [{ type: "actions", items: [p.item] }] : [])];
     return { ...reply(p.text, { intent: u.intent, ...(p.spec ? { pending: { intent: "take_action", ask: "confirm", spec: p.spec } } : {}), memo: p.spec ? `proposed to ${p.spec.kind} ${p.spec.name}; waiting for the person to confirm` : undefined }), blocks };
   }
