@@ -13,19 +13,31 @@ import PinBoard from "@/components/chat/PinBoard";
 import { DICTATION_LANGS, useDictation } from "@/components/chat/useDictation";
 import { useAccounts } from "@/components/AccountProvider";
 import { DRAFT_KEY, useChatRuns } from "@/components/chat/ChatRuns";
-import { ChatIcon, CheckIcon, CloseIcon, CopyIcon, HistoryIcon, MicIcon, PinIcon, PlusIcon, SendIcon, StopIcon } from "@/components/icons";
+import { ChatIcon, CheckIcon, ChartIcon, ChevronIcon, CloseIcon, CopyIcon, HistoryIcon, MicIcon, PinIcon, PlusIcon, RocketIcon, SearchIcon, SendIcon, StopIcon } from "@/components/icons";
 import styles from "@/styles/Chat.module.css";
 
-const SUGGESTIONS = [
-  "How is my account doing over the last 7 days?",
-  "Why did my ROAS change compared with the 7 days before?",
-  "Which campaigns spend the most but return the least?",
-  "Where is the biggest drop-off in my funnel right now?",
-  "Do a full audit of my account for the last 30 days.",
-  "What was changed in the account this week?",
-  "Which ad sets wasted money in the last 14 days?",
-  "Where am I losing people between click and purchase, and why?",
-  "Who is adding to cart but not buying: which device or campaign?",
+// Starter cards on an empty chat: "ask" ones are sent as they are; "fill" ones put a starter in the box for the person to finish.
+const STARTERS = [
+  { title: "Investigate", Icon: ChartIcon, items: [
+    { t: "How is my account doing over the last 7 days?" },
+    { t: "Why did my ROAS change compared with the 7 days before?" },
+    { t: "Which campaigns spend the most but return the least?" },
+    { t: "Where is the biggest drop-off in my funnel right now?" },
+    { t: "Do a full audit of my account for the last 30 days." },
+  ] },
+  { title: "Make changes", Icon: RocketIcon, items: [
+    { t: "Launch a new campaign", fill: "Launch a new Sales campaign named \"\" with 3 ad sets, daily budget " },
+    { t: "Duplicate an ad set", fill: "Duplicate the ad set \"\" 2 times in the same campaign" },
+    { t: "Add an audience to an ad set", fill: "Add the custom audience \"\" to the ad set \"\"" },
+    { t: "Pause or resume something", fill: "Pause the ad set \"\"" },
+    { t: "Change a budget", fill: "Raise the budget of the campaign \"\" by 20%" },
+  ] },
+  { title: "Look things up", Icon: SearchIcon, items: [
+    { t: "Show my biggest custom audiences" },
+    { t: "When did the pixel last fire, and on which events?" },
+    { t: "What was changed in the account this week?" },
+    { t: "Which ad sets wasted money in the last 14 days?" },
+  ] },
 ];
 
 const rel = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); if (m < 60) return `${m} min`; const h = Math.floor(m / 60); if (h < 36) return `${h}h ${m % 60 ? `${m % 60}m` : ""}`.trim(); return `${Math.round(h / 24)} days`; };
@@ -366,9 +378,20 @@ export default function Chat() {
             {empty && !loadingThread && (
               <div className={styles.hello}>
                 <h1 className={styles.helloTitle}>What do you want to know about {accountName || "your ad account"}?</h1>
-                <p className={styles.helloSub}>Ask in plain words. I investigate your live Meta data like an analyst: what moved, why, where and when, with charts, and a prioritised plan of what to do. I read the account, I never change it. E-commerce and marketing questions only. Tip: tell me what you changed and when (discounts, site revamp) and I will line it up against the data.</p>
-                <div className={styles.chips}>
-                  {SUGGESTIONS.map((s) => <button key={s} type="button" className={styles.chip} disabled={!selectedAccountId || busy || !!blocked} onClick={() => send(s)}>{s}</button>)}
+                <p className={styles.helloSub}>Ask in plain words. I investigate your live Meta data like an analyst: what moved, why, where and when, with charts, and a prioritised plan of what to do. I can also make changes for you (launch, duplicate, pause, audiences, budgets): I show exactly what will change and nothing happens until you confirm. E-commerce and marketing questions only. Tip: tell me what you changed and when (discounts, site revamp) and I will line it up against the data.</p>
+                <div className={styles.starters}>
+                  {STARTERS.map((g, gi) => (
+                    <section key={g.title} className={styles.starterGroup} style={{ "--d": `${gi * 90}ms` }}>
+                      <h2 className={styles.starterHead}><g.Icon size={14} />{g.title}</h2>
+                      {g.items.map((it) => (
+                        <button key={it.t} type="button" className={styles.starter} disabled={!selectedAccountId || busy || !!blocked}
+                          onClick={() => { if (it.fill) { setInput(it.fill); setTimeout(() => { const el = box.current; if (el) { el.focus(); const q = it.fill.indexOf('""'); const at = q >= 0 ? q + 1 : it.fill.length; el.setSelectionRange?.(at, at); } }, 0); } else send(it.t); }}>
+                          <span className={styles.starterText}>{it.t}</span>
+                          <span className={styles.starterGo}>{it.fill ? "Fill in" : "Ask"}<ChevronIcon size={13} /></span>
+                        </button>
+                      ))}
+                    </section>
+                  ))}
                 </div>
               </div>
             )}
