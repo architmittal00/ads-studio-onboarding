@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Operator: no dead-end promises, campaign must be confirmed (2026-12-11)
+An answer that only promises ("let me check, one moment") with no tool call is now pushed (twice at most) to do the lookup. Prompt: an ad set for an existing campaign sets existing_campaign_id first (budget/goal come from Meta, never asked); several or no matching campaigns -> ask_user "Which campaign?".
+
 ### Option cards: row layout + ad previews (2026-12-11)
 Ranked options are now a list of rows: tick box / radio, name (2-line clamp) with its ad set, aligned Purchases / ROAS / Spent columns, and for ads a 72px creative thumbnail whose click opens the existing CreativeLightbox preview. Short answers stay pills. "Continue with N selected" bar for multi-pick.
 
