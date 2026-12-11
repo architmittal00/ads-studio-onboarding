@@ -409,6 +409,17 @@ export async function runLaunchTests() {
       ok("'which campaign is it in?' is not asked when a lookup can answer it", (t.trace || []).some((x) => x.tool === "find_adsets") && /T2 QA/.test(t.text), t.text);
     } finally { teardown(); }
   }
+  // a campaign id the model typed from nowhere falls back to the campaign already being worked on
+  {
+    const camp = { id: "120252523314310425", name: "Sentinel Testing Archit", objective: "OUTCOME_SALES", daily_budget: "100000" };
+    const plan = { campaign: { existing_campaign_id: "999999999999999" }, adsets: [{ audience: { kind: "broad", names: [] }, goal: "purchases", budget_amount: null }], ads: [] };
+    const { account } = setup([call("propose_launch_campaign", { plan }), say("ok")], { adsets: [camp] });
+    try {
+      const carried = cleanPlan({ campaign: { existing_campaign_id: "120252523314310425" }, adsets: [] });
+      const t = await run(account, "add a broad ad set", { intent: "operator", plan: carried });
+      ok("a made-up campaign id is replaced by the campaign being worked on", /existing campaign/i.test(t.text) && /Sentinel Testing Archit/.test(t.text), t.text);
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);
