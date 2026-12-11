@@ -520,3 +520,15 @@
 .doDone { white-space: pre-line; line-height: 1.55; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12.5px; font-weight: 700; color: var(--t1); }
 .doError { font-size: 12.5px; color: #c0392b; }
 @media (max-width: 768px) { .doBtn { padding: 10px 16px; } .doPanel .doRow button { min-height: 40px; } }
+
+/* running action: spinner + current step + seconds + sliding bar */
+.prog { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(var(--purple-rgb), 0.3); background: rgba(var(--purple-rgb), 0.07); }
+.progTop { display: flex; align-items: center; gap: 9px; font-size: 12.5px; font-weight: 700; color: var(--t1); }
+.progSpin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(var(--purple-rgb), 0.25); border-top-color: var(--purple); animation: railSpin 0.8s linear infinite; }
+.progLabel { flex: 1; min-width: 0; }
+.progTime { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--t3); }
+.progBar { position: relative; height: 4px; border-radius: 4px; overflow: hidden; background: rgba(var(--purple-rgb), 0.15); }
+.progBar i { position: absolute; top: 0; bottom: 0; width: 35%; border-radius: 4px; background: var(--purple); animation: progSlide 1.3s ease-in-out infinite; }
+.progNote { font-size: 11.5px; color: var(--t2); }
+@keyframes progSlide { from { left: -35%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .progSpin, .progBar i { animation-duration: 3s; } }
