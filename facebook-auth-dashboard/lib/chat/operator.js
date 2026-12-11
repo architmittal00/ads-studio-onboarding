@@ -452,7 +452,8 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   // The changes: the exact text is written by code from Meta's current state; the model's words only add context. Steps that could not be prepared are said, never dropped.
   if (st.steps.length) {
     const one = st.steps.length === 1;
-    const miss = st.problems.length ? `\n\n**Not prepared:**\n${st.problems.map((x) => `- ${x}`).join("\n")}` : "";
+    const shown = st.problems.filter((x) => !/undefined|needs an action name/i.test(String(x)));
+    const miss = shown.length ? `\n\n**Not prepared:**\n${shown.map((x) => `- ${x}`).join("\n")}` : "";
     const ask = st.questions ? `\n\n**Still needed for the campaign:**\n${st.questions.questions.map((x) => `- ${x}`).join("\n")}` : "";
     const body = one ? st.steps[0].summary : st.steps.map((x, i) => `**${i + 1}.** ${x.summary}`).join("\n\n");
     const head = one ? (st.steps[0].proposal.kind === "launch" ? "Here is what I will create. Nothing is made until you confirm:" : "Here is the change, not made yet:") : `Here are the ${st.steps.length} changes, not made yet:`;

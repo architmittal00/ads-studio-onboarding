@@ -131,6 +131,7 @@ export function describeRequest(action, request, names) {
 /** Prepares (never runs) a write. -> { ok:false, problem } | { ok:true, spec:{action, params}, summary } */
 export async function prepareWrite({ actionId, params, token, accountId, userText }) {
   const action = appAction(actionId);
+  if (!actionId) return { ok: false, problem: "A change needs an action name from the list; none was given." };
   if (!action || action.kind !== "write") return { ok: false, problem: `"${actionId}" is not a change I can make. Check the list.` };
   const request = buildRequest(action, params, accountId);
   // Another ad account (source / destination of a cross-account copy) must be one the person named or this conversation's own: never one the model typed from nowhere.
