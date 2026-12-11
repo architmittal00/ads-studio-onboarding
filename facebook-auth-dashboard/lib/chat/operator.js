@@ -137,7 +137,7 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
   const exec = async (name, a) => {
     try {
       if (name === "hand_off") { st.handoff = true; return { ok: true }; }
-      if (name === "list_audiences") { const r = await listAudiencesTool(env, a); st.list = r.display; return r; }
+      if (name === "list_audiences") { const r = await listAudiencesTool(env, a); st.list = r.display; st.listHead = `This ad account has ${r.total_in_account} custom audiences${r.matching !== r.total_in_account ? `; ${r.matching} match what you asked` : ""}${r.shown < r.matching ? `, showing ${r.shown}` : ""}:`; return r; }
       if (name === "find_adsets") return await findAdsetsTool(ctx, a);
       if (name === "find_campaigns") return await findLevelTool(ctx, "campaign", a);
       if (name === "find_ads") return await findLevelTool(ctx, "ad", a);
@@ -180,6 +180,7 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
   const recent = history.slice(-6).map((h) => ({ role: h.role === "assistant" ? "assistant" : "user", content: String(h.content || "").slice(0, h.role === "assistant" ? 1800 : 600) }));
   const msgs = [{ role: "system", content: SYSTEM({ today, currency, plan: st.plan, proposal: state?.proposal || null }) }, ...recent, { role: "user", content: message }];
   let final = "";
+  const startedAt = Date.now();
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const json = await chat({ messages: msgs, tools: TOOLS, model: CHAT_MODEL.id, maxTokens: 2500, temperature: 0, signal, timeoutMs: 55000, fast: true });
     bill?.(json);
@@ -194,6 +195,10 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
       msgs.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(out).slice(0, 14000) });
     }
     if (st.handoff) return null;
+    // Nothing the model could add to these: the proposal, the missing-information questions and a plain list are all written by code, so the second model round is skipped.
+    if (st.proposal || st.questions) break;
+    if (calls.every((c) => c.function?.name === "list_audiences")) break;
+    if (Date.now() - startedAt > 42000) break;
   }
 
   const pending = st.proposal ? { intent: "operator", ask: "confirm", proposal: st.proposal, ...(st.plan ? { plan: st.plan } : {}) } : { intent: "operator", ...(st.plan ? { plan: st.plan } : {}) };
@@ -208,10 +213,10 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
     const notes = st.questions.notes.length ? `\n\n${st.questions.notes.map((n) => `- ${n}`).join("\n")}` : "";
     return { text: `${have}\n\n${st.questions.questions.map((q) => `- ${q}`).join("\n")}${notes}`, pending };
   }
-  if (!final) return st.list ? { text: `Here is the list from your account:\n\n${st.list}`, pending } : null;
+  if (!final) return st.list ? { text: `${st.listHead}\n\n${st.list}\n\nSizes are Meta's estimate. Tell me which one to use, or ask for another cut (only lookalikes, the biggest, a word in the name).`, pending } : null;
   // A figure like "5.8M" in the answer that no tool returned is not allowed to stand: the tool's own list replaces the answer.
   const seen = results.join(" ").toLowerCase().replace(/\s/g, "");
   const invented = numbersIn(final).filter((n) => !seen.includes(n));
-  if (invented.length) return { text: st.list ? `Here is what the account shows:\n\n${st.list}` : final.replace(/\b\d[\d,.]*\s?[KkMm]\b/g, "").trim() || "I could not read that from the account.", pending };
+  if (invented.length) return { text: st.list ? `${st.listHead}\n\n${st.list}` : final.replace(/\b\d[\d,.]*\s?[KkMm]\b/g, "").trim() || "I could not read that from the account.", pending };
   return { text: final, pending };
 }
