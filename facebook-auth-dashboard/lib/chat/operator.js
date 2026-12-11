@@ -1,4 +1,4 @@
-import { graphGet } from "../facebookGraph";
+import { graphGet, graphGetAllPages } from "../facebookGraph";
 import { nameHas } from "./engine/guards";
 import { logChatAction } from "./chatDb";
 import { chat, textOf } from "./llm";
@@ -249,14 +249,14 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       if (name === "recent_campaigns") {
         const back = Math.max(0, Math.min(60, Number(a.days_back) || 0));
         const since = new Date(`${today}T00:00:00Z`); since.setUTCDate(since.getUTCDate() - back); const from = since.toISOString().slice(0, 10);
-        const r = await graphGet(`/${accountId}/campaigns`, token, { fields: "id,name,created_time,effective_status,objective", limit: 100 });
+        const r = await graphGetAllPages(`/${accountId}/campaigns`, token, { fields: "id,name,created_time,effective_status,objective", limit: 200 });
         const rows = (r.data || []).filter((c) => String(c.created_time || "").slice(0, 10) >= from).sort((x, y) => String(y.created_time).localeCompare(String(x.created_time))).slice(0, 15);
         for (const c of rows) knownIds.add(String(c.id));
         return rows.length ? { campaigns: rows.map((c) => ({ id: c.id, name: c.name, created: String(c.created_time).slice(0, 16), status: STATUS_WORDS(c.effective_status), objective: c.objective })) } : { note: `No campaign was created since ${from}.` };
       }
       if (name === "find_campaigns") return await findLevelTool(ctx, "campaign", a);
       if (name === "find_ads") return await findLevelTool(ctx, "ad", a);
-      if (name === "list_pixels") { const r = await graphGet(`/${accountId}/adspixels`, token, { fields: "id,name,last_fired_time", limit: 50 }); return { pixels: (r.data || []).map((x) => ({ id: x.id, name: x.name, last_fired: x.last_fired_time || null })) }; }
+      if (name === "list_pixels") { const r = await graphGetAllPages(`/${accountId}/adspixels`, token, { fields: "id,name,last_fired_time", limit: 100 }); return { pixels: (r.data || []).map((x) => ({ id: x.id, name: x.name, last_fired: x.last_fired_time || null })) }; }
       if (name === "propose_launch_campaign") {
         const rv = await reviewPlan(a.plan, env);
         st.plan = cleanPlan(a.plan);

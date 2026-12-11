@@ -1,4 +1,4 @@
-import { graphGet, graphPost } from "../facebookGraph";
+import { graphGet, graphGetAllPages, graphPost } from "../facebookGraph";
 import { updateAdSet } from "../adsetEdit";
 import { fetchAudiences } from "./launchPlan";
 
@@ -41,7 +41,7 @@ export async function computeCopy({ token, accountId, spec }) {
   if ((spec.add || []).length && addIds.length !== spec.add.length) return { error: "One of those audiences is not in this ad account." };
   // names of the new copies: the base name (without an earlier " - Copy N") with the next free numbers in this campaign
   let taken = new Set();
-  try { const sib = await graphGet(`/${adset.campaign_id}/adsets`, token, { fields: "name", limit: 200 }); taken = new Set((sib.data || []).map((a) => a.name)); } catch { /* numbering starts at 1 */ }
+  try { const sib = await graphGetAllPages(`/${adset.campaign_id}/adsets`, token, { fields: "name", limit: 200 }); taken = new Set((sib.data || []).map((a) => a.name)); } catch { /* numbering starts at 1 */ }
   const base = baseOf(adset.name);
   const names = []; for (let n = 1; names.length < copies; n++) { const nm = `${base} - Copy ${n}`; if (!taken.has(nm)) names.push(nm); }
   const current = (adset.targeting?.custom_audiences || []).map((x) => String(x.id));
