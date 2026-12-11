@@ -38,7 +38,7 @@ const PLAN_SCHEMA = {
       countries: { type: "array", items: { type: "string" } }, age_min: { type: ["number", "null"] }, age_max: { type: ["number", "null"] }, gender: { type: ["string", "null"], enum: ["all", "male", "female", null] },
       goal: { type: ["string", "null"], enum: ["purchases", "purchase_value", "add_to_cart", "initiate_checkout", "landing_page_views", "link_clicks", "reach", "impressions", null] },
       budget_amount: { type: ["number", "null"], description: "ABO only: this ad set's daily budget" }, pixel: { type: ["string", "null"] }, custom_conversion: { type: ["string", "null"], description: "the NAME of a saved custom conversion to optimise for (from app_read custom_conversions), e.g. 'VIP Customer'. It is not a pixel." } } } },
-    ads: { type: "array", items: { type: "object", properties: { name: { type: ["string", "null"] }, copy_from_ad: { type: "string", description: "name of an existing ad whose creative is reused" } } } },
+    ads: { type: "array", items: { type: "object", properties: { name: { type: ["string", "null"] }, copy_from_ad: { type: "string", description: "name of an existing ad whose creative is reused" }, copy_from_ad_id: { type: "string", description: "the ad id when it came from top_performers / a lookup (preferred: names repeat)" } } } },
     unsupported: { type: "array", items: { type: "string" }, description: "things asked for that this plan cannot hold: lead forms, app installs, engagement goals, manual placements, schedules, special ad categories" },
   },
 };
@@ -322,7 +322,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
             const row = st.rankRows.get(o.label.trim().toLowerCase()) || [...st.rankRows.values()].find((r) => o.label.toLowerCase().includes(String(r.name).toLowerCase()));
             if (!row) return o;
             fromRows++;
-            return { ...o, label: row.name, adId: row.thumb !== undefined ? row.id : undefined, thumb: row.thumb || undefined, parent: row.parent || undefined, stats: [{ k: "Purchases", v: String(row.purchases) }, { k: "ROAS", v: String(row.roas) }, { k: "Spent", v: money(row.spend) }], note: `${row.purchases} purchases · ROAS ${row.roas} · ${money(row.spend)} spent${row.parent ? ` · ${row.parent}` : ""}` };
+            return { ...o, send: row.thumb !== undefined ? `use the ad "${row.name}" (ad id ${row.id})` : o.send, label: row.name, adId: row.thumb !== undefined ? row.id : undefined, thumb: row.thumb || undefined, parent: row.parent || undefined, stats: [{ k: "Purchases", v: String(row.purchases) }, { k: "ROAS", v: String(row.roas) }, { k: "Spent", v: money(row.spend) }], note: `${row.purchases} purchases · ROAS ${row.roas} · ${money(row.spend)} spent${row.parent ? ` · ${row.parent}` : ""}` };
           });
           if (fromRows > 1) q.multi = true;
         }

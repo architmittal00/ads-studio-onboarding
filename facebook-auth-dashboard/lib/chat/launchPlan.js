@@ -49,7 +49,7 @@ export function cleanPlan(raw) {
       custom_conversion: str(x.custom_conversion, 120),
     };
   });
-  const ads = (Array.isArray(p.ads) ? p.ads : []).slice(0, MAX_ADS).map((a) => ({ name: str(a?.name, 120), copy_from_ad: str(a?.copy_from_ad, 200) })).filter((a) => a.copy_from_ad);
+  const ads = (Array.isArray(p.ads) ? p.ads : []).slice(0, MAX_ADS).map((a) => ({ name: str(a?.name, 120), copy_from_ad: str(a?.copy_from_ad, 200), copy_from_ad_id: /^\d{8,}$/.test(String(a?.copy_from_ad_id || "")) ? String(a.copy_from_ad_id) : null })).filter((a) => a.copy_from_ad || a.copy_from_ad_id);
   return {
     campaign: { existing_id: ID.test(String(c.existing_campaign_id || c.existing_id || "")) ? String(c.existing_campaign_id || c.existing_id) : null, name: str(c.name, 120), objective, budget_mode: mode, budget_period: pick(c.budget_period, ["DAILY", "LIFETIME"]), budget_amount: num(c.budget_amount, 1, 100000000) },
     adsets, ads,
@@ -203,9 +203,20 @@ export async function reviewPlan(rawPlan, env) {
   }
   // ads whose creative is reused
   for (const ad of plan.ads) {
+    // an ad picked from a ranking is known by its id: names repeat across ad sets, an id does not
+    if (ad.copy_from_ad_id) {
+      try {
+        const x = await graphGet(`/${ad.copy_from_ad_id}`, env.token, { fields: "id,name,account_id,creative{id}" });
+        if (String(x.account_id).replace(/^act_/, "") !== String(env.accountId).replace(/^act_/, "")) throw new Error("other account");
+        if (!x.creative?.id) { questions.push(`The ad "${x.name}" has no creative I can reuse. Pick another one.`); continue; }
+        ad.creativeId = x.creative.id; ad.sourceName = x.name; ad.sourceId = x.id; ad.name ||= x.name; ad.copy_from_ad ||= x.name;
+      } catch { questions.push(`I could not open that ad (id ${ad.copy_from_ad_id}) in this ad account. Pick another one.`); }
+      continue;
+    }
     try {
       const r = await graphGet(`/${env.accountId}/ads`, env.token, { fields: "id,name,creative{id}", filtering: JSON.stringify([{ field: "name", operator: "CONTAIN", value: ad.copy_from_ad }]), limit: 25 });
-      const f = findByName((r.data || []).filter((x) => x.creative?.id), ad.copy_from_ad);
+      let f = findByName((r.data || []).filter((x) => x.creative?.id), ad.copy_from_ad);
+      if (!f.hit && f.options.length > 1 && f.options.every((x) => x.name === f.options[0].name)) f = { hit: f.options[0], options: [] }; // several ads with one and the same name: that is one ad to the person
       if (f.hit) { ad.creativeId = f.hit.creative.id; ad.sourceName = f.hit.name; ad.sourceId = f.hit.id; ad.name ||= f.hit.name; }
       else questions.push(f.options.length ? `"${ad.copy_from_ad}" matches more than one ad (${f.options.map((x) => x.name).join(", ")}). Which one should I copy?` : `I could not find an ad called "${ad.copy_from_ad}" to copy. What is it called? (or say "no ads" and add them later)`);
     } catch { questions.push(`I could not look up the ad "${ad.copy_from_ad}" in Meta just now. Try again in a moment.`); }
