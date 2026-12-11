@@ -53,7 +53,7 @@ export async function runLaunchTests() {
 
   // listing audiences: the model chooses the tool and the sort; the figures come from the account
   {
-    const { account } = setup([call("list_audiences", { sort: "size_desc", types: ["lookalike", "website"], limit: 5 }), say("Here they are, biggest first:\n- **Website visitors 30d** (website visitors): 4.4M to 4.8M people")]);
+    const { account } = setup([call("list_audiences", { sort: "size_desc", types: ["lookalike", "website"], limit: 5, show_to_person: true }), say("Here they are, biggest first:\n- **Website visitors 30d** (website visitors): 4.4M to 4.8M people")]);
     try {
       const t = await run(account, "which are the biggest audiences I can use for new users?");
       ok("a list from the account with sizes", /Website visitors 30d/.test(t.text) && /4\.4M/.test(t.text) && t.pending?.intent === "operator", t.text);
@@ -68,7 +68,7 @@ export async function runLaunchTests() {
   }
   // a provider that writes the tool call as text is still understood
   {
-    const { account } = setup([say('list_audiences(sort="size_desc", limit=2)')]);
+    const { account } = setup([say('list_audiences(sort="size_desc", limit=2, show_to_person=true)')]);
     try {
       const t = await run(account, "show the biggest audiences");
       ok("a tool call written as text is run (sorted, limited)", /LAL 1% Buyers/.test(t.text) && /Website visitors 30d/.test(t.text) && !/Buyers 180d\*\*/.test(t.text), t.text);

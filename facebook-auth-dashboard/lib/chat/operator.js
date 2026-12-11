@@ -37,6 +37,7 @@ const TOOLS = [
   fn("list_audiences", "The ad account's custom audiences (customer lists, website visitors, engagement, lookalikes) with Meta's size range. Use for any question about what audiences exist, their size or type, or which to use. Returns `display` lines: paste them exactly when you list audiences.", {
     query: { type: "string", description: "words that must be in the name" }, types: { type: "array", items: { type: "string", enum: ["website", "engagement", "lookalike", "customer_list", "instagram", "catalog"] } },
     sort: { type: "string", enum: ["size_desc", "size_asc", "name"] }, limit: { type: "integer", description: "default 30" },
+    show_to_person: { type: "boolean", description: "true ONLY when the person asked to see the list (the code then shows it right away). false when you are only looking audiences up to use in a plan or an ad set change." },
   }),
   fn("find_adsets", "Find ad sets by words of their name; each row has its id, status, campaign, budget and the custom audiences it targets now. Use to get an ad set's id and current audiences.", { query: { type: "string" } }, ["query"]),
   fn("find_campaigns", "Find campaigns by words of their name (id, status, objective, whether the budget is on the campaign).", { query: { type: "string" } }, ["query"]),
@@ -122,7 +123,7 @@ function textCall(text) {
   if (!m || !names.includes(m[1])) return null;
   let args = {};
   const raw = (m[2] || "").trim();
-  if (raw) { try { args = JSON.parse(raw); } catch { for (const kv of raw.matchAll(/(\w+)\s*[=:]\s*("([^"]*)"|'([^']*)'|[^,)]+)/g)) args[kv[1]] = kv[3] ?? kv[4] ?? kv[2]; } }
+  if (raw) { try { args = JSON.parse(raw); } catch { for (const kv of raw.matchAll(/(\w+)\s*[=:]\s*("([^"]*)"|'([^']*)'|[^,)]+)/g)) { const v = kv[3] ?? kv[4] ?? kv[2].trim(); args[kv[1]] = kv[3] === undefined && kv[4] === undefined ? (v === "true" ? true : v === "false" ? false : /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v) : v; } } }
   return { id: `text-${m[1]}`, type: "function", function: { name: m[1], arguments: JSON.stringify(args) } };
 }
 
@@ -149,7 +150,7 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
   const exec = async (name, a) => {
     try {
       if (name === "hand_off") { st.handoff = true; return { ok: true }; }
-      if (name === "list_audiences") { const r = await listAudiencesTool(env, a); st.list = r.display; st.listHead = `This ad account has ${r.total_in_account} custom audiences${r.matching !== r.total_in_account ? `; ${r.matching} match what you asked` : ""}${r.shown < r.matching ? `, showing ${r.shown}` : ""}:`; return r; }
+      if (name === "list_audiences") { const r = await listAudiencesTool(env, a); if (a.show_to_person === true) st.list = r.display; st.listHead = a.show_to_person === true ? `This ad account has ${r.total_in_account} custom audiences${r.matching !== r.total_in_account ? `; ${r.matching} match what you asked` : ""}${r.shown < r.matching ? `, showing ${r.shown}` : ""}:` : ""; return r; }
       if (name === "find_adsets") return await findAdsetsTool(ctx, a);
       if (name === "find_campaigns") return await findLevelTool(ctx, "campaign", a);
       if (name === "find_ads") return await findLevelTool(ctx, "ad", a);
@@ -210,7 +211,7 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
     if (st.handoff) return null;
     // Nothing the model could add to these: the proposal, the missing-information questions and a plain list are all written by code, so the second model round is skipped.
     if (st.proposal || st.questions) break;
-    if (calls.every((c) => c.function?.name === "list_audiences")) break;
+    if (st.list && calls.every((c) => c.function?.name === "list_audiences")) break;
     if (Date.now() - startedAt > 42000) break;
   }
 
