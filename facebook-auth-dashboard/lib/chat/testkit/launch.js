@@ -27,7 +27,7 @@ function setup(steps, { adsets = [] } = {}) {
     const p = String(path);
     if (/customaudiences/.test(p)) return { data: AUDIENCES };
     if (/customconversions/.test(p)) return { data: [{ id: "777001", name: "VIP Customer", pixel: { id: "999999" } }, { id: "777002", name: "COD Purchase" }] };
-    if (/\/insights$/.test(p)) return params.level === "adset" ? { data: [{ adset_id: "6660001", adset_name: "Broad 18-65", campaign_name: "C1", spend: "900", actions: [{ action_type: "purchase", value: "12" }], purchase_roas: [{ value: "3.2" }], ctr: "1.1" }] } : { data: [{ ad_id: "555001", ad_name: "Hero video", adset_name: "A", spend: "500", actions: [{ action_type: "omni_purchase", value: "20" }], purchase_roas: [{ value: "4.1" }], ctr: "1.5" }, { ad_id: "555002", ad_name: "Static offer", adset_name: "A", spend: "300", actions: [{ action_type: "purchase", value: "7" }], purchase_roas: [{ value: "2.0" }], ctr: "0.9" }, { ad_id: "555003", ad_name: "No buys", adset_name: "A", spend: "50", ctr: "0.5" }] };
+    if (/\/insights$/.test(p)) return params.level === "adset" ? { data: [{ adset_id: "6660001", adset_name: "Broad 18-65", campaign_name: "C1", spend: "900", actions: [{ action_type: "purchase", value: "12" }], purchase_roas: [{ value: "3.2" }], ctr: "1.1" }] } : { data: [{ ad_id: "55500001", ad_name: "Hero video", adset_name: "A", spend: "500", actions: [{ action_type: "omni_purchase", value: "20" }], purchase_roas: [{ value: "4.1" }], ctr: "1.5" }, { ad_id: "555002", ad_name: "Static offer", adset_name: "A", spend: "300", actions: [{ action_type: "purchase", value: "7" }], purchase_roas: [{ value: "2.0" }], ctr: "0.9" }, { ad_id: "555003", ad_name: "No buys", adset_name: "A", spend: "50", ctr: "0.5" }] };
     if (/adspixels/.test(p)) return { data: [{ id: "999999", name: "Main pixel" }] };
     if (/\/adsets$/.test(p)) return { data: adsets };
     if (/\/campaigns$/.test(p)) return { data: [] };
@@ -299,7 +299,7 @@ export async function runLaunchTests() {
     } finally { teardown(); }
   }
   // options: the top rows of any level are looked up and shown as tappable (multi-select) choices
-  for (const [level, expectName, expectId] of [["ad", "Hero video", "555001"], ["adset", "Broad 18-65", "6660001"]]) {
+  for (const [level, expectName, expectId] of [["ad", "Hero video", "55500001"], ["adset", "Broad 18-65", "6660001"]]) {
     const { account } = setup([
       call("top_performers", { level }),
       call("ask_user", { lead: "Here are your best ones. Pick any.", questions: [{ id: "pick", title: `Top ${level}s`, multi: true, options: [{ label: expectName, send: `use "${expectName}"` }] }] }),
@@ -371,6 +371,14 @@ export async function runLaunchTests() {
       await run(account, "is it CBO or ABO?", t1.pending);
       ok("the next message carries the open question as a note", /left this question open: \\"Which ad\?\\"/.test(seen), seen.slice(-300));
       llmHooks.chat = prev;
+    } finally { teardown(); }
+  }
+  // an ad picked from a ranking is used by its id, even when several ads share its name
+  {
+    const { account } = setup([say("x")], { adsets: [{ id: "55500001", name: "Hero video", creative: { id: "777001" } }] });
+    try {
+      const rv = await reviewPlan(cleanPlan({ campaign: { objective: "SALES", budget_mode: "CBO", budget_amount: 1000 }, adsets: [{ audience: { kind: "broad", names: [] } }], ads: [{ copy_from_ad: "Hero video", copy_from_ad_id: "55500001" }] }), { token: "t", accountId: account, currency: "INR", cache: {} });
+      ok("a picked ad is found by id and its creative reused", rv.plan.ads[0]?.creativeId === "777001" && !rv.questions.some((q) => /ad/.test(q)), JSON.stringify(rv.questions) + JSON.stringify(rv.plan.ads));
     } finally { teardown(); }
   }
   // no cancels
