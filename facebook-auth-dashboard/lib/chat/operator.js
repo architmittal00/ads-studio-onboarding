@@ -18,6 +18,7 @@ import { TYPE_WORDS, cleanPlan, describePlan, executePlan, fetchAudiences, revie
 
 const YES = /^\W*(yes|y|yep|yeah|yup|confirm(ed)?|go ahead|do it|launch( it)?|proceed|create( it)?|ok(ay)?|sure|looks good|perfect|correct|haan|ha)\b/i;
 const NO = /^\W*(no|nope|cancel|stop|never ?mind|forget it|abort|don'?t)\b/i;
+const PROMISE = /\b(one moment|a moment|let me (check|look|verify|find|see|confirm|pull|fetch|take a look)|i('| wi)ll (check|look|verify|find|now|pull|fetch|confirm|get)|checking (that|now)|give me a (moment|second|sec))\b/i;
 const MAX_STEPS = 6;
 const MAX_ROUNDS = 6;
 
@@ -68,6 +69,8 @@ for (const t of TOOLS) if (NEEDS_TARGET.includes(t.function.name)) { t.function.
 
 const SYSTEM = ({ today, currency, plan, proposals }) => `You are Sentinel's operator inside a Meta (Facebook / Instagram) ad account. You look things up and prepare changes with tools.
 Rules:
+- If the person says the new ad set(s) go into an existing campaign ("the campaign launched/created today", "this campaign", a name), set plan.campaign.existing_campaign_id BEFORE anything else: the campaign's goal and budget (ABO/CBO) come from Meta, so never ask for a budget, ABO/CBO or goal for it. Find it with recent_campaigns / find_campaigns. If more than one campaign fits, or none is named at all, call ask_user (title "Which campaign?", options from the lookup, label = name + created date + status) and wait: never pick one silently. When exactly one fits, the proposal names it and nothing is made until they confirm.
+- Never reply with a promise ("let me check", "one moment"): do the lookup in the same turn, then answer.
 - Age range, gender and countries have defaults (ages 18–65, all genders, India): never ask for them; use the defaults and mention them in the summary.
 - When you need the person to pick from a short list (which ad, which audience, which pixel), call ask_user with the real options instead of asking in words. A best / top / worst performing campaign, ad set or ad without a name: call top_performers with the right level (and metric if they named one), then ask_user with one multi=true question listing those rows (label = name plus its key figures, send = the exact name with what to do with it, e.g. 'copy the ad "<exact name>"'); when they pick, use every picked item. Never ask 'which one (name)?' in words. The search covers the WHOLE ad account unless the person limits it: an ad to reuse is almost never in the campaign being built (a new campaign has no ads), so never look only inside that campaign and never tell the person to go create ads first. 'Suggest ads', 'which ads should be pushed / reused' means the same top_performers + ask_user.
 - Facts about the account (audiences, ad sets, campaigns, ads, pixels, sizes, ids) come ONLY from tool results. Never invent a name, id or number. Use tools instead of saying you cannot see something: you can see audiences, ad sets, campaigns, ads and pixels.
@@ -350,7 +353,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   const msgs = [{ role: "system", content: SYSTEM({ today, currency, plan: st.plan, proposals: waiting }) }, ...recent, { role: "user", content: message }];
   let final = "";
   const startedAt = Date.now();
-  let nudged = false;
+  let nudged = false; let promised = 0;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const json = await chat({ messages: msgs, tools: TOOLS, model: CHAT_MODEL.id, maxTokens: 2500, temperature: 0, signal, timeoutMs: 55000 });
     bill?.(json);
@@ -359,6 +362,8 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
     if (!calls.length) { const tc = textCall(textOf(m)); if (tc) calls = [tc]; }
     if (!calls.length) {
       final = textOf(m);
+      // A promise to do something next ("let me check, one moment") with no tool call is a dead end for the person: make the model do it now, or say plainly what it needs.
+      if (PROMISE.test(final) && promised < 2 && round < MAX_ROUNDS - 1 && !st.steps.length && !st.questions && !st.asks) { promised++; msgs.push({ role: "assistant", content: final }, { role: "user", content: "[system] You said you would check or do something next, but you made no tool call, so nothing happens and the person is left waiting. Do it now with the tools (look up what you need, then answer or call propose_launch_campaign / ask_user). If you cannot, say exactly what you need from them instead of promising." }); continue; }
       // Ids in an answer must come from a lookup in this turn (or a change waiting for a yes): never from memory. One nudge to look them up, then the answer is withheld.
       const seenIds = new Set([...knownIds, ...(results.join(" ").match(ID_TOKEN) || [])]);
       const invented = [...new Set(final.match(ID_TOKEN) || [])].filter((id) => !seenIds.has(id));

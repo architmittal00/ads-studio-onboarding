@@ -329,6 +329,14 @@ export async function runLaunchTests() {
       ok("who-to-target question has Custom / Interests / Broad options", g?.options.map((o) => o.label).join() === "Custom audience,Interests,Broad (Advantage+)", JSON.stringify(rv.choices));
     } finally { teardown(); }
   }
+  // a promise with no tool call is pushed to actually do the lookup
+  {
+    const { account } = setup([say("You're right, CBO has no ad set budgets. Let me check which campaign that is, one moment."), call("find_campaigns", { query: "x" }), say("Checked: it is a CBO campaign.")]);
+    try {
+      const t = await run(account, "why do you need a budget, that campaign is CBO");
+      ok("'let me check' is followed by the check, not left hanging", /Checked/.test(t.text) && (t.trace || []).some((x) => x.tool === "find_campaigns"), JSON.stringify(t));
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);
