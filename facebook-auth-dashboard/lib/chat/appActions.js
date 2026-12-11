@@ -1,4 +1,5 @@
 import { graphGet } from "../facebookGraph";
+import { EDIT_AD_FIELDS, describeEditability } from "../adEdit";
 
 // Everything a person can do by hand in this app, as one catalog the chat can use. Each entry is one of the app's own API routes (pages/api/...): the chat calls the very same route the screen calls,
 // with the person's own session, so every check the screen has (id formats, limits, Meta's error text) applies unchanged. New screen feature => one line here and the chat can do it.
@@ -12,7 +13,11 @@ export const APP_ACTIONS = [
   // ---- looking things up
   A("campaigns", "read", "GET", "/api/fb/campaigns-list", "Campaigns with their full settings (budget, objective, bid strategy, status).", "accountId, campaignId?, since?, until? (YYYY-MM-DD), onlyWithSpend?"),
   A("adsets", "read", "GET", "/api/fb/adsets-list", "Ad sets with targeting, budget, goal, status; one campaign's ad sets or one ad set.", "accountId, campaignId?, adsetId?, since?, until?, onlyWithSpend?"),
-  A("ad", "read", "GET", "/api/fb/ads-list", "One ad's full detail (creative, copy, link, status).", "adId"),
+  A("ad", "read", "GET", "/api/fb/ads-list", "One ad's basics: name, status, ad set, campaign, creative id. For its copy (primary text, headline, description, link) use ad_creative.", "adId"),
+  A("ad_creative", "read", "GET", "/api/fb/ad-creative-raw", "One ad's creative exactly as Meta returns it: primary text, headline, description, link, call to action, media, and the post it uses. The way to read what an ad says.", "adId"),
+  A("ad_identity", "read", "GET", "/api/fb/ad-identity", "Which Facebook Page and Instagram account ads run as.", "adIds (comma separated, up to 20)"),
+  A("ad_landing_pages", "read", "POST", "/api/fb/ad-landing-pages", "The landing page URL of each ad.", "adIds (array)"),
+  A("top_landing_pages", "read", "GET", "/api/fb/top-landing-pages", "The pages the account's ads send people to, ranked by spend.", "accountId"),
   A("entity_details", "read", "GET", "/api/fb/entity-details", "How one campaign / ad set / ad is set up right now.", "level (campaign|adset|ad), id"),
   A("entity_history", "read", "GET", "/api/fb/entity-history", "Activity log (who changed what) for one campaign / ad set / ad.", "accountId, level, entityId"),
   A("recent_changes", "read", "GET", "/api/fb/recent-changes", "What changed in the account lately.", "accountId, hours?"),
@@ -32,6 +37,7 @@ export const APP_ACTIONS = [
   A("rules_check", "read", "GET", "/api/fb/rules/check", "Check an ad account against the account health rules.", "accountId"),
   A("custom_rules", "read", "GET", "/api/fb/custom-rules", "The person's saved custom alert rules.", ""),
   A("partnership_mine", "read", "GET", "/api/fb/partnership/mine", "The account's partnership ads.", "accountId, igUserId?, since?, until?"),
+  A("partnership_overview", "read", "GET", "/api/fb/partnership/overview", "Partnership ads against normal ads: spend, ROAS and more.", "accountId, since, until (YYYY-MM-DD)"),
   A("partnership_permissions", "read", "GET", "/api/fb/partnership/permissions", "Partnership permission requests and their state.", "igUserId"),
   // ---- changing things (always confirmed first)
   A("ad_update", "write", "POST", "/api/fb/ad-update", "Edit one ad: rename, pause / turn on, change its copy, or swap in an existing creative.", "adId, name?, status? (ACTIVE|PAUSED), copy? {primaryText?, headline?, description?}, creativeId?", { ids: ["adId"] }),
@@ -143,6 +149,14 @@ export async function prepareWrite({ actionId, params, token, accountId, userTex
   if (action.id === "entity_action_batch" && String(request.action || "").toLowerCase() !== "pause") return { ok: false, problem: "In bulk I can only pause. To turn items on, ask for one item at a time so I can show exactly what will change." };
   const c = await checkIds(action, request, { token, accountId });
   if (c.error) return { ok: false, problem: c.error };
+  // An ad built from an existing post (partnership ads, boosted posts), a catalog or a carousel cannot have its text changed: say so now, not after the person said yes.
+  if (action.id === "ad_update" && request.copy && Object.values(request.copy).some(Boolean)) {
+    try {
+      const ad = await graphGet(`/${request.adId}`, token, { fields: EDIT_AD_FIELDS });
+      const e = describeEditability(ad);
+      if (!e.copy) return { ok: false, problem: `${e.reason} So I cannot change its text. I can rename it, pause it or turn it on, or swap in a different creative.` };
+    } catch { /* the app route checks again when it runs */ }
+  }
   return { ok: true, action, spec: { action: action.id, params: request }, summary: describeRequest(action, request, c.names), title: action.id === "adset_update" ? "Change an ad set" : action.about.split(/[.:]/)[0] };
 }
 
@@ -157,7 +171,8 @@ export async function runWrite({ spec, token, accountId, app }) {
   if (!r.ok) return { ok: false, text: `The app did not accept it: ${String(r.data?.error || r.data?.message || `error ${r.status}`).slice(0, 300)}. Nothing was changed.` };
   const extra = r.data?.id ? ` New id: ${r.data.id}.` : r.data?.copied_adset_id ? ` New id: ${r.data.copied_adset_id}.` : "";
   const warn = r.data?.renameError ? ` (renaming failed: ${r.data.renameError})` : "";
-  const did = action.id === "adset_update" && request.edits ? `changed the ad set (${plainEdits(request.edits).join("; ")})` : action.about.split(/[.:]/)[0].toLowerCase();
+  const adBits = action.id === "ad_update" ? [request.name ? `renamed to ${request.name}` : "", request.status ? `status ${String(request.status).toLowerCase()}` : "", request.copy ? `copy updated (${Object.entries(request.copy).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("; ")})` : "", request.creativeId ? "creative swapped" : ""].filter(Boolean) : [];
+  const did = action.id === "ad_update" && adBits.length ? `changed the ad (${adBits.join("; ")})` : action.id === "adset_update" && request.edits ? `changed the ad set (${plainEdits(request.edits).join("; ")})` : action.about.split(/[.:]/)[0].toLowerCase();
   return { ok: true, text: `Done: ${did}.${extra}${warn}`, memo: `${action.id} done at the person's confirmation`, data: r.data };
 }
 
