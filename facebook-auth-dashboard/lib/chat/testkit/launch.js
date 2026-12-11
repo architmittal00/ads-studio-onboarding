@@ -99,6 +99,22 @@ export async function runLaunchTests() {
       ok("done message", /Created, paused/.test(t3.text), t3.text);
     } finally { teardown(); }
   }
+  // the existing campaign id survives the plan being cleaned twice; a question in between keeps the waiting change; a made-up "created" is not shown
+  {
+    const once = cleanPlan({ campaign: { existing_campaign_id: "111222333444555", objective: "SALES" }, adsets: [] });
+    ok("existing campaign id survives a second cleaning", cleanPlan(once).campaign.existing_id === "111222333444555", JSON.stringify(once.campaign));
+    const full = { campaign: { objective: "SALES", budget_mode: "ABO" }, adsets: sets(1, { budget_amount: 500 }), ads: [] };
+    const { writes, account } = setup([call("propose_launch_campaign", { plan: full }), say("I created the ad set. Ad set ID: 123456789012345."), say("Ad set ID: 123456789012345."), say("The ad set has been created.")]);
+    try {
+      const t1 = await run(account, "launch a sales campaign with one adset on my buyers 180d audience, ABO 500 a day");
+      const t2 = await run(account, "what is the id of what you just made?", t1.pending);
+      ok("a made-up completion is replaced", !/123456789012345/.test(t2.text) && /can't answer that reliably/.test(t2.text), t2.text);
+      const t3 = await run(account, "and is it done?", t2.pending);
+      ok("a completion claim with no change run is replaced", /not made any change/.test(t3.text), t3.text);
+      ok("the waiting change is kept after a question", t2.pending?.ask === "confirm" && t2.pending?.proposals?.length === 1, JSON.stringify(t2.pending).slice(0, 200));
+      ok("nothing written yet", writes.length === 0);
+    } finally { teardown(); }
+  }
   // purchase value goal; Advantage+ keeps a narrow age range as a suggestion; a failed ad set is explained without Meta codes
   {
     const plan = { campaign: { objective: "SALES", budget_mode: "ABO" }, adsets: [{ audience: { kind: "advantage_plus", names: [] }, goal: "purchase_value", budget_amount: 500, age_min: 25, age_max: 35 }], ads: [] };

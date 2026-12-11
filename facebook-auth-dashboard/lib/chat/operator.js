@@ -142,10 +142,20 @@ async function runProposalNow(p, { token, accountId, email, currency, app }) {
 /** One operator turn; `trace` lists each tool the model called with a short form of its arguments and result (shown in the answer's details, for finding out why it did what it did). */
 // History is shown to the model with these markers; it must never copy them into an answer.
 const unleak = (t) => String(t || "").replace(/\s*…?\(earlier answer, shortened\)/g, "").replace(/\n?\[Notes from that answer[^\]]*\]/g, "").trim();
+// A completion the model claims without any change having been run (it has no way to run one itself) is replaced by the truth.
+const CLAIMS_DONE = /\b(has|have|was|were) (now |just |successfully )*(been )?(created|added|duplicated|paused|resumed|updated|changed|launched|renamed)\b|\bI('ve| have)? (now |just |successfully )*(created|added|launched|paused|changed|duplicated|renamed)\b|\bad set id\s*:/i;
 export async function runOperator(params) {
   const trace = [];
   const out = await runOperatorInner({ ...params, trace });
-  return out ? { ...out, ...(typeof out.text === "string" ? { text: unleak(out.text) } : {}), trace } : out;
+  if (!out) return out;
+  let text = typeof out.text === "string" ? unleak(out.text) : out.text;
+  const proposed = (trace || []).some((t) => /^(propose_|app_write)/.test(t.tool || String(t)));
+  if (typeof text === "string" && !out.executed && !proposed && CLAIMS_DONE.test(text)) text = "I have not made any change, so nothing was created or changed, and I have no new id to share. If something is waiting for your yes, it is listed above; otherwise tell me what you want done.";
+  // A question asked while a change is waiting does not cancel it: the next yes still applies to what was shown.
+  const waitingBefore = params.state?.ask === "confirm" ? (params.state.proposals || (params.state.proposal ? [params.state.proposal] : [])) : [];
+  let pending = out.pending;
+  if (!out.executed && waitingBefore.length && !pending?.proposals?.length && !pending?.proposal && (params.state.carried || 0) < 2) pending = { ...(pending || { intent: "operator" }), ask: "confirm", proposals: waitingBefore, plan: params.state.plan, carried: (params.state.carried || 0) + 1 };
+  return { ...out, text, pending, trace };
 }
 
 /** Several confirmed changes, one after the other (they are independent: one failing does not stop the rest). The result lists each. */
@@ -189,10 +199,10 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   // The change that was shown: a plain yes runs it, a plain no drops it.
   const waiting = state?.proposals?.length ? state.proposals : state?.proposal ? [state.proposal] : [];
   if (waiting.length && state.ask === "confirm") {
-    if (NO.test(message)) return { text: "Cancelled. Nothing was changed.", pending: { intent: "operator" } };
+    if (NO.test(message)) return { text: "Cancelled. Nothing was changed.", pending: { intent: "operator" }, executed: true };
     if (YES.test(message) && message.trim().split(/\s+/).length <= 6) {
       const out = await runProposals(waiting, { token, accountId, email, currency, app: ctx.app });
-      return { text: out.text, pending: { intent: "operator" }, memo: out.memo };
+      return { text: out.text, pending: { intent: "operator" }, memo: out.memo, executed: true };
     }
   }
   const st = { plan: state?.plan || null, steps: [], problems: [], questions: null, list: null, handoff: false };
@@ -287,13 +297,24 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   const msgs = [{ role: "system", content: SYSTEM({ today, currency, plan: st.plan, proposals: waiting }) }, ...recent, { role: "user", content: message }];
   let final = "";
   const startedAt = Date.now();
+  let nudged = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const json = await chat({ messages: msgs, tools: TOOLS, model: CHAT_MODEL.id, maxTokens: 2500, temperature: 0, signal, timeoutMs: 55000 });
     bill?.(json);
     const m = json.choices?.[0]?.message || {};
     let calls = m.tool_calls || [];
     if (!calls.length) { const tc = textCall(textOf(m)); if (tc) calls = [tc]; }
-    if (!calls.length) { final = textOf(m); break; }
+    if (!calls.length) {
+      final = textOf(m);
+      // Ids in an answer must come from a lookup in this turn (or a change waiting for a yes): never from memory. One nudge to look them up, then the answer is withheld.
+      const seenIds = new Set([...knownIds, ...(results.join(" ").match(ID_TOKEN) || [])]);
+      const invented = [...new Set(final.match(ID_TOKEN) || [])].filter((id) => !seenIds.has(id));
+      if (invented.length) {
+        if (!nudged && round < MAX_ROUNDS - 1) { nudged = true; msgs.push({ role: "assistant", content: final }, { role: "user", content: "[system] Your answer states ids that no tool returned in this turn. Do not answer from memory: look the items up now (find_campaigns / find_adsets / find_ads / app_read, e.g. entity_details for an ad set's campaign) and answer using only the ids they return." }); continue; }
+        final = "I can't answer that reliably: I have no looked-up ids to base it on, and I won't state ids from memory. Ask me again and I will check Meta for the exact campaign and ad set ids first.";
+      }
+      break;
+    }
     msgs.push({ role: "assistant", content: m.content || "", tool_calls: calls });
     for (const c of calls) {
       let args = {}; try { args = JSON.parse(c.function?.arguments || "{}"); } catch { args = {}; }
