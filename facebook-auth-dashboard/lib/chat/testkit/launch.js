@@ -182,6 +182,15 @@ export async function runLaunchTests() {
       ok("copies, audience edit and pause were all written", writes.filter((w) => /copies$/.test(w.path)).length === 2 && writes.some((w) => /5550001$/.test(w.path)) && writes.some((w) => /5550003$/.test(w.path) && w.params.status === "PAUSED"), JSON.stringify(writes.map((w) => w.path)));
     } finally { teardown(); }
   }
+  // a model that prepares one change per round still gets all of them in: a message with several asks gets another round after the first proposal
+  {
+    const a1 = { id: "5550001", name: "new users and all users", effective_status: "PAUSED", campaign_id: "7770001", targeting: {} };
+    const { account } = setup([call("propose_duplicate_adset", { adset_id: "5550001", copies: 1 }), call("app_write", { action: "adset_update", params: { adsetId: "5550001", edits: { name: "NU-AU test A" } } }), call("app_write", { action: "adset_update", params: { adsetId: "5550001", edits: { endTime: "2027-02-28" } } }), say("Prepared all three.")], { adsets: [a1] });
+    try {
+      const t = await run(account, "duplicate new users and all users once, rename it to NU-AU test A, and set the end time to 2027-02-28");
+      ok("one call per round still ends with every ask prepared", /Here are the 3 changes/.test(t.text) && t.pending?.proposals?.length === 3, t.text);
+    } finally { teardown(); }
+  }
   // pausing: proposed, shown, run on yes
   {
     const adset = { id: "5550002", name: "Retarget 7d", status: "ACTIVE", effective_status: "ACTIVE", daily_budget: "50000" };

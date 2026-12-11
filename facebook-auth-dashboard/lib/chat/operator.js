@@ -50,7 +50,7 @@ const TOOLS = [
   fn("propose_adset_audience_change", "Prepare a change to the custom audiences of an EXISTING ad set (add, remove, exclude). Use the ad set id from find_adsets. Audience names exactly as in list_audiences. Nothing changes until the person confirms.", {
     adset_id: { type: "string" }, add: { type: "array", items: { type: "string" } }, remove: { type: "array", items: { type: "string" } }, exclude_add: { type: "array", items: { type: "string" } }, exclude_remove: { type: "array", items: { type: "string" } },
   }, ["adset_id"]),
-  fn("propose_duplicate_adset", "Prepare duplicating an EXISTING ad set one or more times inside its own campaign (copies keep targeting, budget, goal and ads, and are created paused). Use for 'duplicate / copy / clone this ad set'. Never use propose_launch_campaign for this: nothing about the campaign needs to be asked. If the same message also asks to add an audience to the copy, pass it in add_audiences (one proposal does both); never drop part of what the person asked for. Use the ad set id from find_adsets.", { adset_id: { type: "string" }, copies: { type: "number", description: "how many copies, 1 to 5" }, add_audiences: { type: "array", items: { type: "string" }, description: "custom audience names (as in list_audiences) to add on every copy, when the person asked for that in the same message" } }, ["adset_id", "copies"]),
+  fn("propose_duplicate_adset", "Prepare duplicating an EXISTING ad set one or more times inside its own campaign (copies keep targeting, budget, goal and ads, and are created paused). Use for 'duplicate / copy / clone this ad set'. Never use propose_launch_campaign for this: nothing about the campaign needs to be asked. If the same message also asks to add an audience to the copy, pass it in add_audiences (one proposal does both); never drop part of what the person asked for. Use the ad set id from find_adsets.", { adset_id: { type: "string" }, copies: { type: "number", description: "how many copies, 1 to 5: 'once' / 'a copy' = 1, 'twice' / 'two more' = 2. Count exactly what the person said." }, add_audiences: { type: "array", items: { type: "string" }, description: "custom audience names (as in list_audiences) to add on every copy, when the person asked for that in the same message" } }, ["adset_id", "copies"]),
   fn("propose_status_change", "Prepare pausing or turning back on one campaign, ad set or ad (ids from find_*). Nothing changes until the person confirms.", { level: { type: "string", enum: ["campaign", "adset", "ad"] }, id: { type: "string" }, status: { type: "string", enum: ["PAUSED", "ACTIVE"] } }, ["level", "id", "status"]),
   fn("propose_budget_change", "Prepare raising or cutting the budget of one campaign or ad set by a percent (at most 50). Nothing changes until the person confirms.", { level: { type: "string", enum: ["campaign", "adset"] }, id: { type: "string" }, pct: { type: "number", description: "positive to raise, negative to cut" } }, ["level", "id", "pct"]),
   fn("app_read", "Look something up with one of the app's own actions listed in the APP ACTIONS catalog (campaign / ad set / ad details, history, pixels, events, creatives, partnership ads, rules...). Pass the action id and its params as an object. Use this for anything about the account's setup that find_* and list_audiences do not cover.", { action: { type: "string", enum: APP_ACTIONS.filter((a) => a.kind === "read").map((a) => a.id) }, params: { type: "object" } }, ["action"]),
@@ -155,6 +155,10 @@ function textCall(text) {
   return { id: `text-${m[1]}`, type: "function", function: { name: m[1], arguments: JSON.stringify(args) } };
 }
 
+/** Does the message hold more than one ask? Only decides whether to give the model another round to prepare the rest; what is prepared is the model's call and the code checks it. */
+const ACTION_WORD = /\b(duplicate|copy|clone|rename|add|remove|exclude|pause|resume|turn on|turn off|activate|raise|increase|cut|decrease|reduce|set|change|switch|launch|create|swap|update|edit)\b/gi;
+export const looksMultiple = (t) => { const s = String(t || ""); return (s.match(ACTION_WORD) || []).length >= 2 || /\b(also|then|as well|these (two|three|four|five|\d+) things|(two|three|four|five|\d+) things)\b|(^|\s)\d[.)]\s/i.test(s); };
+
 const numbersIn = (t) => (String(t).match(/\b\d[\d,.]*\s?[KkMm]\b/g) || []).map((x) => x.replace(/\s/g, "").toLowerCase());
 
 /**
@@ -202,7 +206,7 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
         const p = await proposeEdit({ token, accountId, edit: { adset_id: a.adset_id, add: a.add, remove: a.remove, exclude_add: a.exclude_add, exclude_remove: a.exclude_remove } });
         if (!p.spec) return problem(p.text);
         add({ kind: "adset_audience", spec: p.spec }, p.text.replace(/^Here is the change, not made yet:\n\n/, ""), `Change the audiences of ${p.summary.adset.name}`, { kind: "adset_audience", spec: p.spec });
-        return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
+        return { ok: true, summary: "Prepared. The code will show the person the exact change and ask them to confirm.", prepared_so_far: st.steps.length, next: "If the person asked for more things than are prepared so far, call the tools for the rest NOW, all together. If everything they asked for is prepared, reply with one short sentence." };
       }
       if (name === "propose_duplicate_adset") {
         const aud = await resolveAudienceNames({ token, accountId }, a.add_audiences);
@@ -211,14 +215,14 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
         const c = await computeCopy({ token, accountId, spec });
         if (c.error) return problem(c.error);
         add({ kind: "adset_copy", spec }, describeCopy(c), `Duplicate ${c.adset.name} ${c.copies}x${c.addNames.length ? ` and add ${c.addNames.join(", ")}` : ""}`, { kind: "adset_copy", spec });
-        return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
+        return { ok: true, summary: "Prepared. The code will show the person the exact change and ask them to confirm.", prepared_so_far: st.steps.length, next: "If the person asked for more things than are prepared so far, call the tools for the rest NOW, all together. If everything they asked for is prepared, reply with one short sentence." };
       }
       if (name === "app_read") return await runRead({ actionId: a.action, params: a.params, accountId, app: ctx.app });
       if (name === "app_write") {
         const w = await prepareWrite({ actionId: a.action, params: a.params, token, accountId });
         if (!w.ok) return problem(w.problem);
         add({ kind: "app_action", spec: w.spec }, w.summary, w.title, { kind: "app_action", spec: w.spec });
-        return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
+        return { ok: true, summary: "Prepared. The code will show the person the exact change and ask them to confirm.", prepared_so_far: st.steps.length, next: "If the person asked for more things than are prepared so far, call the tools for the rest NOW, all together. If everything they asked for is prepared, reply with one short sentence." };
       }
       if (name === "propose_status_change" || name === "propose_budget_change") {
         const spec = cleanDo(name === "propose_status_change" ? { kind: a.status === "ACTIVE" ? "resume" : "pause", level: a.level, id: a.id } : { kind: "budget", level: a.level, id: a.id, pct: a.pct });
@@ -227,7 +231,7 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
         if (!pv.ok) return problem(pv.error);
         const full = { ...spec, name: pv.entity.name };
         add({ kind: spec.kind, spec: full }, `**${pv.entity.name}** (${spec.level === "adset" ? "ad set" : spec.level})\n- ${pv.change.text}`, `${spec.kind === "pause" ? "Pause" : spec.kind === "resume" ? "Turn back on" : "Change the budget of"} ${pv.entity.name}`, full);
-        return { ok: true, summary: "The code will show the person the exact change and ask them to confirm." };
+        return { ok: true, summary: "Prepared. The code will show the person the exact change and ask them to confirm.", prepared_so_far: st.steps.length, next: "If the person asked for more things than are prepared so far, call the tools for the rest NOW, all together. If everything they asked for is prepared, reply with one short sentence." };
       }
       return { ok: false, problem: `Unknown tool ${name}` };
     } catch (e) {
@@ -256,7 +260,7 @@ export async function runOperator({ message, history = [], state = null, ctx, cu
     }
     if (st.handoff) return null;
     // Nothing the model could add to these: the proposal, the missing-information questions and a plain list are all written by code, so the second model round is skipped.
-    if (st.steps.length || st.questions) break;
+    if (st.questions || (st.steps.length && !(looksMultiple(message) && round < MAX_ROUNDS - 1))) break;
     if (st.list && calls.every((c) => c.function?.name === "list_audiences")) break;
     if (Date.now() - startedAt > 42000) break;
   }
