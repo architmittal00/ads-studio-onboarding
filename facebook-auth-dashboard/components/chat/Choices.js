@@ -27,7 +27,7 @@ export default function Choices({ groups, onSend }) {
           <div className={styles.choiceTitle}>{g.title}{g.multi ? " · pick one or more" : ""}</div>
           <div className={styles.choiceRow}>
             {g.options.map((o) => (
-              <button key={o.label} type="button" className={`${styles.choice} ${has(g, o) ? styles.choiceOn : ""}`} disabled={!onSend} aria-pressed={has(g, o)} onClick={() => pick(g, o)}>{o.label}</button>
+              <button key={o.send} type="button" className={`${styles.choice} ${has(g, o) ? styles.choiceOn : ""}`} disabled={!onSend} aria-pressed={has(g, o)} onClick={() => pick(g, o)}><span className={styles.choiceName}>{o.label}</span>{o.note && <span className={styles.choiceNote}>{o.note}</span>}</button>
             ))}
           </div>
         </div>

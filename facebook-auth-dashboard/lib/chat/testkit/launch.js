@@ -309,6 +309,7 @@ export async function runLaunchTests() {
       const t = await run(account, `which top performing ${level} should I use?`);
       const g = t.choices?.[0];
       ok(`top ${level}s come back as multi-select options`, g?.multi === true && g.options[0]?.label === expectName && /Pick any/.test(t.text), JSON.stringify(t));
+      ok(`${level} option shows its figures from the data`, /purchases/.test(g?.options[0]?.note || ""), JSON.stringify(g));
       ok(`the looked-up ${level} id is a known id`, !/invented|can't answer/.test(t.text) && expectId.length > 0);
     } finally { teardown(); }
   }
