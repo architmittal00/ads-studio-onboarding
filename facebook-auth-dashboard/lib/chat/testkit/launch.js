@@ -198,13 +198,34 @@ export async function runLaunchTests() {
     const { account } = setup([
       call("app_write", { action: "adset_update", params: { adsetId: "120252508588889999", edits: { name: "NU-AU test A" } } }),
       call("find_adsets", { query: "new users and all users - Copy 1" }),
-      call("app_write", { action: "adset_update", params: { adsetId: "120252508588880426", edits: { name: "NU-AU test A" } } }),
+      call("app_write", { action: "adset_update", target_name: "new users and all users - Copy 1", params: { adsetId: "120252508588880426", edits: { name: "NU-AU test A" } } }),
       say("Prepared."),
     ], { adsets: [a1, a2] });
     try {
       const t = await run(account, "rename the ad set new users and all users - Copy 1 to NU-AU test A");
       const step = t.pending?.proposals?.[0];
       ok("an invented id is refused, the looked-up one is used", step?.spec?.params?.adsetId === "120252508588880426" && /Copy 1 \(120252508588880426\)/.test(t.text) && !/Not prepared/.test(t.text), t.text);
+    } finally { teardown(); }
+  }
+  // the live miss: "Copy 1" and "Copy 2" steps aimed at the ORIGINAL's id. The id is checked against the name the person used and bounced; the model then uses the right rows.
+  {
+    const a1 = { id: "120252508588880425", name: "new users and all users", effective_status: "PAUSED", campaign_id: "7770001", targeting: {} };
+    const a2 = { id: "120252508588880426", name: "new users and all users - Copy 1", effective_status: "PAUSED", campaign_id: "7770001", targeting: {} };
+    const a3 = { id: "120252508588880427", name: "new users and all users - Copy 2", effective_status: "PAUSED", campaign_id: "7770001", targeting: { custom_audiences: [] } };
+    const { account } = setup([
+      call("find_adsets", { query: "new users and all users" }),
+      calls(
+        call("app_write", { action: "adset_update", target_name: "new users and all users - Copy 1", params: { adsetId: "120252508588880425", edits: { name: "NU-AU test A" } } }, "w1"),
+        call("propose_adset_audience_change", { adset_id: "120252508588880425", target_name: "new users and all users - Copy 2", add: ["ATC 25 Sept"] }, "w2"),
+      ),
+      call("app_write", { action: "adset_update", target_name: "new users and all users - Copy 1", params: { adsetId: "120252508588880426", edits: { name: "NU-AU test A" } } }),
+      call("propose_adset_audience_change", { adset_id: "120252508588880427", target_name: "new users and all users - Copy 2", add: ["ATC 25 Sept"] }),
+      say("Prepared both."),
+    ], { adsets: [a1, a2, a3] });
+    try {
+      const t = await run(account, "rename new users and all users - Copy 1 to NU-AU test A, and add ATC 25 Sept to new users and all users - Copy 2");
+      const ids = (t.pending?.proposals || []).map((p) => p.spec?.params?.adsetId || p.spec?.adsetId);
+      ok("each step lands on the ad set whose name the person used, not the original", ids.join() === "120252508588880426,120252508588880427" && !/Not prepared/.test(t.text), `${ids.join()} | ${t.text}`);
     } finally { teardown(); }
   }
   // pausing: proposed, shown, run on yes
