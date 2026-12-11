@@ -66,6 +66,14 @@ export async function runLaunchTests() {
       ok("a figure no tool returned does not stand", !/9\.9M/.test(t.text), t.text);
     } finally { teardown(); }
   }
+  // a provider that writes the tool call as text is still understood
+  {
+    const { account } = setup([say('list_audiences(sort="size_desc", limit=2)')]);
+    try {
+      const t = await run(account, "show the biggest audiences");
+      ok("a tool call written as text is run (sorted, limited)", /LAL 1% Buyers/.test(t.text) && /Website visitors 30d/.test(t.text) && !/Buyers 180d\*\*/.test(t.text), t.text);
+    } finally { teardown(); }
+  }
   // not its job
   {
     const { account } = setup([call("hand_off", {})]);
