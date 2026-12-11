@@ -351,6 +351,15 @@ export async function runLaunchTests() {
       ok("a 'what does X target now' answer needs a lookup in this turn", /one custom audience/.test(t.text) && (t.trace || []).some((x) => x.tool === "find_adsets"), t.text);
     } finally { teardown(); }
   }
+  // duplicate with the name the person chose
+  {
+    const a1 = { id: "120252508588880425", name: "T1", effective_status: "PAUSED", campaign_id: "7770001", targeting: {} };
+    const { account } = setup([call("find_adsets", { query: "T1" }), call("propose_duplicate_adset", { adset_id: "120252508588880425", copies: 1, copy_names: ["QA multi"], target_name: "T1" }), say("ok")], { adsets: [a1] });
+    try {
+      const t = await run(account, "duplicate T1 once and call the copy QA multi");
+      ok("the chosen copy name is used, not 'T1 - Copy 1'", /"QA multi"/.test(t.text) && !/T1 - Copy 1/.test(t.text), t.text);
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);
