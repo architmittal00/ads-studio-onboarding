@@ -337,6 +337,20 @@ export async function runLaunchTests() {
       ok("'let me check' is followed by the check, not left hanging", /Checked/.test(t.text) && (t.trace || []).some((x) => x.tool === "find_campaigns"), JSON.stringify(t));
     } finally { teardown(); }
   }
+  // a proposal typed by the model itself, and a state answer with no lookup, are both sent back to the tools
+  {
+    const a1 = { id: "120252508588880425", name: "T1", effective_status: "PAUSED", campaign_id: "7770001", targeting: { custom_audiences: [{ id: "111" }] } };
+    const { account } = setup([say("Here is the change, not made yet:\n- T1 excludes ATC. Reply **yes** to make it."), call("find_adsets", { query: "T1" }), say("T1 is paused; nothing is waiting.")], { adsets: [a1] });
+    try {
+      const t = await run(account, "now exclude ATC 25 Sept on T1 instead");
+      ok("a self-written 'not made yet' proposal never reaches the person", !/not made yet/i.test(t.text) && (t.trace || []).some((x) => x.tool === "find_adsets"), t.text);
+    } finally { teardown(); }
+    const b = setup([say("T1 targets the Shopify audience and excludes ATC."), call("find_adsets", { query: "T1" }), say("T1 (paused) targets one custom audience.")], { adsets: [a1] });
+    try {
+      const t = await run(b.account, "what audiences does T1 target now?");
+      ok("a 'what does X target now' answer needs a lookup in this turn", /one custom audience/.test(t.text) && (t.trace || []).some((x) => x.tool === "find_adsets"), t.text);
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);

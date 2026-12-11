@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Live battery round 1 (10 threads x ~12 turns, test campaign only) and fixes (2026-12-11)
+Found: (1) model-typed fake "Here is the change, not made yet" proposals and state answers ("T2 is active", "daily budget ₹200", "campaign is active" when it was paused) given with no lookup -> guards: FAKE_PROPOSAL / STATE_Q nudge the model to look up first, fake text is replaced by an honest line; (2) "ad sets in campaign X" found nothing -> find_adsets/find_ads take campaign_id/adset_id, find_campaigns returns real status + CBO budget; (3) after ask_user the options were not in history ("use the first one" failed, the open question was re-asked for 8 turns) -> options saved in the message memo; side-question rule; (4) invented ad set names went stale -> name left to code; (5) bare "yes" with nothing waiting ran a list tool; (6) "set budget to 1,00,000" became a silent +10% card -> exact amounts are refused with a clear message.
+
 ### Operator: no dead-end promises, campaign must be confirmed (2026-12-11)
 An answer that only promises ("let me check, one moment") with no tool call is now pushed (twice at most) to do the lookup. Prompt: an ad set for an existing campaign sets existing_campaign_id first (budget/goal come from Meta, never asked); several or no matching campaigns -> ask_user "Which campaign?".
 
