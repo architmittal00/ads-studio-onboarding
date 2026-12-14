@@ -5,7 +5,7 @@ import { ON_TOPIC } from "../router";
 import { computeEdit } from "../adsetAudience";
 import { routeEntityQuestion } from "../engine/entityRoute";
 import { route as orchRoute } from "../router";
-import { judgeAnswer } from "../verify";
+import { judgeAnswer, insertAddition } from "../verify";
 import { runLookup } from "../lookupTools";
 import { SKILL_IDS as ORCH_IDS } from "../skills";
 import { runOperator } from "../operator";
@@ -533,6 +533,12 @@ export async function runLaunchTests() {
     const a = await judgeAnswer({ question: "q", answer: "a", evidence: "e", complete: failing });
     const b = await judgeAnswer({ question: "q", answer: "a", evidence: "e", complete: broken });
     ok("the verifier fails a bad answer with its reasons and fails open when the judge breaks", !a.pass && a.problems.length === 1 && b.pass, JSON.stringify({ a, b }));
+    const mixed = async () => ({ choices: [{ message: { content: JSON.stringify({ pass: false, problems: [{ kind: "thin", text: "no next step" }, { kind: "wrong", text: "ranked, not split" }] }) } }] });
+    const m = await judgeAnswer({ question: "q", answer: "a", evidence: "e", complete: mixed });
+    ok("the verifier tells a wrong answer (retry) from a thin one (a short addition)", m.problems.filter((p) => p.kind === "wrong").length === 1 && m.problems.filter((p) => p.kind === "thin").length === 1 && a.problems[0].kind === "wrong", JSON.stringify(m));
+    const withBlocks = "# Head\n\nProse.\n\n```actions\n[]\n```\n```followups\n[]\n```";
+    const patched = insertAddition(withBlocks, "Next step: check X.");
+    ok("an addition goes at the end of the prose, before the actions and follow-ups blocks", patched.indexOf("Next step: check X.") > patched.indexOf("Prose.") && patched.indexOf("Next step: check X.") < patched.indexOf("```actions") && insertAddition("Just text.", "More.") === "Just text.\n\nMore.\n", patched);
     const lk = await runLookup("app_read", { action: "entity_details", params: { level: "campaign", id: "120259999999999999" } }, { seen: "", userText: "", accountId: "act_1" });
     ok("a look-up with an id nobody returned is refused", lk && lk.ok === false && /did not come from a lookup/.test(lk.problem || ""), JSON.stringify(lk));
   }

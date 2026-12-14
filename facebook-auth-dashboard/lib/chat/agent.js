@@ -268,5 +268,5 @@ export async function runTurn({ token, accountId, email, threadId, accountFacts 
   }
   const report = failed ? { blocks: [{ type: "markdown", text: answer }], followups: [] } : parseReport(answer, ctx.visuals);
   const memo = [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", ctx.reviewed?.length ? `pages reviewed with screenshots: ${[...new Set(ctx.reviewed)].join(", ")}` : "", ctx.savedFacts?.length ? `saved to the account context: ${ctx.savedFacts.join("; ")}` : ""].filter(Boolean).join(" | ");
-  return { memo, answer, blocks: report.blocks, followups: report.followups, skills: skills.ids, routed, evidence: ctx.seen, timings: { rounds }, stopped, failed, trace, debug: debug.length ? debug : undefined, ms: Date.now() - started, account: meta.name };
+  return { memo, answer, blocks: report.blocks, followups: report.followups, skills: skills.ids, routed, evidence: ctx.seen, visuals: ctx.visuals, timings: { rounds }, stopped, failed, trace, debug: debug.length ? debug : undefined, ms: Date.now() - started, account: meta.name };
 }

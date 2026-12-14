@@ -1,7 +1,8 @@
 import { runTurn } from "./agent";
 import { chat } from "./llm";
 import { route, REFUSAL } from "./router";
-import { judgeAnswer } from "./verify";
+import { addMissing, insertAddition, judgeAnswer } from "./verify";
+import { parseReport } from "./report";
 import { CHAT_MODEL, UNDERSTAND_MODEL } from "./models";
 import { Cancelled } from "./llm";
 
@@ -59,13 +60,27 @@ export async function runOrchestrated(params, hooks = {}) {
     const verdict = await judgeAnswer({ question: message, answer: out.answer, evidence: out.evidence, history: recent, complete: quick(signal) });
     timings.judge_ms = Date.now() - tJudge;
     if (verdict.usage) bill(usage, { usage: verdict.usage });
-    if (!verdict.pass && !shouldStop() && left() > 135000 && usage.costUsd < (params.budgetUsd ?? Infinity) * 0.6) {
+    const wrong = verdict.problems.filter((p) => p.kind === "wrong");
+    const thin = verdict.problems.filter((p) => p.kind === "thin");
+    // A wrong answer is asked for again (the agent, with the reasons). A right but thin one is not: a short addition (the comparison, the next step) is written from the same evidence, a few seconds instead of a second full pass.
+    if (wrong.length && !shouldStop() && left() > 135000 && usage.costUsd < (params.budgetUsd ?? Infinity) * 0.6) {
       onStatus("Improving the answer…");
       timings.retried = true;
-      const retry = await runTurn({ ...params, routed, feedback: verdict.problems.join(" "), deadlineAt: started + 175000, model });
+      const retry = await runTurn({ ...params, routed, feedback: wrong.map((p) => p.text).join(" "), deadlineAt: started + 175000, model });
       if (!retry.failed && retry.answer) return { ...retry, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills, retried: true, problems: verdict.problems } };
     }
-    return { ...out, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills, verified: verdict.pass } };
+    if (!wrong.length && thin.length && !shouldStop() && left() > 20000) {
+      const tAdd = Date.now();
+      const add = await addMissing({ question: message, answer: out.answer, evidence: out.evidence, problems: thin, complete: quick(signal) });
+      timings.add_ms = Date.now() - tAdd;
+      if (add.usage) bill(usage, { usage: add.usage });
+      if (add.text) {
+        const patched = insertAddition(out.answer, add.text);
+        const report = parseReport(patched, out.visuals || []);
+        return { ...out, answer: patched, blocks: report.blocks, followups: report.followups?.length ? report.followups : out.followups, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills, added: true, problems: verdict.problems } };
+      }
+    }
+    return { ...out, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills, verified: verdict.pass, problems: verdict.problems } };
   }
   return { ...out, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills } };
 }
