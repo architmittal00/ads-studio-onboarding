@@ -248,6 +248,9 @@ export function accountScalarFrame(question, today, lastFrame = null) {
   // "How did the account do yesterday?": the headline numbers for that day, not an account review
   if (/^\s*(?:how (?:did|is|was|are|has|have)|how's)\s+(?:the |my |our )?(?:account|ads|business|performance|campaigns)\b[^.?!]*\b(?:do|doing|done|perform\w*|go|going|gone|look\w*|fare|fared)\b/i.test(q) && (periodFromText(q, today) || datesFromText(q, today))) {
     const dates = datesFromText(q, today);
+    // "How is my account doing over the last 7 days?" asks for a read of the whole account, not two numbers: more than a day or two goes to the account review (spend, revenue, purchases, cost per purchase, funnel, what moved).
+    const days = dates ? Math.round((Date.parse(dates.until) - Date.parse(dates.since)) / 86400000) + 1 : periodFromText(q, today);
+    if (Number(days) >= 3) return null;
     return { metrics: ["roas", "spend"], since: dates?.since || null, until: dates?.until || null, last_n_days: dates ? null : periodFromText(q, today) };
   }
   // "how does that compare to the account?": the item the conversation is on, set against the account (the entity numbers skill), not the account's own number
