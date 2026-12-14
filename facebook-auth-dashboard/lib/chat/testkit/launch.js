@@ -7,6 +7,7 @@ import { computeEdit } from "../adsetAudience";
 import { routeEntityQuestion } from "../engine/entityRoute";
 import { route as orchRoute } from "../router";
 import { judgeAnswer, insertAddition } from "../verify";
+import { rankOverlaps } from "../tools";
 import { runLookup } from "../lookupTools";
 import { SKILL_IDS as ORCH_IDS } from "../skills";
 import { runOperator } from "../operator";
@@ -557,6 +558,15 @@ export async function runLaunchTests() {
       const r = await llmChat({ messages: [{ role: "user", content: "x" }] });
       ok("a provider error is retried once on the backup model", r?.choices?.[0]?.message?.content === "hello" && seen[0] === MAIN_MODEL.id && seen[1] === BACKUP_MODEL.id && seen.length === 2, JSON.stringify(seen));
     } finally { globalThis.fetch = real; }
+  }
+  // audience overlap is MEASURED (reach together vs separately), never inferred from "both are broad"
+  {
+    const singles = { A: { name: "Alpha", reach: 1000000 }, B: { name: "Beta", reach: 800000 }, C: { name: "Gamma", reach: 500000 } };
+    const unions = [{ a: "A", b: "B", reach: 1500000 }, { a: "A", b: "C", reach: 1480000 }, { a: "B", b: "C", reach: 1300000 }];
+    const r = rankOverlaps(singles, unions);
+    const byPair = Object.fromEntries(r.map((p) => [p.a_id + p.b_id, p]));
+    ok("overlap = reach A + reach B - reach together", byPair.AB.overlap_reach === 300000 && byPair.AB.overlap_pct_of_smaller === 37.5 && byPair.AC.overlap_reach === 20000 && byPair.BC.overlap_reach === 0, JSON.stringify(byPair));
+    ok("the pair that shares most of the smaller reach comes first", r[0].a_id + r[0].b_id === "AB", JSON.stringify(r.map((p) => p.a_id + p.b_id)));
   }
   // no cancels
   {

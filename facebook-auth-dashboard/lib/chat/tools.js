@@ -27,6 +27,23 @@ const MAX_TOOL_CHARS = 9000;
 const round = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 100) / 100 : v ?? null);
 const roundObj = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, round(v)]));
 
+
+/**
+ * Audience overlap between campaigns, measured: the unique reach of two campaigns TOGETHER (one Insights query filtered to both, which Meta de-duplicates) against their reach one by one.
+ * overlap = reachA + reachB - reach(A and B). -> pairs, biggest overlap share first.
+ */
+export function rankOverlaps(singles, unions) {
+  const out = [];
+  for (const u of unions) {
+    const a = singles[u.a]; const b = singles[u.b];
+    if (!a || !b || !(u.reach > 0)) continue;
+    const overlap = Math.max(0, a.reach + b.reach - u.reach);
+    const smaller = Math.min(a.reach, b.reach);
+    out.push({ a: a.name, b: b.name, a_id: u.a, b_id: u.b, reach_a: a.reach, reach_b: b.reach, reach_together: u.reach, overlap_reach: overlap, overlap_pct_of_smaller: smaller > 0 ? Math.round((overlap / smaller) * 1000) / 10 : null, overlap_pct_of_a: a.reach > 0 ? Math.round((overlap / a.reach) * 1000) / 10 : null, overlap_pct_of_b: b.reach > 0 ? Math.round((overlap / b.reach) * 1000) / 10 : null });
+  }
+  return out.sort((x, y) => (y.overlap_pct_of_smaller || 0) - (x.overlap_pct_of_smaller || 0));
+}
+
 /** Today in the ad account's own time zone (Meta's "yesterday" is the account's), as YYYY-MM-DD. */
 export function todayIn(timeZone) {
   try { return new Intl.DateTimeFormat("en-CA", { timeZone: timeZone || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()); }
@@ -429,6 +446,14 @@ export const TOOL_DEFS = [
       name: "get_audience_split",
       description: "Splits the account's spend, revenue, purchases and ROAS between RETARGETING (ad sets aimed at the brand's own people: website visitors, engagers, customer lists, or named retargeting / RT) and PROSPECTING (lookalikes, interests, broad / Advantage+ with no custom audience), classified per ad set from its real targeting, with each side's share of revenue and of spend and its top ad sets. Use it for 'how much revenue comes from retargeting vs prospecting', 'cold vs warm', 'new vs existing customers', 'how much do I spend on retargeting'.",
       parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 7." } } },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_campaign_overlap",
+      description: "MEASURED audience overlap between campaigns: for the biggest campaigns (or the ones you name), the unique reach of each pair together against their reach separately, so overlap = reach A + reach B - reach together. Returns the pairs ranked by overlap share of the smaller campaign's reach. Use it for 'which campaigns overlap most', 'are these two campaigns competing for the same people', 'how much do A and B overlap'. Meta has no overlap report in the API: this is the way to measure it, so never answer an overlap question from targeting alone.",
+      parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 30." }, campaign_ids: { type: "array", items: { type: "string" }, description: "2 to 5 campaign ids from find_campaigns. Omit to use the 5 biggest spenders." } } },
     },
   },
   {
@@ -1017,6 +1042,37 @@ async function runToolInner(name, args, ctx) {
     const tracedAds = allPages.reduce((t, g) => t + g.ads, 0);
     const otherPages = allPages.length - pages.length;
     return { period, order_by: orderBy, pages, coverage: { ads_read: rows.length, ads_read_is_capped_at: rows.length >= 200 ? 200 : null, ads_on_the_pages_shown: shownAds, ads_on_other_pages_not_shown: tracedAds - shownAds, other_pages_not_shown: otherPages, catalog_ads_without_a_single_page: catalogAds, ads_whose_page_could_not_be_resolved: unresolvedAds, spend_traced_to_a_page_pct: totalSpend > 0 ? Math.round((tracedSpend / totalSpend) * 100) : null }, visuals: takeListed(ctx), visual_ids: [barId, id] };
+  }
+  if (name === "get_campaign_overlap") {
+    const period = periodOf({ last_n_days: a.last_n_days || 30 }, ctx.today, "a");
+    const t0 = Date.now();
+    let picks = (Array.isArray(a.campaign_ids) ? a.campaign_ids : []).map(String).filter((x) => /^\d{8,}$/.test(x)).slice(0, 5);
+    const names = new Map();
+    if (picks.length < 2) {
+      const rows = await insightRows(ctx, "campaign", period, { keys: ["spend", "reach"], topBySpend: 12 });
+      const ranked = rows.map((raw) => ({ id: String(raw.campaign_id), name: raw.campaign_name || "?", spend: Number(raw.spend) || 0 })).sort((x, y) => y.spend - x.spend).slice(0, 5);
+      picks = ranked.map((r) => r.id); for (const r of ranked) names.set(r.id, r.name);
+    } else {
+      const got = await graphGet("", ctx.token, { ids: picks.join(","), fields: "name" }).catch(() => ({}));
+      for (const id of picks) names.set(id, got?.[id]?.name || id);
+    }
+    if (picks.length < 2) return { period, note: "Fewer than two campaigns delivered in this window, so there is nothing to compare." };
+    const reachOf = async (ids) => {
+      const r = await graphGet(`/${ctx.accountId}/insights`, ctx.token, { fields: "reach,spend", time_range: { since: period.since, until: period.until }, filtering: [{ field: "campaign.id", operator: "IN", value: ids }] });
+      return { reach: Number(r?.data?.[0]?.reach) || 0, spend: Number(r?.data?.[0]?.spend) || 0 };
+    };
+    const singles = {};
+    for (let i = 0; i < picks.length; i += 5) await Promise.all(picks.slice(i, i + 5).map(async (id) => { try { const r = await reachOf([id]); singles[id] = { name: names.get(id) || id, reach: r.reach, spend: r.spend }; } catch { /* left out */ } }));
+    const ids = picks.filter((id) => singles[id]?.reach > 0);
+    const pairs = []; for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) pairs.push([ids[i], ids[j]]);
+    const unions = []; let skipped = 0;
+    for (let i = 0; i < pairs.length; i += 5) {
+      if (Date.now() - t0 > 22000) { skipped += pairs.length - i; break; }
+      await Promise.all(pairs.slice(i, i + 5).map(async ([x, y]) => { try { const r = await reachOf([x, y]); unions.push({ a: x, b: y, reach: r.reach }); } catch { skipped += 1; } }));
+    }
+    const ranked = rankOverlaps(singles, unions);
+    const id = ranked.length ? addVisual(ctx, barList(`Audience overlap between campaign pairs (share of the smaller one's reach), ${period.since} to ${period.until}`, ranked.slice(0, 8).map((p) => ({ label: `${p.a} + ${p.b}`.slice(0, 90), value: p.overlap_pct_of_smaller || 0, text: `${p.overlap_pct_of_smaller}%` })), { unit: "%", note: "Measured: reach together vs reach separately" }), "Measured overlap between campaign pairs") : null;
+    return { period, campaigns: ids.map((x) => ({ id: x, name: singles[x].name, reach: singles[x].reach, spend: round(singles[x].spend) })), pairs: ranked.slice(0, 10), coverage: { campaigns_compared: ids.length, pairs_measured: unions.length, pairs_skipped_for_time: skipped }, note: "Overlap is measured from unique reach over the whole period (the same people counted once), not inferred from targeting. A high share on a pair means the two campaigns are reaching many of the same people.", visuals: [], visual_ids: id ? [id] : [] };
   }
   if (name === "get_format_breakdown") {
     const period = periodOf({ last_n_days: a.last_n_days || 14 }, ctx.today, "a");
