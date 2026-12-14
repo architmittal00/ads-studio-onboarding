@@ -88,6 +88,7 @@ Rules:
 - One message can ask for several things (duplicate + rename + add audience + pause another ad set): prepare every part in the same round, put chosen names in copy_names, and for any part that needs no change (already paused, already has the audience) say so in your reply. Never drop a part silently.
 - If the person says the new ad set(s) go into an existing campaign ("the campaign launched/created today", "this campaign", a name), set plan.campaign.existing_campaign_id BEFORE anything else: the campaign's goal and budget (ABO/CBO) come from Meta, so never ask for a budget, ABO/CBO or goal for it. Find it with recent_campaigns / find_campaigns. If more than one campaign fits, or none is named at all, call ask_user (title "Which campaign?", options from the lookup, label = name + created date + status) and wait: never pick one silently. When exactly one fits, the proposal names it and nothing is made until they confirm.
 - Never reply with a promise ("let me check", "one moment"): do the lookup in the same turn, then answer.
+- When asked to LIST campaigns, ad sets or ads, list every row the lookup returned (the lookup gives total_matches: if it shows fewer than that, say "showing N of M"). Give each its status and, when the lookup has them, its spend and ROAS for the last 7 days and its budget, in a short table, then one line on what stands out (the biggest spender, one with no spend although it is active, one paused that was recently running) and the next step. A list of bare names and ids is a failed answer.
 - An answer must be useful, not only correct. After a lookup, say what it means for the person in one or two lines, from the tool results only: is it healthy or a problem (a pixel that has not fired for days, an audience too small to deliver, a paused ad set that was meant to run, a spend cap close to its limit), how it compares, and the one next step you can do for them or what they should check. A list or a figure with no reading of it is a failed answer.
 - A question about what YOUR earlier message showed ("the first change in the history you showed", "how many did you list") is answered from that earlier message, quoted exactly, without a lookup. Count the rows you actually listed. If the earlier message is not in the conversation above, say so.
 - What an ad says (primary text, headline, description, link) is read with app_read ad_creative in THIS turn. Never take it from an earlier proposal: a change that was only proposed, rejected or superseded is NOT in the ad. If the lookup does not show the field, say you cannot read it. Ids for app_read always come from find_* / earlier lookups, never typed from memory. The ad's name is the exact name the lookup returned: never add a number or "Ad 1" to it.
@@ -160,9 +161,19 @@ async function findLevelTool(ctx, level, a) {
     return rows.length ? { ads: rows } : { ads: [], note: "No ads there." };
   }
   const r = await resolveEntity({ ...ctx, maxAgeMs: 60000 }, String(a.query || ""), level).catch(() => null);
-  let rows = (r?.candidates || []).slice(0, 10).map((c) => ({ id: c.id, name: c.name, status: STATUS_WORDS(c.status) }));
-  if (level === "campaign") rows = await Promise.all(rows.map(async (c) => { try { const d = await graphGet(`/${c.id}`, ctx.token, { fields: "effective_status,objective,daily_budget,lifetime_budget" }); return { ...c, status: STATUS_WORDS(d.effective_status), objective: d.objective, ...(d.daily_budget ? { campaign_daily_budget: Number(d.daily_budget) / 100 } : {}), ...(d.lifetime_budget ? { campaign_lifetime_budget: Number(d.lifetime_budget) / 100 } : {}), budget_on: d.daily_budget || d.lifetime_budget ? "campaign (CBO)" : "ad sets (ABO)" }; } catch { return c; } }));
-  return rows.length ? { match: r?.status, [level === "ad" ? "ads" : "campaigns"]: rows } : { note: "Nothing matched those words." };
+  const all = r?.candidates || [];
+  let rows = all.slice(0, 40).map((c) => ({ id: c.id, name: c.name, status: STATUS_WORDS(c.status) }));
+  if (level === "campaign") {
+    // budget / objective for the first rows, and one report for the last 7 days of every campaign (spend, ROAS), so a list is never only names and ids
+    let perf = new Map();
+    try {
+      const rep = await graphGet(`/${ctx.accountId}/insights`, ctx.token, { level: "campaign", fields: "campaign_id,spend,purchase_roas", date_preset: "last_7d", limit: 500 });
+      perf = new Map((rep?.data || []).map((x) => [String(x.campaign_id), { spend_7d: Math.round(Number(x.spend) || 0), roas_7d: x.purchase_roas?.[0]?.value ? Math.round(Number(x.purchase_roas[0].value) * 100) / 100 : null }]));
+    } catch { /* the list still stands without numbers */ }
+    rows = await Promise.all(rows.map(async (c, i) => { const p7 = perf.get(String(c.id)) || (perf.size ? { spend_7d: 0, roas_7d: null } : {}); if (i >= 15) return { ...c, ...p7 }; try { const d = await graphGet(`/${c.id}`, ctx.token, { fields: "effective_status,objective,daily_budget,lifetime_budget" }); return { ...c, ...p7, status: STATUS_WORDS(d.effective_status), objective: d.objective, ...(d.daily_budget ? { campaign_daily_budget: Number(d.daily_budget) / 100 } : {}), ...(d.lifetime_budget ? { campaign_lifetime_budget: Number(d.lifetime_budget) / 100 } : {}), budget_on: d.daily_budget || d.lifetime_budget ? "campaign (CBO)" : "ad sets (ABO)" }; } catch { return { ...c, ...p7 }; } }));
+  }
+  const note = all.length > rows.length ? `Showing ${rows.length} of ${all.length} matches: say so and never present the shown rows as all of them.` : undefined;
+  return rows.length ? { match: r?.status, total_matches: all.length, ...(note ? { note } : {}), [level === "ad" ? "ads" : "campaigns"]: rows } : { note: "Nothing matched those words." };
 }
 
 /** Runs a confirmed proposal. Used for a typed yes here and by the card's Confirm (pages/api/chat/act.js) for the kinds it shares. */

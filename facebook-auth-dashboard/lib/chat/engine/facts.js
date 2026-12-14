@@ -166,6 +166,7 @@ export function factsForSplit(r, currency) {
     c.add(`${label}: purchases`, fmt("num", g.purchases));
     c.add(`${label}: ROAS`, g.roas ? fmt("x", g.roas) : null);
     c.add(`${label}: cost per purchase`, g.cost_per_purchase ? fmt("money", g.cost_per_purchase, currency) : null);
+    (g.campaigns || []).forEach((cm, i) => { c.add(`${label} campaign #${i + 1}`, cm.name); c.add(`${label} campaign #${i + 1}: ad sets in it that count as ${label}`, fmt("num", cm.ad_sets)); c.add(`${label} campaign #${i + 1}: spend`, fmt("money", cm.spend, currency)); c.add(`${label} campaign #${i + 1}: revenue`, fmt("money", cm.revenue, currency)); c.add(`${label} campaign #${i + 1}: ROAS`, cm.roas ? fmt("x", cm.roas) : null); });
     (g.top_ad_sets || []).forEach((a, i) => { c.add(`${label} #${i + 1} ad set`, a.name); c.add(`${label} #${i + 1}: campaign`, a.campaign); c.add(`${label} #${i + 1}: revenue`, fmt("money", a.revenue, currency)); c.add(`${label} #${i + 1}: ROAS`, a.roas ? fmt("x", a.roas) : null); if (a.why) c.add(`${label} #${i + 1}: why it counts as ${label}`, a.why); });
   }
   c.add("ad sets read", fmt("num", r.coverage?.ad_sets_read));
