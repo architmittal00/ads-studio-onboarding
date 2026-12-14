@@ -1,5 +1,6 @@
 import { testHooks as graphHooks } from "../../facebookGraph";
-import { testHooks as llmHooks } from "../llm";
+import { testHooks as llmHooks, chat as llmChat } from "../llm";
+import { CHAT_MODEL as MAIN_MODEL, FALLBACK_MODEL as BACKUP_MODEL } from "../models";
 import { audienceMention, launchFromText, recallMention, setupMention } from "../launchChat";
 import { ON_TOPIC } from "../router";
 import { computeEdit } from "../adsetAudience";
@@ -547,6 +548,15 @@ export async function runLaunchTests() {
     ok("an addition goes at the end of the prose, before the actions and follow-ups blocks", patched.indexOf("Next step: check X.") > patched.indexOf("Prose.") && patched.indexOf("Next step: check X.") < patched.indexOf("```actions") && insertAddition("Just text.", "More.") === "Just text.\n\nMore.\n", patched);
     const lk = await runLookup("app_read", { action: "entity_details", params: { level: "campaign", id: "120259999999999999" } }, { seen: "", userText: "", accountId: "act_1" });
     ok("a look-up with an id nobody returned is refused", lk && lk.ok === false && /did not come from a lookup/.test(lk.problem || ""), JSON.stringify(lk));
+  }
+  // found live: one conversation made the model provider answer "Provider returned error" every time; the same call is now made once on the backup model instead of ending in an error screen
+  {
+    const real = globalThis.fetch; const seen = [];
+    globalThis.fetch = async (url, init) => { const body = JSON.parse(init.body); seen.push(body.model); return seen.length === 1 ? { ok: false, status: 200, text: async () => JSON.stringify({ error: { message: "Provider returned error" } }) } : { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: "hello" } }], usage: {} }) }; };
+    try {
+      const r = await llmChat({ messages: [{ role: "user", content: "x" }] });
+      ok("a provider error is retried once on the backup model", r?.choices?.[0]?.message?.content === "hello" && seen[0] === MAIN_MODEL.id && seen[1] === BACKUP_MODEL.id && seen.length === 2, JSON.stringify(seen));
+    } finally { globalThis.fetch = real; }
   }
   // no cancels
   {

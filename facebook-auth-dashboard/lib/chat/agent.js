@@ -89,7 +89,19 @@ const statusFor = (name, a = {}) => {
 
 export { Cancelled };
 
+const PROVIDER_FAILURE = /provider returned error|overloaded|temporarily|timed? ?out|upstream|no endpoints|capacity|rate limit/i;
 export async function complete(messages, withTools, model = CHAT_MODEL.id, maxTokens = 7000, signal) {
+  try {
+    return await completeOnce(messages, withTools, model, maxTokens, signal);
+  } catch (e) {
+    // a provider error (it can be deterministic for one conversation) is retried once on the backup model instead of ending the answer
+    if (e instanceof Cancelled || signal?.aborted || model === FALLBACK_MODEL.id || !PROVIDER_FAILURE.test(String(e?.message || e))) throw e;
+    console.error("agent provider failed, retrying on the backup model:", model, String(e?.message || e).slice(0, 120));
+    return completeOnce(messages.map(({ reasoning_details, ...m }) => m), withTools, FALLBACK_MODEL.id, maxTokens, signal);
+  }
+}
+
+async function completeOnce(messages, withTools, model = CHAT_MODEL.id, maxTokens = 7000, signal) {
   let res;
   let text;
   // Hidden reasoning made a single tool round take 40 s on a long conversation: it is switched off (CHAT_REASONING=on turns it back on), and a provider that rejects the setting is asked again without it. A final write (no tools) is sent to the fastest provider.
