@@ -13,6 +13,7 @@ import { addMessage, chatConfigured, ensureThread, finishRun, clientMeta, getAll
 // progress is saved (chat_runs) so a reload can pick it up, and POST /api/chat/stop cancels it. The owner is the session's Google email; the spend allowance (see lib/chat/models.js) is checked before the model is called
 // and every cent actually spent is written to the ledger, even when the turn fails half way.
 export default async function handler(req, res) {
+  const tHandler = Date.now();
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
   const session = await getServerSession(req, res, authOptions);
   const email = session?.googleEmail ? String(session.googleEmail).toLowerCase() : null;
@@ -63,6 +64,7 @@ export default async function handler(req, res) {
     const [recent, accountFacts] = await Promise.all([threadId ? recentTurns(thread.id) : { turns: [], pending: null }, listFacts(thread.accountId, email)]);
     const history = recent.turns;
     const userSaved = addMessage(thread.id, "user", text); // saved while the answer is being worked out
+    const setupMs = Date.now() - tHandler;
     const out = await runChatTurn({
       token: session.accessToken,
       app: appSession(req),
@@ -94,7 +96,7 @@ export default async function handler(req, res) {
       },
     });
     const usedModel = out.stopped === "backup-model" ? FALLBACK_MODEL.id : CHAT_MODEL.id;
-    const meta = { trace: out.trace, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, ms: out.ms, model: usedModel, stopped: out.stopped || undefined, failed: out.failed || undefined, debug: out.debug, blocks: out.blocks, followups: out.followups, skills: out.skills, refused: out.refused || undefined, memo: out.memo || undefined, intent: out.intent, pending: out.pending || undefined, entities: out.entities || undefined, frame: out.frame || undefined, provenance: out.provenance || undefined, memory: out.memory || undefined, checks: out.checks, timings: out.timings };
+    const meta = { trace: out.trace, costUsd: Math.round(usage.costUsd * 1e6) / 1e6, tokens: usage.promptTokens + usage.completionTokens, ms: out.ms, model: usedModel, stopped: out.stopped || undefined, failed: out.failed || undefined, debug: out.debug, blocks: out.blocks, followups: out.followups, skills: out.skills, refused: out.refused || undefined, memo: out.memo || undefined, intent: out.intent, pending: out.pending || undefined, entities: out.entities || undefined, frame: out.frame || undefined, provenance: out.provenance || undefined, memory: out.memory || undefined, checks: out.checks, timings: out.timings ? { ...out.timings, setup_ms: setupMs, handler_ms: Date.now() - tHandler } : undefined };
     // The answer is sent as soon as it is saved. The bookkeeping (the trace, the spend, the new allowance) follows: it is a few database round trips the person should not wait for.
     // the run is closed BEFORE the answer is sent: a follow-up typed right away must not find the conversation "still working"
     const [saved] = await Promise.all([addMessage(thread.id, "assistant", out.answer, meta), userSaved.catch(() => null), finishRun(run.id, "done").then(() => { runClosed = true; }).catch(() => null)]);

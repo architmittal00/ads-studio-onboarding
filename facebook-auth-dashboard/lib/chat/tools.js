@@ -1119,8 +1119,14 @@ export function forModel(result) {
   return text.length > MAX_TOOL_CHARS ? `${text.slice(0, MAX_TOOL_CHARS)}…[truncated: ${text.length - MAX_TOOL_CHARS} more characters; ask for fewer rows]` : text;
 }
 
+// Name, currency and time zone of an ad account do not change from one question to the next: read once per warm server instance for ten minutes (it was a Meta call at the start of every turn, twice in some flows).
+const metaCache = new Map();
 export async function accountMeta(accountId, token) {
+  const hit = metaCache.get(accountId);
+  if (hit && Date.now() - hit.at < 600000) return hit.value;
   const m = await graphGet(`/${accountId}`, token, { fields: "name,currency,timezone_name" });
-  return { name: m.name, currency: m.currency, timezone: m.timezone_name };
+  const value = { name: m.name, currency: m.currency, timezone: m.timezone_name };
+  metaCache.set(accountId, { at: Date.now(), value });
+  return value;
 }
 export { getMetric };
