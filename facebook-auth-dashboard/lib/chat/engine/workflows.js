@@ -280,7 +280,7 @@ async function audienceSplit(run, { emit }) {
     if (r.coverage?.ad_sets_read_is_capped_at) run.gaps.push(`Only the ${r.coverage.ad_sets_read_is_capped_at} biggest-spending ad sets were read, so the split is of those.`);
     if ((r.coverage?.classified_by?.no_signal_counted_as_prospecting || 0) > 0) run.notes.push(`${r.coverage.classified_by.no_signal_counted_as_prospecting} ad sets have no audience signal (broad / Advantage+) and are counted as prospecting; Meta may still show them to existing customers, so say the retargeting share is a floor.`);
   }
-  run.notes.push("The question is how revenue splits between RETARGETING and PROSPECTING. Answer with both shares of revenue (and of spend), each side's ROAS and cost per purchase, the top ad sets on each side, and how the ad sets were classified. Do not rank campaigns. Do not recommend more retargeting budget on ROAS alone: retargeting is capped by audience size; check frequency and audience size, and say prospecting feeds it.");
+  run.notes.push("The question is how revenue splits between RETARGETING and PROSPECTING. Answer with both shares of revenue (and of spend), each side's ROAS and cost per purchase, the top ad sets on each side, and how the ad sets were classified. If the person asked to LIST the retargeting (or prospecting) campaigns or ad sets, list every campaign and ad set of that side the facts give, each with its spend, revenue and ROAS, and say which campaign each ad set sits in; the same classification as the split, never a name search. Do not rank campaigns. Do not recommend more retargeting budget on ROAS alone: retargeting is capped by audience size; check frequency and audience size, and say prospecting feeds it.");
   emit(2);
 }
 async function formatBreakdown(run, { emit }) {
@@ -353,6 +353,7 @@ async function entityMetrics(run, { emit }) {
   emit(0); emit(1);
   run.computed.entity = { level: e.level, id: e.id, name: e.name };
   if (r) { run.computed.entity_numbers = { period: r.period, previous_period: r.previous_period, metrics: r.metrics }; run.facts = factsForEntity(r, e.name, run.ctx.currency); }
+  if (e.status) run.notes.push(`In Meta this ${{ campaign: "campaign", adset: "ad set", ad: "ad" }[e.level]} is ${e.status} right now. If it shows no spend in the period, say so plainly together with that status: an ACTIVE item with no spend is a delivery problem to check (budget, schedule, audience, review status), never assume it is paused.`);
   run.notes.push(`The question is about ONE ${{ campaign: "campaign", adset: "ad set", ad: "ad" }[e.level]}: ${e.name}. Say its asked numbers for the period and how they moved against the period before${s.compareAccount ? ", and say how they compare with the whole account (use the account figures in the facts)" : ""}. Never use account numbers as this item's.`);
   emit(2);
 }

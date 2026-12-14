@@ -1,5 +1,6 @@
 import { resolveEntity, pickCandidate } from "../catalog";
 import { runTool } from "../tools";
+import { graphGet } from "../../facebookGraph";
 import { DECIDE_Q, PAUSE_Q, claimsFromText, datesFromText, mentionsFromText, metricsAsked, periodFromText, rankFrameFromText } from "./guards";
 import { canonicalMetric } from "../metrics";
 import { entityMetricsFrame, resolveReference } from "./memory";
@@ -51,6 +52,19 @@ export async function routeEntityQuestion({ message, u, ctx, pending, today, mem
         const text = `${bits.join("; ")}.`;
         return { reply: { text, intent: "entity_followup", focus: { level: e.level, id: e.id, name: it.name }, parents: undefined, memo: `answered a fact about ${it.name} from the account list` } };
       }
+    }
+  }
+
+  // 0000. a Meta id typed or pasted with the question ("SR1201_... (ID: 120251897443830425) - Sales objective"): that exact item, found by its id at any level, never by guessing from its name
+  const idm = !picking && String(message).match(/\b(\d{12,19})\b/);
+  if (idm && (metricsAsked(message).length || /\b(performance|numbers|stats|how is|how are|how did|how's|doing|results?|delivering|spend|spent)\b/i.test(message)) && !/\b(raise|increase|cut|reduce|decrease|lower|change|set|pause|activate|delete|rename|duplicate|copy)\b/i.test(message)) {
+    const item = await entityById(ctx, idm[1]).catch(() => null);
+    if (item?.error) return { reply: { text: item.error, intent: "entity_metrics" } };
+    if (item) {
+      const dates = datesFromText(message, today); const days = periodFromText(message, today);
+      const asked = metricsAsked(message).map(canonicalMetric);
+      const e = { level: item.level, id: item.id, name: item.name, status: item.status };
+      return { apply: { intent: "entity_metrics", slots: { entity: e, metrics: asked.length ? asked : null, compareAccount: false, ...(dates ? { since: dates.since, until: dates.until } : carried.since ? { since: carried.since, until: carried.until } : { last_n_days: days || carried.last_n_days || null }) }, qframe: { task: "metrics", status: "found", mention: item.name } } };
     }
   }
 
@@ -128,4 +142,13 @@ export async function routeEntityQuestion({ message, u, ctx, pending, today, mem
   if (kind === "decision") return { apply: { intent: "entity_decision", slots: { ...u.slots, entity: e, claims: claimsFromText(asked), last_n_days: words || carried.last_n_days || 14, period_defaulted: !words && !carried.last_n_days }, qframe: { task: "decide", status: "found", mention } } };
   const f = mf || {};
   return { apply: { intent: "entity_metrics", slots: { entity: e, metrics: f.metrics || null, compareAccount: !!f.compareAccount, ...(f.since ? { since: f.since, until: f.until } : carried.since ? { since: carried.since, until: carried.until } : { last_n_days: f.last_n_days || carried.last_n_days || null }) }, qframe: { task: "metrics", status: "found", mention } } };
+}
+
+/** A campaign, ad set or ad by its Meta id: { level, id, name, status } | { error } | null. */
+async function entityById(ctx, id) {
+  const o = await graphGet(`/${id}`, ctx.token, { fields: "name,account_id,effective_status,objective,optimization_goal,campaign_id,adset_id" });
+  if (!o?.name) return null;
+  if (String(o.account_id || "").replace(/^act_/, "") !== String(ctx.accountId || "").replace(/^act_/, "")) return { error: `${o.name} (${id}) is not in the ad account of this conversation, so I will not read it here.` };
+  const level = o.adset_id ? "ad" : o.campaign_id || o.optimization_goal ? "adset" : "campaign";
+  return { level, id: String(id), name: o.name, status: String(o.effective_status || "").toLowerCase().replace(/_/g, " ") };
 }

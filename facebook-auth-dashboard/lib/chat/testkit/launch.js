@@ -3,6 +3,7 @@ import { testHooks as llmHooks } from "../llm";
 import { audienceMention, launchFromText, recallMention, setupMention } from "../launchChat";
 import { ON_TOPIC } from "../router";
 import { computeEdit } from "../adsetAudience";
+import { routeEntityQuestion } from "../engine/entityRoute";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName, reviewPlan, executePlan } from "../launchPlan";
 import { buildRequest, appAction, prepareWrite, runRead } from "../appActions";
@@ -489,6 +490,18 @@ export async function runLaunchTests() {
   ok("interest, location and language searches are on topic", ["search interests for yoga", "search locations for Jaipur", "search languages for Hindi"].every((q) => ON_TOPIC.test(q)));
   ok("questions about the earlier answer go to the operator, numbers questions do not", recallMention("what was the first change in the campaign history you showed?") && recallMention("how many changes did you list?") && !recallMention("which of the ads you listed had the best ROAS?"));
   ok("balance, spend cap, interest search and preview are setup questions", ["is this account low on balance or near its spend cap?", "search interests for yoga", "show me a preview of that ad", "what changed in this account in the last 24 hours?"].every((q) => setupMention(q)));
+  // found live (battery 5): a campaign pasted with its name and "(ID: ...)" was not recognised (the name has spaces and brackets), so the question became a ranking of "top spenders" and the chat called an ACTIVE campaign paused / zero spend
+  {
+    const camp = { id: "120251897443830425", name: "SR1201_ConversionLiftStudy_Cell 2 (MCP)_31oct", effective_status: "ACTIVE", objective: "OUTCOME_SALES" };
+    const { account } = setup([say("x")], { adsets: [camp] });
+    try {
+      const r = await routeEntityQuestion({ message: "Can you share performance of SR1201_ConversionLiftStudy_Cell 2 (MCP)_31oct (ID: 120251897443830425) – Sales objective", u: { intent: "explore", slots: {} }, ctx: { token: "t", accountId: account }, pending: null, today: "2026-12-14", memory: null, lastEntities: null, lastFrame: null });
+      const e = r?.apply?.slots?.entity;
+      ok("a pasted Meta id finds that exact campaign (with its status) for a performance question", r?.apply?.intent === "entity_metrics" && e?.level === "campaign" && e?.id === camp.id && e?.status === "active", JSON.stringify(r).slice(0, 300));
+      const other = await routeEntityQuestion({ message: "performance of 120259999999999999", u: { intent: "explore", slots: {} }, ctx: { token: "t", accountId: account }, pending: null, today: "2026-12-14", memory: null, lastEntities: null, lastFrame: null });
+      ok("an id that is not in the account is not read", !other?.apply, JSON.stringify(other).slice(0, 200));
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);
