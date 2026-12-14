@@ -2,6 +2,7 @@ import { graphGet, graphGetAllPages } from "../facebookGraph";
 import { nameHas } from "./engine/guards";
 import { logChatAction } from "./chatDb";
 import { chat, textOf } from "./llm";
+import { TOOL_DEFS as ANALYSIS_TOOL_DEFS, forModel, runTool } from "./tools";
 import { CHAT_MODEL } from "./models";
 import { cleanDo, executeAction, previewAction } from "./actions";
 import { forgetCatalog, resolveEntity, searchEntities } from "./catalog";
@@ -46,10 +47,12 @@ const PLAN_SCHEMA = {
   },
 };
 const fn = (name, description, properties = {}, required = []) => ({ type: "function", function: { name, description, parameters: { type: "object", properties, required } } });
+// A launch or a change often starts from numbers ("ads with high CTR and low ROAS, at least 5,000 spent last week", "the best ad sets"): the operator reads them itself with the analysis tools, instead of handing the request to the reporting chat that cannot launch anything.
+const OPERATOR_ANALYSIS = ["get_performance", "query_insights", "get_entity_metrics", "compare_periods"];
 const TOOLS = [
   fn("list_audiences", "The ad account's custom audiences (customer lists, website visitors, engagement, lookalikes) with Meta's size range. Use for any question about what audiences exist, their size or type, or which to use. Returns `display` lines: paste them exactly when you list audiences.", {
     query: { type: "string", description: "words that must be in the name" }, types: { type: "array", items: { type: "string", enum: ["website", "engagement", "lookalike", "customer_list", "instagram", "catalog"] } },
-    sort: { type: "string", enum: ["size_desc", "size_asc", "name"] }, limit: { type: "integer", description: "default 30" },
+    sort: { type: "string", enum: ["size_desc", "size_asc", "name", "updated_desc", "created_desc"], description: "updated_desc = recently updated first (\"which was updated recently\"), created_desc = newest first" }, limit: { type: "integer", description: "default 30" },
     show_to_person: { type: "boolean", description: "true ONLY when the person asked to see the list (the code then shows it right away). false when you are only looking audiences up to use in a plan or an ad set change." },
   }),
   fn("find_adsets", "Find ad sets, by words of their name OR by the campaign they are in (campaign_id from find_campaigns / recent_campaigns: lists every ad set of that campaign). Each row has its id, status, campaign, budget and the custom audiences it targets now. Use to get an ad set's id, status and current audiences. Status, budget and targeting questions are answered from these rows, never from memory.", { query: { type: "string" }, campaign_id: { type: "string", description: "list all ad sets of this campaign" } }),
@@ -69,6 +72,7 @@ const TOOLS = [
   fn("top_performers", "Rank the account's campaigns, ad sets or ads by a metric over the last N days (id, name, parent, spend, purchases, ROAS, CTR), best first. Use whenever the person wants the best / top / worst performing item without naming one, at any level (e.g. a top ad to copy, a best ad set to duplicate, the strongest campaign). Then call ask_user so they pick one or more.", { level: { type: "string", enum: ["campaign", "adset", "ad"] }, metric: { type: "string", enum: ["purchases", "roas", "spend", "ctr"], description: "default purchases" }, order: { type: "string", enum: ["best", "worst"] }, days: { type: "number", description: "look-back window, default 30" }, limit: { type: "number", description: "how many, default 6" } }, ["level"]),
   fn("ask_user", "Show the person tappable options and wait for their pick, INSTEAD of asking in words, whenever the answer is one of a short list you know: which ad(s), which audience, which age range, gender, yes/no. Each question: id, title, options [{label, send}] (send = the words that go back to you when picked, e.g. 'use the ad \"X\"'), multi=true when more than one may be picked (e.g. ads). Always include real names/ids from lookups, never made-up ones. Put the one short lead sentence in `lead`. Do not also write the options out in text.", { lead: { type: "string", description: "one short sentence shown above the options" }, questions: { type: "array", items: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, multi: { type: "boolean" }, options: { type: "array", items: { type: "object", properties: { label: { type: "string" }, send: { type: "string" } }, required: ["label", "send"] } } }, required: ["id", "title", "options"] } } }, ["questions"]),
   fn("hand_off", "The message is not about listing, launching or changing the account's setup (it is a question about performance, results, why something changed, advice, or anything else). Call this and nothing else."),
+  ...ANALYSIS_TOOL_DEFS.filter((d) => OPERATOR_ANALYSIS.includes(d.function.name)),
 ];
 
 // Every change names the item the person meant, in the person's words; the code compares it with the item the id really is (see checkTarget in runOperator).
@@ -105,7 +109,8 @@ Rules:
 - Anything the person can do by hand in the app is in the APP ACTIONS catalog below: look it up with app_read, change it with app_write. Prefer the dedicated tools (propose_launch_campaign, propose_adset_audience_change, propose_duplicate_adset, propose_status_change, propose_budget_change) when one fits. Say plainly when something is not in the catalog; never claim you did something you did not prepare with a tool.
 - Follow-ups ("add the first one to it", "how big is that?") refer to the recent messages; resolve them from there.
 - When you list audiences paste the \`display\` lines of list_audiences exactly. Do not write sizes yourself.
-- If the message is not about the account's setup (performance, results, advice, any other topic) call hand_off.
+- If the message is not about the account's setup (performance, results, advice, any other topic) call hand_off. BUT a request to CREATE or CHANGE something whose inputs come from performance ("launch a campaign with the ads that have high CTR but low ROAS", "duplicate my best ad set", "pause the worst ads") is YOURS: read the numbers yourself with get_performance / query_insights (level ad, the period asked, the spend minimum, and the account's own average from the same tool to define high / low), show the matching ads with ask_user using their real stats (only rows that match the filter), then continue with the plan. Never hand it off, never answer it as advice, and never refuse because the filter is strict: show what matches, even if few, and let the person decide.
+- A launch in progress stays yours until it is created or cancelled: a question in the middle ("share the list of audiences", "which was updated recently") is answered by you with your tools, and the plan built so far (ads as copy_from_ad_id, audiences, conversion, budget) is kept and passed again to propose_launch_campaign.
 - Be brief and plain. No markdown tables.
 Today: ${today}. Account currency: ${currency}.
 CURRENT PLAN (a campaign being set up, may be empty): ${JSON.stringify(plan || {})}
@@ -128,9 +133,12 @@ export async function listAudiencesTool(env, a) {
   if (a.sort === "size_desc") rows = [...rows].sort((x, y) => bound(y) - bound(x));
   else if (a.sort === "size_asc") rows = [...rows].sort((x, y) => bound(x) - bound(y));
   else if (a.sort === "name") rows = [...rows].sort((x, y) => x.name.localeCompare(y.name));
+  else if (a.sort === "updated_desc") rows = [...rows].sort((x, y) => Number(y.time_updated || 0) - Number(x.time_updated || 0));
+  else if (a.sort === "created_desc") rows = [...rows].sort((x, y) => Number(y.time_created || 0) - Number(x.time_created || 0));
   const limit = Math.min(Math.max(Number(a.limit) || 30, 1), 60);
   const shown = rows.slice(0, limit);
-  const display = shown.map((x) => `- **${x.name}** (${TYPE_WORDS[x.subtype] || String(x.subtype || "audience").toLowerCase()}): ${sizeText(x)}`).join("\n");
+  const day = (t) => (Number(t) > 0 ? new Date(Number(t) * 1000).toISOString().slice(0, 10) : null);
+  const display = shown.map((x) => `- **${x.name}** (${TYPE_WORDS[x.subtype] || String(x.subtype || "audience").toLowerCase()}): ${sizeText(x)}${a.sort === "updated_desc" && day(x.time_updated) ? `, updated ${day(x.time_updated)}` : a.sort === "created_desc" && day(x.time_created) ? `, created ${day(x.time_created)}` : ""}`).join("\n");
   return { total_in_account: new Set(all.map((x) => x.name.trim().toLowerCase())).size, matching: rows.length, shown: shown.length, display, note: "Meta reports 1,000 for anything at or below 1,000 and no estimate while a lookalike is still being built." };
 }
 
@@ -287,7 +295,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   };
   // Ids the model may use in a change: only ones that a lookup in this conversation returned (or that a waiting proposal already holds). It must never type one from memory.
   const ID_TOKEN = /\b\d{12,}\b/g;
-  const knownIds = new Set((JSON.stringify([waiting, state?.plan || null]).match(ID_TOKEN) || [])); // ids of a waiting change and of the plan being refined count as looked up
+  const knownIds = new Set((JSON.stringify([waiting, state?.plan || null, String(message || ""), (history || []).slice(-10).filter((h) => h.role === "user").map((h) => h.content)]).match(ID_TOKEN) || [])); // ids the person picked from our options (they are in their own messages) count as looked up // ids of a waiting change and of the plan being refined count as looked up
   const unseenIn = (args) => [...new Set(JSON.stringify(args || {}).match(ID_TOKEN) || [])].filter((id) => !knownIds.has(id));
   const rowsByName = new Map(); // normalized ad set name -> id, from this turn's find_adsets
   const nrm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -316,6 +324,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         if (bad.length) return { ok: false, problem: `The id ${bad[0]} did not come from a lookup. Look the item up by name first (find_adsets / find_campaigns / find_ads, or app_read) and use the id of the row whose name matches exactly, then call this again.` };
       }
       if (name === "hand_off") { st.handoff = true; return { ok: true }; }
+      if (OPERATOR_ANALYSIS.includes(name)) { const r = await runTool(name, a, { ...ctx, visuals: [], seen: "" }); return { data: forModel(r) }; }
       if (name === "list_audiences") { const r = await listAudiencesTool(env, a); if (a.show_to_person === true) st.list = r.display; st.listHead = a.show_to_person === true ? `This ad account has ${r.total_in_account} custom audiences${r.matching !== r.total_in_account ? `; ${r.matching} match what you asked` : ""}${r.shown < r.matching ? `, showing ${r.shown}` : ""}:` : ""; return r; }
       if ((name === "find_adsets" || name === "find_ads") && (a.campaign_id || a.adset_id) && ![a.campaign_id, a.adset_id].filter(Boolean).every((x) => knownIds.has(String(x)))) return { ok: false, problem: "That id did not come from a lookup in this turn. Find the campaign / ad set first (find_campaigns / recent_campaigns / find_adsets) and use the id it returns." };
       if (name === "find_adsets") return await findAdsetsTool(ctx, a);
@@ -384,6 +393,13 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
           if (carried) cm.existing_campaign_id = carried; else return { ok: false, problem: `The campaign id ${cm.existing_campaign_id} did not come from a lookup. Find the campaign first (recent_campaigns / find_campaigns) and use its id.` };
         }
         for (const ad of Array.isArray(a.plan?.ads) ? a.plan.ads : []) if (ad?.copy_from_ad_id && !knownIds.has(String(ad.copy_from_ad_id))) ad.copy_from_ad_id = null;
+        // The ads the person last picked in the selector ("use the ad X (ad id N)") are part of the plan even when the model forgot to carry them.
+        const pickedMsg = [...(history || []).filter((h) => h.role === "user").map((h) => h.content), String(message || "")].reverse().find((t) => /\(ad id \d{8,}\)/.test(String(t)));
+        const pickedIds = pickedMsg ? [...new Set([...String(pickedMsg).matchAll(/\(ad id (\d{8,})\)/g)].map((m) => m[1]))] : [];
+        if (pickedIds.length && a.plan && typeof a.plan === "object") {
+          const have = new Set((Array.isArray(a.plan.ads) ? a.plan.ads : []).map((x) => String(x?.copy_from_ad_id || "")));
+          a.plan.ads = [...(Array.isArray(a.plan.ads) ? a.plan.ads : []), ...pickedIds.filter((id) => !have.has(id)).map((id) => ({ copy_from_ad_id: id }))];
+        }
         const rv = await reviewPlan(a.plan, env);
         st.plan = cleanPlan(a.plan);
         if (!rv.ready) { st.questions = { questions: rv.questions, choices: rv.choices || [], notes: rv.notes, started: !!(rv.plan.campaign.objective || rv.plan.adsets.length) }; return { ready: false, questions: rv.questions, notes: rv.notes }; }
@@ -441,6 +457,10 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   let final = "";
   const startedAt = Date.now();
   let nudged = false; let promised = 0; let asked = false; let figsNudged = false;
+  const lastAssistantText = [...(history || [])].reverse().find((h) => h.role === "assistant")?.content || "";
+  // a launch still being BUILT (a change already waiting for its yes is a different state: questions about it are answered, not re-proposed)
+  const inLaunch = !(waiting && waiting.length) && (!!(state?.plan && (state.plan.campaign || state.plan.adsets)) || /To set this up I still need|campaign to add them to/i.test(lastAssistantText));
+  let launchNudged = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const json = await chat({ messages: msgs, tools: TOOLS, model: CHAT_MODEL.id, maxTokens: 2500, temperature: 0, signal, timeoutMs: 55000 });
     bill?.(json);
@@ -457,6 +477,12 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         const lazy = !fake && !stale && !trace.length && !asked && ASKS_LOOKUP.test(final) && WRITE_VERB.test(message) && /\b[A-Za-z]*\d[A-Za-z0-9_-]*\b|"[^"]+"|[A-Z][a-z]+ [A-Z]/.test(message);
         if (lazy) { asked = true; msgs.push({ role: "assistant", content: final }, { role: "user", content: "[system] You asked the person for something you can look up yourself. They named the item: find it now with find_adsets / find_campaigns / find_ads (all levels if the level is unclear), then prepare the change. Ask only if the lookups really find nothing or several equally good matches." }); continue; }
         if (fake || stale) { promised++; msgs.push({ role: "assistant", content: final }, { role: "user", content: fake ? "[system] Your reply contains a change proposal you wrote yourself. Only the tools produce proposals (propose_* / app_write); the code then writes the text. Call the right tool now. If nothing is ready, answer without the words 'not made yet' or 'reply yes'." : "[system] You answered a question about how things stand now without looking anything up in this turn. Earlier messages may describe changes that were only proposed, never made. Look it up now (find_adsets / find_campaigns / find_ads / app_read) and answer only from what the tools return." }); continue; }
+      }
+      // A launch is being set up and the model answered in words without carrying the plan: the plan is what keeps the ads, audiences and conversion the person already chose, so it must be proposed again, complete.
+      if (inLaunch && !launchNudged && !st.handoff && !st.steps.length && !st.questions && !st.asks && !trace.some((t) => t.tool === "propose_launch_campaign") && round < MAX_ROUNDS - 1) {
+        launchNudged = true;
+        msgs.push({ role: "assistant", content: final }, { role: "user", content: "[system] A campaign launch is being set up. Do not answer in words only: call propose_launch_campaign now with the FULL plan: everything the person has chosen so far in this conversation (the ads as copy_from_ad_id with the ids shown as \"(ad id N)\" in their messages, the audiences, the custom conversion, the budget and CBO, the campaign). The code then asks for whatever is still missing." });
+        continue;
       }
       // Ids in an answer must come from a lookup in this turn (or a change waiting for a yes): never from memory. One nudge to look them up, then the answer is withheld.
       const seenIds = new Set([...knownIds, ...(results.join(" ").match(ID_TOKEN) || [])]);
@@ -490,7 +516,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       trace.push({ tool: c.function?.name, args: JSON.stringify(args).slice(0, 260), result: JSON.stringify(out).slice(0, 260) });
       results.push(JSON.stringify(out));
       if (c.function?.name === "find_adsets") for (const r of out.ad_sets || []) rowsByName.set(nrm(r.name), String(r.id));
-      if (/^(find_|list_|app_read)/.test(c.function?.name || "")) for (const id of JSON.stringify(out).match(ID_TOKEN) || []) knownIds.add(id);
+      if (/^(find_|list_|app_read|get_|query_|compare_)/.test(c.function?.name || "")) for (const id of JSON.stringify(out).match(ID_TOKEN) || []) knownIds.add(id);
       msgs.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(out).slice(0, 14000) });
     }
     if (st.handoff) return null;
