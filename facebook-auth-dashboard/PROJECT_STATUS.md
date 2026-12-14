@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Generic read-only Meta call for the agent (2026-12-14)
+New lookup `meta_api_read` (lib/chat/lookupTools.js) with an endpoint/field reference (lib/chat/metaApiRef.js) in its description: when no fixed tool covers a question the model reads Meta's Marketing API itself. GET only; the connected account or an id a tool already returned; known edges only; token params stripped; limit <= 100; output capped; Meta's error is returned so the model can correct the call once. Writes still go only through the operator's confirm path. Not yet verified live against real questions.
+
 ### Launch: pick ads by numbers (2026-12-14)
 The operator's `top_performers` takes filters (`min_spend`, `ctr_vs_account` / `roas_vs_account` above|below, explicit `ctr_min/max`, `roas_min/max`) and returns the account's own CTR/ROAS for the window as the high/low line. "Ads with high CTR but low ROAS, min spend 5,000, last week" now offers only matching ads (with stats and ids) in the picker; no match says so and offers to loosen a filter. Unit test in testkit/launch.js.
 

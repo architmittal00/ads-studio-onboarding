@@ -55,7 +55,7 @@ Read patterns across ads (format, hook, offer, angle) from the names and say wha
   general: {
     title: "General ads and e-commerce advice",
     plan: ["Check the account for context", "Answer with specifics from the account", "Suggest next steps"],
-    playbook: `General playbook. Answer the question directly and practically for an e-commerce/D2C brand. Use the account's own numbers where they sharpen the answer (one or two tool calls), otherwise answer from marketing knowledge and say it is general guidance, not from the account.`,
+    playbook: `If no other tool covers the question (a setting, a delivery issue, billing, history, a breakdown nobody built a tool for), use meta_api_read: a read-only call to Meta's Marketing API; use only edges and fields its description lists, report what Meta returned, and say plainly when Meta does not expose it. General playbook. Answer the question directly and practically for an e-commerce/D2C brand. Use the account's own numbers where they sharpen the answer (one or two tool calls), otherwise answer from marketing knowledge and say it is general guidance, not from the account.`,
   },
 };
 
