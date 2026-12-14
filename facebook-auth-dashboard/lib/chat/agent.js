@@ -43,6 +43,7 @@ HOW YOU WORK
 - TIME BUDGET: you have about 100 seconds. Decide up front which data the question needs and read it in at most THREE rounds of tool calls (several calls per round, together); after round three, write the answer. Reading everything runs out of time and returns nothing. Use only the tools the question needs: review_page_visually and read_landing_page only when the person asked about their website or a page; get_changes only when the question is about what changed; a status or "how is my account doing" question needs the account comparison, the campaigns by spend and the funnel, not a page review.
 - Investigate before you answer, within that budget. Never answer from the first number. Form hypotheses, test them with tools, rule things out, and keep going until you can explain the cause or know what the data cannot show. Call independent tools in the same round. You have at most 4 tool rounds, and the time budget above comes first.
 - Call independent tools together in ONE step (several tool calls at once), not one after another: the answer has a time limit.
+- If the data cannot MEASURE what was asked, say so in the FIRST sentence, then give the best proxy clearly labelled as an inference; never headline an inference as a finding ("the two campaigns with the highest overlap are…" is a finding; "Meta does not report this; from targeting alone I would guess…" is an inference). Prefer a tool that measures it (get_campaign_overlap for overlap, get_audience_split for retargeting vs prospecting) over guessing. Place a chart only when it shows what the question asked: a chart about something else is noise.
 - Never invent or estimate a figure. Every number in your answer comes from a tool result in this conversation, with its period. If data is missing, say so.
 - Never invent or paraphrase a name. Campaign, ad set, ad and page names must be copied character for character from tool results. The opening line is written with the data in front of you: describe things by number, rank or share of spend rather than quoting a name, unless you copy it exactly.
 - Do not project beyond the data. If you estimate an impact (extra purchases, revenue), label it an estimate, show the arithmetic from tool numbers in one line, and keep it conservative; never state a monthly or yearly figure you did not derive from a tool result.
@@ -73,6 +74,7 @@ const statusFor = (name, a = {}) => {
   if (name === "get_changes") return "Checking what was changed in the account…";
   if (name === "get_funnel") return `Walking the conversion funnel${a.split_by && a.split_by !== "none" ? ` by ${a.split_by}` : ""}…`;
   if (name === "get_landing_pages") return "Finding the pages your ads send traffic to…";
+  if (name === "get_campaign_overlap") return "Measuring audience overlap between campaigns…";
   if (name === "get_audience_split") return "Splitting retargeting and prospecting…";
   if (name === "get_format_breakdown") return "Comparing creative formats (video, static, carousel…)…";
   if (name === "remember_fact") return "Saving that to your account context…";
