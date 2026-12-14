@@ -22,7 +22,7 @@ const FUNNEL_KEYS = ["spend", "impressions", "clicks", "inline_link_clicks", "ct
 const ROW_KEYS = ["spend", "impressions", "reach", "clicks", "inline_link_clicks", "ctr", "cpc", "cpm", "frequency", "purchases", "revenue", "roas", "cost_per_purchase", "aov", "landing_page_views", "add_to_cart", "initiate_checkout"];
 const NAME_FIELD = { campaign: "campaign_name", adset: "adset_name", ad: "ad_name" };
 const ID_FIELD = { campaign: "campaign_id", adset: "adset_id", ad: "ad_id" };
-const MAX_TOOL_CHARS = 12000;
+const MAX_TOOL_CHARS = 9000;
 
 const round = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 100) / 100 : v ?? null);
 const roundObj = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, round(v)]));
