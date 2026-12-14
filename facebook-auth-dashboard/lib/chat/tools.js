@@ -408,6 +408,14 @@ export const TOOL_DEFS = [
   {
     type: "function",
     function: {
+      name: "get_audience_split",
+      description: "Splits the account's spend, revenue, purchases and ROAS between RETARGETING (ad sets aimed at the brand's own people: website visitors, engagers, customer lists, or named retargeting / RT) and PROSPECTING (lookalikes, interests, broad / Advantage+ with no custom audience), classified per ad set from its real targeting, with each side's share of revenue and of spend and its top ad sets. Use it for 'how much revenue comes from retargeting vs prospecting', 'cold vs warm', 'new vs existing customers', 'how much do I spend on retargeting'.",
+      parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 7." } } },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "read_landing_page",
       description: "Reads one public web page (a landing, collection or product page the ads send people to) and returns its title, headings, button texts, prices and what trust/offer elements appear in its text. Use it for conversion-rate (CRO) questions when the person gives a URL. Text only: it cannot see design, images, speed or JavaScript-added content.",
       parameters: { type: "object", properties: { url: { type: "string", description: "Full https:// address" } }, required: ["url"] },
@@ -1008,6 +1016,38 @@ async function runToolInner(name, args, ctx) {
     }
     const formats = [...groups.values()].sort((x, y) => y.spend - x.spend).map((g) => ({ ...g, spend: round(g.spend), revenue: round(g.revenue), share_of_spend_pct: totalSpend > 0 ? Math.round((g.spend / totalSpend) * 1000) / 10 : null, roas: g.spend > 0 ? round(g.revenue / g.spend) : null, cost_per_purchase: g.purchases > 0 ? round(g.spend / g.purchases) : null, thin_volume: g.purchases < 20 || g.spend < 0.02 * totalSpend }));
     return { period, formats, account: { spend: round(totalSpend), roas: totalSpend > 0 ? round(totalRev / totalSpend) : null }, coverage: { ads_read: rows.length, ads_read_is_capped_at: rows.length >= 200 ? 200 : null, ads_whose_format_is_unknown: unknown }, note: "Formats are grouped from the ads' creatives: Partnership (branded content) beats Catalog, then Carousel, Video, Image. A format with thin_volume has too few purchases or too little spend to call a winner." };
+  }
+  if (name === "get_audience_split") {
+    const period = periodOf({ last_n_days: a.last_n_days || 7 }, ctx.today, "a");
+    const raws = await insightRows(ctx, "adset", period, { keys: ["spend", "purchases", "revenue"], topBySpend: 300 });
+    const rows = raws.map((raw) => { const m = deriveRowMetrics(raw, ["spend", "purchases", "revenue"], []); return { id: String(raw.adset_id), name: raw.adset_name || "?", campaign: raw.campaign_name || "?", spend: Number(m.spend) || 0, purchases: Number(m.purchases) || 0, revenue: Number(m.revenue) || 0 }; });
+    const targeting = {};
+    for (let i = 0; i < rows.length; i += 50) {
+      try {
+        const got = await graphGet("", ctx.token, { ids: rows.slice(i, i + 50).map((r) => r.id).join(","), fields: "targeting{custom_audiences,excluded_custom_audiences}" });
+        for (const [id, o] of Object.entries(got || {})) targeting[id] = o?.targeting || {};
+      } catch { /* those ad sets are classified by name only */ }
+    }
+    let audiences = [];
+    try { audiences = (await graphGetAllPages(`/${ctx.accountId}/customaudiences`, ctx.token, { fields: "id,name,subtype", limit: 500 })).data || []; } catch { /* names only */ }
+    const sub = new Map(audiences.map((x) => [String(x.id), { name: x.name, subtype: String(x.subtype || "").toUpperCase() }]));
+    const NAME_RT = /\b(retarget\w*|re-?target\w*|remarket\w*|warm|abandon\w*|custom data|existing (customers?|buyers?)|past (buyers|purchasers)|(site |website |page )?(visitors?|viewers?|engagers?))\b|(^|[\s_|+-])RT([\s_|+-]|$)/i;
+    const sides = { retargeting: { ad_sets: 0, spend: 0, revenue: 0, purchases: 0, list: [] }, prospecting: { ad_sets: 0, spend: 0, revenue: 0, purchases: 0, list: [] } };
+    const basis = { by_audience: 0, by_name: 0, no_signal_counted_as_prospecting: 0 };
+    for (const r of rows) {
+      const inc = (targeting[r.id]?.custom_audiences || []).map((x) => sub.get(String(x.id))).filter(Boolean);
+      const own = inc.filter((x) => x.subtype !== "LOOKALIKE");
+      let side = "prospecting"; let why;
+      if (own.length) { side = "retargeting"; why = `targets ${own.slice(0, 2).map((x) => x.name).join(", ")}`; basis.by_audience += 1; }
+      else if (NAME_RT.test(`${r.name} ${r.campaign}`)) { side = "retargeting"; why = "named as retargeting"; basis.by_name += 1; }
+      else if (!inc.length) { basis.no_signal_counted_as_prospecting += 1; }
+      const g = sides[side]; g.ad_sets += 1; g.spend += r.spend; g.revenue += r.revenue; g.purchases += r.purchases; g.list.push({ ...r, why });
+    }
+    const totalSpend = sides.retargeting.spend + sides.prospecting.spend; const totalRev = sides.retargeting.revenue + sides.prospecting.revenue;
+    const out = Object.fromEntries(Object.entries(sides).map(([k, g]) => [k, { ad_sets: g.ad_sets, spend: round(g.spend), share_of_spend_pct: totalSpend > 0 ? Math.round((g.spend / totalSpend) * 1000) / 10 : null, revenue: round(g.revenue), share_of_revenue_pct: totalRev > 0 ? Math.round((g.revenue / totalRev) * 1000) / 10 : null, purchases: g.purchases, roas: g.spend > 0 ? round(g.revenue / g.spend) : null, cost_per_purchase: g.purchases > 0 ? round(g.spend / g.purchases) : null, top_ad_sets: g.list.sort((x, y) => y.revenue - x.revenue).slice(0, 3).map((x) => ({ name: x.name, campaign: x.campaign, revenue: round(x.revenue), roas: x.spend > 0 ? round(x.revenue / x.spend) : null, why: x.why })) }]));
+    const cur = ctx.currency;
+    const id = addVisual(ctx, barList(`Revenue by audience type, ${period.since} to ${period.until}`, [["Prospecting", "prospecting"], ["Retargeting", "retargeting"]].map(([l, k]) => ({ label: l, value: out[k].revenue || 0, text: `${fmt("money", out[k].revenue, cur)} (${out[k].share_of_revenue_pct ?? "–"}%)` })), { note: `Spend: prospecting ${out.prospecting.share_of_spend_pct ?? "–"}%, retargeting ${out.retargeting.share_of_spend_pct ?? "–"}%` }), "Revenue split, retargeting vs prospecting");
+    return { period, ...out, account: { spend: round(totalSpend), revenue: round(totalRev), roas: totalSpend > 0 ? round(totalRev / totalSpend) : null }, coverage: { ad_sets_read: rows.length, ad_sets_read_is_capped_at: rows.length >= 300 ? 300 : null, classified_by: basis }, note: "Each ad set is retargeting when it targets a custom audience that is not a lookalike (visitors, engagers, customer lists) or is named as retargeting; everything else is prospecting, including broad / Advantage+ ad sets with no audience signal (Meta may still show those to existing customers). Retargeting ROAS is naturally high and limited by the size of the audience: judge it with frequency and audience size, not ROAS alone.", visuals: [], visual_ids: [id] };
   }
   if (name === "read_landing_page") { assertAllowedUrl(ctx, a.url); return readPage(a.url); }
   if (name === "review_page_visually") {

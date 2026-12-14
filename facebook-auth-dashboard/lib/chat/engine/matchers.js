@@ -1,4 +1,4 @@
-import { CART_LEAK_Q, DECIDE_Q, accountScalarFrame, countFrameFromText, metaQuestion, plainRankingFrame, landingFrameFromText, mentionsFromText, rankFrameFromText } from "./guards";
+import { SPLIT_Q, FORMAT_Q, CART_LEAK_Q, DECIDE_Q, accountScalarFrame, countFrameFromText, metaQuestion, plainRankingFrame, landingFrameFromText, mentionsFromText, rankFrameFromText } from "./guards";
 
 // Every wording-based question matcher in one list, so they can be tested TOGETHER: one question must be claimed by one skill (or by none, and then the
 // general path answers it). The engine reads the same functions; lib/chat/routingCorpus.js is the labelled bank of questions that checks them all.
@@ -18,6 +18,7 @@ export const MATCHERS = [
 /** Every matcher that claims the question: [{ id, frame }]. */
 export function skillMatches(question, today = "2026-12-09", lastFrame = null) {
   const out = [];
+  if (SPLIT_Q.test(String(question || "")) || FORMAT_Q.test(String(question || ""))) return out;
   for (const m of MATCHERS) { const frame = m.match(String(question || ""), today, lastFrame); if (frame) out.push({ id: m.id, frame }); }
   // a question about the previous answer outranks everything: it never asks for new data
   const meta = out.find((m) => m.id === "explain_previous");
