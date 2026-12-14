@@ -44,7 +44,22 @@ function periodOf(args, today, which = "a") {
   return { since: addDays(a.since, -len), until: addDays(a.since, -1) };
 }
 
-async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_KEYS, daily = false, campaignIds = null, adsetIds = null, entityIds = null, allStatuses = false, topBySpend = 0 } = {}) {
+// The same report asked twice within a few minutes (a follow-up, the verifier's retry, two skills reading the same period) is read from Meta once. Reports only (never statuses or settings), kept per warm server instance, copied on the way out.
+const REPORT_TTL_MS = 180000;
+const reportCache = new Map();
+async function insightRows(ctx, level, period, opts = {}) {
+  const o = opts || {};
+  const key = JSON.stringify([ctx.accountId, level, period?.since, period?.until, o.breakdown || "none", o.keys || null, !!o.daily, o.campaignIds || null, o.adsetIds || null, o.entityIds || null, !!o.allStatuses, o.topBySpend || 0]);
+  const hit = reportCache.get(key);
+  if (hit && Date.now() - hit.at < REPORT_TTL_MS) return structuredClone(hit.rows);
+  const rows = await insightRowsRaw(ctx, level, period, o);
+  if (Array.isArray(rows)) {
+    if (reportCache.size > 120) reportCache.delete(reportCache.keys().next().value);
+    reportCache.set(key, { at: Date.now(), rows: structuredClone(rows) });
+  }
+  return rows;
+}
+async function insightRowsRaw(ctx, level, period, { breakdown = "none", keys = ROW_KEYS, daily = false, campaignIds = null, adsetIds = null, entityIds = null, allStatuses = false, topBySpend = 0 } = {}) {
   // Meta already answered "service temporarily unavailable" for this question: the next reads fail at once instead of each waiting out four more attempts (which ran past the function's time limit).
   if (ctx.metaDown) throw new Error("Service temporarily unavailable: Meta is not answering right now [skipped]");
   const group = BREAKDOWN_GROUPS.find((g) => g.value === breakdown) || BREAKDOWN_GROUPS[0];
