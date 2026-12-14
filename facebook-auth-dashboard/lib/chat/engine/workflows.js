@@ -1,7 +1,7 @@
 import { addVisual, hostOf, runTool } from "../tools";
 import { GRID_METRICS, RANK_METRICS, metricById } from "../metrics";
 import { specFor } from "../skillspec";
-import { factsForAccount, factsForCount, factsForEntity, factsForTrend, factsForDecision, factsForLanding, factsForRanking } from "./facts";
+import { factsForAccount, factsForCount, factsForEntity, factsForTrend, factsForDecision, factsForLanding, factsForRanking, factsForSplit, factsForFormats } from "./facts";
 import { DECISION_RULES, decideEntity, premiseCheck } from "./analyzers";
 import { dataTable, fmt } from "../visuals";
 import { fatigueMeters, scorecard, whatIfSlider } from "../widgets";
@@ -264,6 +264,36 @@ async function accountMetrics(run, { emit }) {
     run.facts = factsForAccount(r, run.ctx.currency);
   }
   run.notes.push("The question asks for the ACCOUNT's own number(s). Answer with each asked metric's value for the period and how it moved against the period before; do not list or rank campaigns, ad sets or ads.");
+  emit(2);
+}
+
+
+// ── revenue split by audience type, and by creative format (their own tools: never a ranking of campaigns) ────────────────────────
+async function audienceSplit(run, { emit }) {
+  const n = run.slots.last_n_days || 7;
+  defaultPeriod(run, n, !!run.slots.last_n_days);
+  const r = await call(run, "Splitting retargeting and prospecting", "get_audience_split", { last_n_days: n });
+  emit(0); emit(1);
+  if (r) {
+    run.computed.audience_split = r;
+    run.facts = factsForSplit(r, run.ctx.currency);
+    if (r.coverage?.ad_sets_read_is_capped_at) run.gaps.push(`Only the ${r.coverage.ad_sets_read_is_capped_at} biggest-spending ad sets were read, so the split is of those.`);
+    if ((r.coverage?.classified_by?.no_signal_counted_as_prospecting || 0) > 0) run.notes.push(`${r.coverage.classified_by.no_signal_counted_as_prospecting} ad sets have no audience signal (broad / Advantage+) and are counted as prospecting; Meta may still show them to existing customers, so say the retargeting share is a floor.`);
+  }
+  run.notes.push("The question is how revenue splits between RETARGETING and PROSPECTING. Answer with both shares of revenue (and of spend), each side's ROAS and cost per purchase, the top ad sets on each side, and how the ad sets were classified. Do not rank campaigns. Do not recommend more retargeting budget on ROAS alone: retargeting is capped by audience size; check frequency and audience size, and say prospecting feeds it.");
+  emit(2);
+}
+async function formatBreakdown(run, { emit }) {
+  const n = run.slots.last_n_days || 30;
+  defaultPeriod(run, n, !!run.slots.last_n_days);
+  const r = await call(run, "Comparing creative formats", "get_format_breakdown", { last_n_days: n });
+  emit(0); emit(1);
+  if (r) {
+    run.computed.formats = r;
+    run.facts = factsForFormats(r, run.ctx.currency);
+    if (r.coverage?.ads_read_is_capped_at) run.gaps.push(`Only the ${r.coverage.ads_read_is_capped_at} biggest-spending ads were read, so the comparison is of those.`);
+  }
+  run.notes.push("The question is which creative FORMAT works best. Compare the formats on ROAS and cost per purchase together with their share of spend; call a winner only when its volume is not thin, and say which formats are too thin to judge. Do not rank single ads.");
   emit(2);
 }
 
@@ -740,6 +770,8 @@ export const WORKFLOWS = {
   count_items: { plan: specFor("count_items").plan, run: countItems },
   landing_pages: { plan: specFor("landing_pages").plan, run: landingPages },
   account_metrics: { plan: specFor("account_metrics").plan, run: accountMetrics },
+  audience_split: { plan: ["Classify every ad set as retargeting or prospecting", "Add up spend and revenue per side", "Write the answer"], run: audienceSplit },
+  format_breakdown: { plan: ["Read the ads and their creative formats", "Add up spend and results per format", "Write the answer"], run: formatBreakdown },
   entity_decision: { plan: specFor("entity_decision").plan, run: entityDecision },
   entity_followup: { plan: ["Find the items you mean", "Look up where they sit and how they are doing", "Write the answer"], run: entityFollowup },
   lifecycle: { plan: ["List what was launched in the window", "Read the edits people made", "Line launches up with who made them", "Write the answer"], run: lifecycle },

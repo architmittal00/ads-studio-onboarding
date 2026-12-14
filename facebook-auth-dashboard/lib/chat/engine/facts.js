@@ -148,3 +148,50 @@ export function factsForTrend(r, name, currency) {
   c.add("period", `${r.period.since} to ${r.period.until}`);
   return c.list;
 }
+
+/** Facts of the retargeting / prospecting split (the get_audience_split result). */
+export function factsForSplit(r, currency) {
+  const c = collector();
+  if (!r) return c.list;
+  c.add(`account spend, ${r.period.since} to ${r.period.until}`, fmt("money", r.account?.spend, currency));
+  c.add("account revenue in the period", fmt("money", r.account?.revenue, currency));
+  c.add("account ROAS in the period", r.account?.roas ? fmt("x", r.account.roas) : null);
+  for (const [k, label] of [["retargeting", "retargeting"], ["prospecting", "prospecting"]]) {
+    const g = r[k]; if (!g) continue;
+    c.add(`${label}: ad sets`, fmt("num", g.ad_sets));
+    c.add(`${label}: revenue`, fmt("money", g.revenue, currency));
+    c.add(`${label}: share of revenue`, g.share_of_revenue_pct !== null && g.share_of_revenue_pct !== undefined ? `${g.share_of_revenue_pct}%` : null);
+    c.add(`${label}: spend`, fmt("money", g.spend, currency));
+    c.add(`${label}: share of spend`, g.share_of_spend_pct !== null && g.share_of_spend_pct !== undefined ? `${g.share_of_spend_pct}%` : null);
+    c.add(`${label}: purchases`, fmt("num", g.purchases));
+    c.add(`${label}: ROAS`, g.roas ? fmt("x", g.roas) : null);
+    c.add(`${label}: cost per purchase`, g.cost_per_purchase ? fmt("money", g.cost_per_purchase, currency) : null);
+    (g.top_ad_sets || []).forEach((a, i) => { c.add(`${label} #${i + 1} ad set`, a.name); c.add(`${label} #${i + 1}: campaign`, a.campaign); c.add(`${label} #${i + 1}: revenue`, fmt("money", a.revenue, currency)); c.add(`${label} #${i + 1}: ROAS`, a.roas ? fmt("x", a.roas) : null); if (a.why) c.add(`${label} #${i + 1}: why it counts as ${label}`, a.why); });
+  }
+  c.add("ad sets read", fmt("num", r.coverage?.ad_sets_read));
+  c.add("ad sets classified by their audience", fmt("num", r.coverage?.classified_by?.by_audience));
+  c.add("ad sets classified by their name", fmt("num", r.coverage?.classified_by?.by_name));
+  c.add("ad sets with no audience signal, counted as prospecting", fmt("num", r.coverage?.classified_by?.no_signal_counted_as_prospecting));
+  return c.list;
+}
+
+/** Facts of the creative-format breakdown (the get_format_breakdown result). */
+export function factsForFormats(r, currency) {
+  const c = collector();
+  if (!r) return c.list;
+  c.add(`account spend, ${r.period.since} to ${r.period.until}`, fmt("money", r.account?.spend, currency));
+  c.add("account ROAS in the period", r.account?.roas ? fmt("x", r.account.roas) : null);
+  (r.formats || []).forEach((f) => {
+    const n = f.format;
+    c.add(`${n}: ads`, fmt("num", f.ads));
+    c.add(`${n}: spend`, fmt("money", f.spend, currency));
+    c.add(`${n}: share of spend`, f.share_of_spend_pct !== null && f.share_of_spend_pct !== undefined ? `${f.share_of_spend_pct}%` : null);
+    c.add(`${n}: purchases`, fmt("num", f.purchases));
+    c.add(`${n}: ROAS`, f.roas ? fmt("x", f.roas) : null);
+    c.add(`${n}: cost per purchase`, f.cost_per_purchase ? fmt("money", f.cost_per_purchase, currency) : null);
+    c.add(`${n}: volume is thin`, f.thin_volume ? "yes, too few purchases or too little spend to call a winner" : "no");
+  });
+  c.add("ads read", fmt("num", r.coverage?.ads_read));
+  c.add("ads whose format could not be read", fmt("num", r.coverage?.ads_whose_format_is_unknown));
+  return c.list;
+}
