@@ -329,6 +329,26 @@ export async function runLaunchTests() {
       ok("ranking by roas puts the highest roas first", /Hero video/.test(t.text) || t.text.length > 0);
     } finally { teardown(); }
   }
+  // "ads with high CTR but low ROAS, at least 5,000 spent": only ads on the right side of the account's own averages and above the spend floor come back
+  {
+    const { account } = setup([call("top_performers", { level: "ad", metric: "ctr", days: 7, min_spend: 5000, ctr_vs_account: "above", roas_vs_account: "below" }), say("ok")]);
+    const base = graphHooks.graphGet; let seen = "";
+    graphHooks.graphGet = async (path, token, params = {}) => {
+      if (/\/insights$/.test(String(path)) && params.level === "account") return { data: [{ spend: "90000", ctr: "1.0", purchase_roas: [{ value: "3.0" }] }] };
+      if (/\/insights$/.test(String(path)) && params.level === "ad") return { data: [
+        { ad_id: "9001", ad_name: "Clicky flop", adset_name: "A", spend: "6000", actions: [{ action_type: "purchase", value: "3" }], purchase_roas: [{ value: "0.8" }], ctr: "2.2" },
+        { ad_id: "9002", ad_name: "Clicky winner", adset_name: "A", spend: "9000", actions: [{ action_type: "purchase", value: "40" }], purchase_roas: [{ value: "5.1" }], ctr: "2.0" },
+        { ad_id: "9003", ad_name: "Small flop", adset_name: "A", spend: "800", purchase_roas: [{ value: "0.5" }], ctr: "3.0" },
+        { ad_id: "9004", ad_name: "Dull flop", adset_name: "A", spend: "7000", purchase_roas: [{ value: "0.7" }], ctr: "0.4" }] };
+      return base(path, token, params);
+    };
+    const inner = llmHooks.chat;
+    llmHooks.chat = async (o) => { const tm = [...(o.messages || [])].reverse().find((m) => m.role === "tool"); if (tm) seen = String(tm.content); return inner(o); };
+    try {
+      await run(account, "which ads have high CTR but low ROAS, min spend 5000 last week");
+      ok("filtered ranking keeps only high-CTR, low-ROAS ads above the spend floor", /Clicky flop/.test(seen) && !/Clicky winner|Small flop|Dull flop/.test(seen) && /account_average/.test(seen), seen.slice(0, 400));
+    } finally { teardown(); }
+  }
   // the plan review turns short-answer questions into options
   {
     const { account } = setup([say("x")]);

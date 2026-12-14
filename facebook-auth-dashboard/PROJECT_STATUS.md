@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Launch: pick ads by numbers (2026-12-14)
+The operator's `top_performers` takes filters (`min_spend`, `ctr_vs_account` / `roas_vs_account` above|below, explicit `ctr_min/max`, `roas_min/max`) and returns the account's own CTR/ROAS for the window as the high/low line. "Ads with high CTR but low ROAS, min spend 5,000, last week" now offers only matching ads (with stats and ids) in the picker; no match says so and offers to loosen a filter. Unit test in testkit/launch.js.
+
 ### Copy Ads: filter by ad type (2026-12-11)
 The Ad tab of /copy-ads has an "Ad type" chip row in the filter bar: Static, Video, Carousel, Catalog, Partnership, Existing post, Dynamic creative (only types present in the loaded ads show, each with a count; several chips = any of them). `adTypeTags` in lib/adCopy.js reads the creative (card count, video id, product set, branded-content flags) and source-ads.js sends it as `adTypes`; filtering is client-side (`applyAdTypeFilter`, lib/copyAdsFilters.js). Not live-verified in a browser yet.
 
