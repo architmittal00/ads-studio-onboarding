@@ -8,7 +8,7 @@ import styles from "@/styles/Chat.module.css";
 function useTip() {
   const ref = useRef(null);
   const [tip, setTip] = useState(null);
-  const place = (cx, cy, lines) => { const r = ref.current?.getBoundingClientRect(); if (r) setTip({ x: cx - r.left, y: cy - r.top, w: r.width, lines }); };
+  const place = (cx, cy, lines) => { const r = ref.current?.getBoundingClientRect(); if (r) setTip({ x: cx - r.left, y: cy - r.top, vy: cy, w: r.width, lines }); };
   return {
     ref, tip,
     move: (e, lines) => place(e.clientX, e.clientY, lines),
@@ -20,7 +20,7 @@ function TipBox({ tip }) {
   if (!tip) return null;
   const flip = tip.x > tip.w * 0.6;
   return (
-    <div className={styles.tip} style={{ left: tip.x, top: tip.y, transform: `translate(${flip ? "calc(-100% - 12px)" : "12px"}, ${tip.y < 120 ? "16px" : "-110%"})` }} role="status">
+    <div className={styles.tip} style={{ left: tip.x, top: tip.y, transform: `translate(${flip ? "calc(-100% - 12px)" : "12px"}, ${tip.vy < 260 ? "16px" : "-110%"})` }} role="status">
       {tip.lines.map((l, i) => <span key={i} className={i === 0 ? styles.tipHead : styles.tipLine}>{l}</span>)}
     </div>
   );
