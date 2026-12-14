@@ -284,7 +284,7 @@ async function audienceSplit(run, { emit }) {
   emit(2);
 }
 async function formatBreakdown(run, { emit }) {
-  const n = run.slots.last_n_days || 30;
+  const n = run.slots.last_n_days || 14;
   defaultPeriod(run, n, !!run.slots.last_n_days);
   const r = await call(run, "Comparing creative formats", "get_format_breakdown", { last_n_days: n });
   emit(0); emit(1);
