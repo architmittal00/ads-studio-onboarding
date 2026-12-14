@@ -36,17 +36,20 @@ export async function runOrchestrated(params, hooks = {}) {
     if (out) return { ...out, orchestrated: { skills: routed.skills, operate: true } };
   }
 
-  let out = await runTurn({ ...params, routed });
+  // One wall-clock budget for the whole turn (the function is killed at 240 s): the agent stops reading at ~130 s and writes up what it has; the verifier and a retry only run when there is time left.
+  const deadlineAt = started + 135000;
+  let out = await runTurn({ ...params, routed, deadlineAt });
   if (out.failed || out.refused || !out.answer) return { ...out, orchestrated: { skills: routed.skills } };
 
   // The verifier: does this answer the question as worded, from the evidence, with a next step where one is needed?
-  if (!params.noVerify) {
+  const left = () => started + 215000 - Date.now();
+  if (!params.noVerify && left() > 45000) {
     onStatus("Checking the answer…");
     const verdict = await judgeAnswer({ question: message, answer: out.answer, evidence: out.evidence, history: recent, complete: (msgs, o) => complete(msgs, false, CHAT_MODEL.id, o?.maxTokens || 300, signal) });
     if (verdict.usage) bill(usage, { usage: verdict.usage });
-    if (!verdict.pass && !shouldStop() && usage.costUsd < (params.budgetUsd ?? Infinity) * 0.6) {
+    if (!verdict.pass && !shouldStop() && left() > 135000 && usage.costUsd < (params.budgetUsd ?? Infinity) * 0.6) {
       onStatus("Improving the answer…");
-      const retry = await runTurn({ ...params, routed, feedback: verdict.problems.join(" ") });
+      const retry = await runTurn({ ...params, routed, feedback: verdict.problems.join(" "), deadlineAt: started + 175000 });
       if (!retry.failed && retry.answer) return { ...retry, ms: Date.now() - started, orchestrated: { skills: routed.skills, retried: true, problems: verdict.problems } };
     }
     return { ...out, ms: Date.now() - started, orchestrated: { skills: routed.skills, verified: verdict.pass } };
