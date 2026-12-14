@@ -13,7 +13,7 @@ WHEN IN DOUBT, off_topic is false.
 
 // The orchestrator's prompt: the skills are described to the model from the registry (lib/chat/skills.js). It decides which skills (one to three) and whether the person wants a change made; no wording is wired to a skill anywhere.
 const PROMPT = () => `${HEAD}
-Skills (pick EVERY skill that helps, one to ${MAX_SKILLS}; a question can need several, for example a diagnosis and then advice):
+Skills (pick the FEWEST skills that cover the question: usually one, two when it truly has two parts, for example a diagnosis and then advice; never more than ${MAX_SKILLS}; "audit" and "cro" only when the person asked for an audit or about their website):
 ${describeSkills()}
 
 "operate": true ONLY when the person wants something CHANGED or CREATED in the ad account (pause, turn on, edit, rename, change a budget or audience, duplicate, copy, launch) or is answering a change that is waiting for their yes. Reading, listing and analysing are never "operate".
