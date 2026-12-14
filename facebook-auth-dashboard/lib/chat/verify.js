@@ -8,6 +8,7 @@ Fail (pass=false) ONLY for a clear problem:
 3. A claim the evidence contradicts (says paused when the evidence says active; says nothing spent when the evidence has no number for it; says the data could not be read when the evidence shows it).
 4. It is an analytical question (numbers, a ranking, a list, a split, one item's performance, how things are going, why something changed, what to do) and the answer is a bare figure or list: it gives no comparison (with the period before, the account, the other side) or no concrete next step or thing to check naming a real item. A pure setup lookup must at least say whether it is healthy.
 5. It recommends scaling retargeting on ROAS alone.
+6. It calls a winner, or recommends pausing or scaling something, on a very small sample (a handful of purchases, or a tiny share of spend) without saying the volume is too thin to judge.
 Do not fail for style, length, or small rounding. If the evidence is empty because a tool failed and the answer says so plainly, pass.`;
 
 const parse = (t) => { const m = String(t || "").match(/\{[\s\S]*\}/); if (!m) return null; try { return JSON.parse(m[0]); } catch { return null; } };
