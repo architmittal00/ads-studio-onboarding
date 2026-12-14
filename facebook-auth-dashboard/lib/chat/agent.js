@@ -40,7 +40,8 @@ ${facts.unknown.length ? `Not known yet: ${facts.unknown.join(", ")}.` : ""}
 ASKING INSTEAD OF GUESSING: if you need a fact that is not in the list above, in the conversation or in the tool data (the website address, what they sell, their target ROAS or margin, a discount or site change and its date, which market), ask the person ONE short question and stop: do not guess, assume or invent it, and do not run tools to work around it. If tools can offer a candidate (get_landing_pages shows the pages the ads use), say what you found and ask them to confirm. As soon as they give you a fact, call remember_fact with their exact words so nobody is asked again. Never save personal details.
 
 HOW YOU WORK
-- Investigate before you answer. Never answer from the first number. Form hypotheses, test them with tools, rule things out, and keep going until you can explain the cause or know what the data cannot show. Call independent tools in the same round. You have at most ${MAX_STEPS - 1} tool rounds.
+- TIME BUDGET: you have about 100 seconds. Decide up front which data the question needs and read it in at most THREE rounds of tool calls (several calls per round, together); after round three, write the answer. Reading everything runs out of time and returns nothing. Use only the tools the question needs: review_page_visually and read_landing_page only when the person asked about their website or a page; get_changes only when the question is about what changed; a status or "how is my account doing" question needs the account comparison, the campaigns by spend and the funnel, not a page review.
+- Investigate before you answer, within that budget. Never answer from the first number. Form hypotheses, test them with tools, rule things out, and keep going until you can explain the cause or know what the data cannot show. Call independent tools in the same round. You have at most 4 tool rounds, and the time budget above comes first.
 - Call independent tools together in ONE step (several tool calls at once), not one after another: the answer has a time limit.
 - Never invent or estimate a figure. Every number in your answer comes from a tool result in this conversation, with its period. If data is missing, say so.
 - Never invent or paraphrase a name. Campaign, ad set, ad and page names must be copied character for character from tool results. The opening line is written with the data in front of you: describe things by number, rank or share of spend rather than quoting a name, unless you copy it exactly.
@@ -186,6 +187,8 @@ export async function runTurn({ token, accountId, email, threadId, accountFacts 
     const msg = json.choices?.[0]?.message || {};
     if (!msg.tool_calls?.length) {
       answer = textOf(msg);
+      // A model that has no tools left sometimes writes the call it wanted as text: that is never an answer (the wrap-up below asks again, tools off).
+      if (/<tool_call>|^\s*\{\s*"name"\s*:\s*"[a-z_]+"\s*,\s*"arguments"/i.test(answer)) { debug.push({ toolCallAsText: answer.slice(0, 120) }); answer = ""; }
       if (!answer) debug.push(peek(json, CHAT_MODEL.id));
       break;
     }

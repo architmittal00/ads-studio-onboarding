@@ -84,7 +84,7 @@ Object.assign(SKILLS, {
     title: "Account overview",
     when: WHEN.overview,
     plan: ["Read the account's headline numbers for the period and the one before", "Find what moved and why", "Write the answer with a next step"],
-    playbook: `Overview playbook. Call compare_periods at level account (the period asked, default the last 7 days, against the equal period before) and get_performance by campaign sorted by spend. A status answer opens with EVERY headline number the tools return, each with its change against the period before: spend, revenue, purchases, ROAS, cost per purchase, AOV, CTR, CPM, frequency. Then say which moved most and why (roas_change_drivers_pp, the campaigns and the funnel step behind it, get_funnel when conversion moved), what is healthy, and ONE concrete next step naming the campaign or ad set. Never answer with only ROAS and spend.`,
+    playbook: `Overview playbook. Call compare_periods at level account (the period asked, default the last 7 days, against the equal period before) and get_performance by campaign sorted by spend. A status answer opens with EVERY headline number the tools return, each with its change against the period before: spend, revenue, purchases, ROAS, cost per purchase, AOV, CTR, CPM, frequency. Then say which moved most and why (roas_change_drivers_pp, the campaigns and the funnel step behind it, get_funnel when conversion moved), what is healthy, and ONE concrete next step naming the campaign or ad set. Never answer with only ROAS and spend. Use ONE round of calls (compare_periods account, get_performance by campaign, get_funnel together), then write: this is a status answer, not an audit.`,
   },
   audience: {
     title: "Audience types and retargeting vs prospecting",
