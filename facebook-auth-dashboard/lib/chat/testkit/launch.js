@@ -8,7 +8,7 @@ import { routeEntityQuestion } from "../engine/entityRoute";
 import { route as orchRoute } from "../router";
 import { judgeAnswer, insertAddition } from "../verify";
 import { rankOverlaps } from "../tools";
-import { runLookup } from "../lookupTools";
+import { runLookup, metaApiRead } from "../lookupTools";
 import { SKILL_IDS as ORCH_IDS } from "../skills";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName, reviewPlan, executePlan } from "../launchPlan";
@@ -348,6 +348,21 @@ export async function runLaunchTests() {
       await run(account, "which ads have high CTR but low ROAS, min spend 5000 last week");
       ok("filtered ranking keeps only high-CTR, low-ROAS ads above the spend floor", /Clicky flop/.test(seen) && !/Clicky winner|Small flop|Dull flop/.test(seen) && /account_average/.test(seen), seen.slice(0, 400));
     } finally { teardown(); }
+  }
+  // the generic Meta read: GET only, the connected account or an id a tool returned, known edges, no token params
+  {
+    const got = []; graphHooks.graphGet = async (path, token, params = {}) => { got.push({ path, params }); return { data: [{ id: "1", event_type: "update_ad_set_budget" }] }; };
+    try {
+      const ctx = { token: "t", accountId: "act_111", seen: "campaign 120252523314310425", userText: "" };
+      const okR = await metaApiRead({ path: "/act_111/activities", fields: "event_type", params: { access_token: "x", since: "2026-12-01" } }, ctx);
+      ok("meta_api_read reads an allowed edge of the connected account", okR.ok && got[0]?.path === "/act_111/activities" && !("access_token" in got[0].params) && got[0].params.since === "2026-12-01", JSON.stringify(okR));
+      ok("meta_api_read refuses another account", (await metaApiRead({ path: "/act_222/campaigns" }, ctx)).ok === false);
+      ok("meta_api_read refuses an id no tool returned", (await metaApiRead({ path: "/99999999/adsets" }, ctx)).ok === false);
+      ok("meta_api_read accepts an id a tool returned", (await metaApiRead({ path: "/120252523314310425/adsets" }, ctx)).ok === true);
+      ok("meta_api_read refuses an unknown edge", (await metaApiRead({ path: "/act_111/owned_businesses" }, ctx)).ok === false);
+      const lim = await metaApiRead({ path: "/act_111/ads", limit: 5000 }, ctx);
+      ok("meta_api_read caps the page size", got[got.length - 1].params.limit === 100 && lim.ok);
+    } finally { delete graphHooks.graphGet; }
   }
   // the plan review turns short-answer questions into options
   {

@@ -85,6 +85,7 @@ const statusFor = (name, a = {}) => {
   if (name === "find_ads") return "Looking up your ads…";
   if (name === "list_audiences") return "Reading your audiences…";
   if (name === "app_read") return "Reading the account setup…";
+  if (name === "meta_api_read") return "Asking Meta directly…";
   if (name === "list_entities") return `Looking up your ${a.level === "adset" ? "ad sets" : "campaigns"}…`;
   return "Working…";
 };
