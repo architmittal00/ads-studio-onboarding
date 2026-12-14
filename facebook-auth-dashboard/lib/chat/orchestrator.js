@@ -19,9 +19,9 @@ const bill = (usage, json) => {
   usage.costUsd += typeof u.cost === "number" ? u.cost : ((u.prompt_tokens || 0) * CHAT_MODEL.in + (u.completion_tokens || 0) * CHAT_MODEL.out) / 1e6;
 };
 
-// The small quick calls (reading the question into skills, judging an answer) use the fast model; only the tool-using agent may use the main one. Env CHAT_ORCH_MODEL_ID sets the agent's model (default: main); a request may ask for "fast" to compare.
+// The small quick calls (reading the question into skills, judging an answer) use the fast model; only the tool-using agent may use the main one. The agent runs on the fast model by default (live A/B: the main model took 2-3x longer with the same answer quality); env CHAT_ORCH_MODEL_ID sets another, a request may ask for "main" to compare.
 const quick = (signal) => (msgs, o) => chat({ messages: msgs, model: UNDERSTAND_MODEL.id, maxTokens: o?.maxTokens || 400, fast: true, signal, timeoutMs: 25000 });
-const agentModelFor = (choice) => (choice === "fast" ? UNDERSTAND_MODEL.id : process.env.CHAT_ORCH_MODEL_ID || CHAT_MODEL.id);
+const agentModelFor = (choice) => (choice === "main" ? CHAT_MODEL.id : process.env.CHAT_ORCH_MODEL_ID || UNDERSTAND_MODEL.id);
 
 /** params: what runChatTurn got (token, accountId, history, message, usage, signal...). hooks.operate: the operator's turn (null when it has nothing to do). */
 export async function runOrchestrated(params, hooks = {}) {
