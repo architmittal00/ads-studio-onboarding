@@ -629,6 +629,15 @@ export async function runLaunchTests() {
       ok("a side question during a launch is answered before the open questions", /Website visitors 30d[^\n]*updated 2023-11-14/.test(t.text) && /still need/i.test(t.text) && t.text.indexOf("Website visitors 30d") < t.text.search(/still need/i), t.text);
     } finally { teardown(); }
   }
+  // the model typed a list of audiences from memory: it is sent back to look them up (sort, sizes and dates come from the account)
+  {
+    const typed = "Here are the audiences:\n- **WV 90D** (website visitors): 4.3M\n- **Engagers** (engagement): 3M\n- **Buyers** (customer list): 10K";
+    const { account } = setup([say(typed), call("list_audiences", { sort: "updated_desc", limit: 2, show_to_person: true }), say("Here they are.")]);
+    try {
+      const t = await run(account, "which audiences were recently updated?");
+      ok("an audience list typed from memory is replaced by the looked-up one", /updated 2023-11-14/.test(t.text) && !/WV 90D/.test(t.text), t.text);
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);
