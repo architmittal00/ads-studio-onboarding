@@ -577,7 +577,7 @@
 .kpi.hoverable:hover, .kpi.hoverable:focus-visible { transform: translateY(-2px); box-shadow: var(--shadow-sm), 0 0 0 1px rgba(var(--purple-rgb), 0.35); }
 .barRow.hoverable, .divRow.hoverable, .fRow.hoverable { padding: 3px 6px; margin: 0 -6px; }
 .barRow.hoverable:hover .barFill, .fRow.hoverable:hover .fBar { filter: brightness(1.12); }
-.tip { position: absolute; z-index: 20; pointer-events: none; display: flex; flex-direction: column; gap: 2px; max-width: 280px; padding: 8px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--border2); box-shadow: var(--shadow-sm), 0 6px 18px rgba(0, 0, 0, 0.16); font-size: 11.5px; line-height: 1.35; color: var(--t2); font-variant-numeric: tabular-nums; }
+.tip { position: absolute; z-index: 20; pointer-events: none; display: flex; flex-direction: column; gap: 2px; max-width: 280px; padding: 8px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border2); box-shadow: var(--shadow-sm), 0 6px 18px rgba(0, 0, 0, 0.16); font-size: 11.5px; line-height: 1.35; color: var(--t2); font-variant-numeric: tabular-nums; }
 .tipHead { font-weight: 800; color: var(--t1); overflow-wrap: anywhere; }
 .tipLine { color: var(--t2); }
 .tipLine:last-child { color: var(--t3); }
