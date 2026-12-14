@@ -20,7 +20,7 @@ function TipBox({ tip }) {
   if (!tip) return null;
   const flip = tip.x > tip.w * 0.6;
   return (
-    <div className={styles.tip} style={{ left: tip.x, top: tip.y, transform: `translate(${flip ? "calc(-100% - 12px)" : "12px"}, -110%)` }} role="status">
+    <div className={styles.tip} style={{ left: tip.x, top: tip.y, transform: `translate(${flip ? "calc(-100% - 12px)" : "12px"}, ${tip.y < 120 ? "16px" : "-110%"})` }} role="status">
       {tip.lines.map((l, i) => <span key={i} className={i === 0 ? styles.tipHead : styles.tipLine}>{l}</span>)}
     </div>
   );
@@ -266,7 +266,7 @@ function Waterfall({ v }) {
   const Y = (x) => PT + (1 - (x - lo) / ((hi - lo) || 1)) * (H - PT - PB);
   const bw = (W - PL * 2) / bars.length;
   return (
-    <div className={`${styles.svgScroll} ${styles.hoverWrap}`} ref={t.ref}><TipBox tip={t.tip} /><svg viewBox={`0 0 ${W} ${H}`} className={styles.wfSvg} role="img" aria-label={v.title}>
+    <div className={styles.hoverWrap} ref={t.ref}><TipBox tip={t.tip} /><div className={styles.svgScroll}><svg viewBox={`0 0 ${W} ${H}`} className={styles.wfSvg} role="img" aria-label={v.title}>
       {bars.map((b, i) => {
         const x = PL + i * bw + bw * 0.18; const w = bw * 0.64; const y1 = Y(Math.max(b.from, b.to)); const y2 = Y(Math.min(b.from, b.to));
         return (
@@ -277,7 +277,7 @@ function Waterfall({ v }) {
           </g>
         );
       })}
-    </svg></div>
+    </svg></div></div>
   );
 }
 
@@ -290,14 +290,15 @@ function Quadrant({ v, onAsk }) {
   const W = 640; const H = 260; const P = 30;
   const maxX = Math.max(...v.points.map((p) => p.x)) * 1.05; const maxY = Math.max(...v.points.map((p) => p.y), v.avgRoas * 1.2) * 1.08;
   const X = (x) => P + (x / maxX) * (W - P * 1.5); const Y = (y) => H - P - (y / maxY) * (H - P * 1.6);
-  const top = [...v.points].sort((a, b) => b.x - a.x).slice(0, 4);
+  const top = [...v.points].sort((a, b) => b.x - a.x).slice(0, 2);
   const tipFor = (p) => [p.name, `Spend ${p.xText} · ROAS ${p.yText}`, `${QUAD[p.quad]?.[0] || ""}: ${QUAD_HINT[p.quad] || ""}`, ...(v.avgRoas ? [`${p.y >= v.avgRoas ? "+" : ""}${Math.round(((p.y - v.avgRoas) / v.avgRoas) * 1000) / 10}% vs the account's ${v.avgRoas}x`] : []), ...(onAsk ? ["Click to ask about it"] : [])];
   const shown = (p) => only === null || p.quad === only;
   const named = (p) => hot === p.name || (only !== null ? p.quad === only && top.includes(p) : top.includes(p));
   return (
     <div>
-      <div className={`${styles.svgScroll} ${styles.hoverWrap}`} ref={t.ref}>
+      <div className={styles.hoverWrap} ref={t.ref}>
         <TipBox tip={t.tip} />
+        <div className={styles.svgScroll}>
         <svg viewBox={`0 0 ${W} ${H}`} className={styles.quadSvg} role="img" aria-label={v.title}>
           <line x1={P} x2={W - 8} y1={Y(v.avgRoas)} y2={Y(v.avgRoas)} className={styles.quadLine} />
           <line x1={X(v.midX)} x2={X(v.midX)} y1={8} y2={H - P} className={styles.quadLine} />
@@ -315,6 +316,7 @@ function Quadrant({ v, onAsk }) {
           <text x={W / 2} y={H - 4} textAnchor="middle" className={styles.quadAxis}>spend →</text>
           <text x={10} y={H / 2} className={styles.quadAxis} transform={`rotate(-90 10 ${H / 2})`} textAnchor="middle">ROAS →</text>
         </svg>
+        </div>
       </div>
       <div className={styles.legend}>{Object.entries(QUAD).map(([k, [name]]) => (
         <button key={k} type="button" className={`${styles.legendItem} ${styles.legendBtn} ${only === k ? styles.legendOn : ""}`} aria-pressed={only === k} title={QUAD_HINT[k]} onClick={() => setOnly(only === k ? null : k)}>
