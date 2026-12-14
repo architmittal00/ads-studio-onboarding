@@ -92,22 +92,27 @@ export { Cancelled };
 export async function complete(messages, withTools, model = CHAT_MODEL.id, maxTokens = 7000, signal) {
   let res;
   let text;
+  // Hidden reasoning made a single tool round take 40 s on a long conversation: it is switched off (CHAT_REASONING=on turns it back on), and a provider that rejects the setting is asked again without it. A final write (no tools) is sent to the fastest provider.
+  const send = async (noReasoning) => fetch(`${(process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "")}/chat/completions`, {
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(75000)]) : AbortSignal.timeout(75000),
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "HTTP-Referer": process.env.APP_URL || "http://localhost", "X-Title": "Sentinel chat" },
+    body: JSON.stringify({
+      model,
+      messages,
+      ...(withTools ? { tools: ALL_TOOLS, tool_choice: "auto" } : {}),
+      temperature: 0.2,
+      max_tokens: maxTokens,
+      usage: { include: true },
+      provider: { data_collection: "deny", ...(withTools ? {} : { sort: "throughput" }) },
+      ...(noReasoning ? { reasoning: { enabled: false } } : {}),
+    }),
+  });
   try {
-    res = await fetch(`${(process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "")}/chat/completions`, {
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(75000)]) : AbortSignal.timeout(75000),
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "HTTP-Referer": process.env.APP_URL || "http://localhost", "X-Title": "Sentinel chat" },
-      body: JSON.stringify({
-        model,
-        messages,
-        ...(withTools ? { tools: ALL_TOOLS, tool_choice: "auto" } : {}),
-        temperature: 0.2,
-        max_tokens: maxTokens,
-        usage: { include: true },
-        provider: { data_collection: "deny" },
-      }),
-    });
+    const noReasoning = process.env.CHAT_REASONING !== "on";
+    res = await send(noReasoning);
     text = await res.text();
+    if (noReasoning && !res.ok && /reasoning/i.test(text)) { res = await send(false); text = await res.text(); }
   } catch (e) {
     if (signal?.aborted) throw new Cancelled();
     throw e;
