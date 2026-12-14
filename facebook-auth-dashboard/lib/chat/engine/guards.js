@@ -251,7 +251,7 @@ export function accountScalarFrame(question, today, lastFrame = null) {
     // "How is my account doing over the last 7 days?" asks for a read of the whole account, not two numbers: more than a day or two goes to the account review (spend, revenue, purchases, cost per purchase, funnel, what moved).
     const days = dates ? Math.round((Date.parse(dates.until) - Date.parse(dates.since)) / 86400000) + 1 : periodFromText(q, today);
     if (Number(days) >= 3) return null;
-    return { metrics: ["roas", "spend"], since: dates?.since || null, until: dates?.until || null, last_n_days: dates ? null : periodFromText(q, today) };
+    return { metrics: ["roas", "spend"], context: ["purchases", "cost_per_purchase"], since: dates?.since || null, until: dates?.until || null, last_n_days: dates ? null : periodFromText(q, today) };
   }
   // "how does that compare to the account?": the item the conversation is on, set against the account (the entity numbers skill), not the account's own number
   if (/\b(compare[sd]?|vs\.?|versus|against|relative to)\b[^.?!]*\baccount\b/i.test(q) && /\b(that|it|this|its|them|those|these)\b/i.test(q) && /^\s*(how|what|and|is|are|does|do)\b/i.test(q)) return null;
@@ -269,7 +269,10 @@ export function accountScalarFrame(question, today, lastFrame = null) {
   const d = datesFromText(q, today);
   const words = d ? null : periodFromText(q, today);
   const carry = !d && !words && continuesLast(q) ? lastFrame?.slots : null;
-  return { metrics: metrics.slice(0, 4), since: d?.since || carry?.since || null, until: d?.until || carry?.until || null, last_n_days: d ? null : words || (carry && !carry.since ? carry.last_n_days || null : null) };
+  // one number alone is a thin answer: the figures that explain it ride along as context (they feed the sentence, not extra tiles)
+  const CONTEXT = { roas: ["spend", "purchases", "cost_per_purchase"], spend: ["purchases", "roas"], purchases: ["spend", "cost_per_purchase", "roas"], cost_per_purchase: ["spend", "purchases", "roas"], revenue: ["spend", "roas", "purchases"] };
+  const context = metrics.length === 1 ? (CONTEXT[metrics[0]] || []).filter((m) => STAT_SPEC[m]) : [];
+  return { metrics: metrics.slice(0, 4), ...(context.length ? { context } : {}), since: d?.since || carry?.since || null, until: d?.until || carry?.until || null, last_n_days: d ? null : words || (carry && !carry.since ? carry.last_n_days || null : null) };
 }
 
 // ── a ranking inside a named scope ("Which creatives inside the LAL CBO 21 October campaign have the worst cart-to-purchase rate?") ──
@@ -439,8 +442,11 @@ const PLURAL_RANK = /\b(top|best|worst|highest|lowest|biggest|largest|most|least
  */
 /** "Which ad sets wasted money?", "what is burning my budget?": spend that bought little. Judged by cost per purchase (the worst first) against the account's own. */
 const WASTE_Q = /\b(wast(?:ed|e|es|ing)|burn(?:ed|ing|s|t)?|bleed(?:ing|s)?|losing money|lost money|inefficient|overspen(?:d|ding|t)|not converting|no purchases|dead spend|money (?:down the drain|drain))\b/i;
+// "video, static or carousel?", "which creative format works best": a question about FORMATS, not a ranking of ads (the format breakdown tool answers it)
+export const FORMAT_Q = /\b(video|static|carousel|catalog|image)s?\b[^.?!]*\b(or|vs\.?|versus)\b[^.?!]*\b(video|static|carousel|catalog|image)s?\b|\b(creative|ad) (format|type)s?\b|\bformats?\b[^.?!]*\b(work|perform|best|win)/i;
 export function plainRankingFrame(question, today, lastFrame = null) {
   const q = String(question || "");
+  if (FORMAT_Q.test(q)) return null;
   if (WASTE_Q.test(q) && !DECIDE_Q.test(q) && !dimensionsNamed(q).length && !/\b(why|explain|mean|means|how (do|can) i)\b/i.test(q)) {
     const lvl = /\bad ?sets?\b|\badsets?\b/i.test(q) ? "adset" : /\bcampaigns?\b/i.test(q) ? "campaign" : /\b(ads?|creatives?)\b/i.test(q) ? "ad" : "adset";
     const dates = datesFromText(q, today);

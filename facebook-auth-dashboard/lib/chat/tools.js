@@ -384,6 +384,14 @@ export const TOOL_DEFS = [
   {
     type: "function",
     function: {
+      name: "get_format_breakdown",
+      description: "How each creative FORMAT performs: Video, Image (static), Carousel, Catalog and Partnership ads, grouped from the ads' real creatives, with ads, spend, share of spend, purchases, ROAS and cost per purchase for the period. Use it for 'which creative format / type works best', 'video vs static vs carousel', 'do partnership ads beat normal ads'.",
+      parameters: { type: "object", properties: { last_n_days: { type: "integer", description: "1-90, ending yesterday. Default 30." } } },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "read_landing_page",
       description: "Reads one public web page (a landing, collection or product page the ads send people to) and returns its title, headings, button texts, prices and what trust/offer elements appear in its text. Use it for conversion-rate (CRO) questions when the person gives a URL. Text only: it cannot see design, images, speed or JavaScript-added content.",
       parameters: { type: "object", properties: { url: { type: "string", description: "Full https:// address" } }, required: ["url"] },
@@ -967,6 +975,23 @@ async function runToolInner(name, args, ctx) {
     const tracedAds = allPages.reduce((t, g) => t + g.ads, 0);
     const otherPages = allPages.length - pages.length;
     return { period, order_by: orderBy, pages, coverage: { ads_read: rows.length, ads_read_is_capped_at: rows.length >= 200 ? 200 : null, ads_on_the_pages_shown: shownAds, ads_on_other_pages_not_shown: tracedAds - shownAds, other_pages_not_shown: otherPages, catalog_ads_without_a_single_page: catalogAds, ads_whose_page_could_not_be_resolved: unresolvedAds, spend_traced_to_a_page_pct: totalSpend > 0 ? Math.round((tracedSpend / totalSpend) * 100) : null }, visuals: takeListed(ctx), visual_ids: [barId, id] };
+  }
+  if (name === "get_format_breakdown") {
+    const period = periodOf({ last_n_days: a.last_n_days || 30 }, ctx.today, "a");
+    const adRows = await insightRows(ctx, "ad", period, { keys: ["spend", "purchases", "revenue"], topBySpend: 200 });
+    const rows = adRows.map((raw) => { const m = deriveRowMetrics(raw, ["spend", "purchases", "revenue"], []); return { id: raw.ad_id, spend: Number(m.spend) || 0, purchases: Number(m.purchases) || 0, revenue: Number(m.revenue) || 0 }; });
+    let details = {};
+    try { details = await fetchAdDetails(rows.map((r) => r.id), ctx.token); } catch { /* formats stay unknown */ }
+    const groups = new Map(); let unknown = 0;
+    const totalSpend = rows.reduce((t, r) => t + r.spend, 0); const totalRev = rows.reduce((t, r) => t + r.revenue, 0);
+    for (const r of rows) {
+      const kind = details[r.id]?.kind;
+      if (!kind) { unknown += 1; continue; }
+      if (!groups.has(kind)) groups.set(kind, { format: kind, ads: 0, spend: 0, purchases: 0, revenue: 0 });
+      const g = groups.get(kind); g.ads += 1; g.spend += r.spend; g.purchases += r.purchases; g.revenue += r.revenue;
+    }
+    const formats = [...groups.values()].sort((x, y) => y.spend - x.spend).map((g) => ({ ...g, spend: round(g.spend), revenue: round(g.revenue), share_of_spend_pct: totalSpend > 0 ? Math.round((g.spend / totalSpend) * 1000) / 10 : null, roas: g.spend > 0 ? round(g.revenue / g.spend) : null, cost_per_purchase: g.purchases > 0 ? round(g.spend / g.purchases) : null, thin_volume: g.purchases < 20 || g.spend < 0.02 * totalSpend }));
+    return { period, formats, account: { spend: round(totalSpend), roas: totalSpend > 0 ? round(totalRev / totalSpend) : null }, coverage: { ads_read: rows.length, ads_read_is_capped_at: rows.length >= 200 ? 200 : null, ads_whose_format_is_unknown: unknown }, note: "Formats are grouped from the ads' creatives: Partnership (branded content) beats Catalog, then Carousel, Video, Image. A format with thin_volume has too few purchases or too little spend to call a winner." };
   }
   if (name === "read_landing_page") { assertAllowedUrl(ctx, a.url); return readPage(a.url); }
   if (name === "review_page_visually") {

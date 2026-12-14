@@ -68,6 +68,7 @@ const statusFor = (name, a = {}) => {
   if (name === "get_changes") return "Checking what was changed in the account…";
   if (name === "get_funnel") return `Walking the conversion funnel${a.split_by && a.split_by !== "none" ? ` by ${a.split_by}` : ""}…`;
   if (name === "get_landing_pages") return "Finding the pages your ads send traffic to…";
+  if (name === "get_format_breakdown") return "Comparing creative formats (video, static, carousel…)…";
   if (name === "remember_fact") return "Saving that to your account context…";
   if (name === "review_page_visually") { try { return `Opening ${new URL(a.url).hostname} and taking screenshots…`; } catch { return "Taking screenshots of the page…"; } }
   if (name === "read_landing_page") { try { return `Reading ${new URL(a.url).hostname}…`; } catch { return "Reading the page…"; } }

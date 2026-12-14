@@ -254,7 +254,7 @@ async function rankedScope(run, { emit }) {
 // ── the account's own number(s) for a period (skill: account metrics) ─────────────────────────────────────────────────────────
 async function accountMetrics(run, { emit }) {
   const s = run.slots;
-  const args = { metrics: s.metrics, ...(s.since ? { since: s.since, until: s.until } : { last_n_days: s.last_n_days || 7 }) };
+  const args = { metrics: [...new Set([...(s.metrics || []), ...(s.context || [])])].slice(0, 4), ...(s.since ? { since: s.since, until: s.until } : { last_n_days: s.last_n_days || 7 }) };
   defaultPeriod(run, s.last_n_days || 7, !!(s.since || s.last_n_days));
   const r = await call(run, "The account's numbers for the period", "get_account_metrics", args);
   emit(0); emit(1);
