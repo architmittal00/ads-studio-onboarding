@@ -290,7 +290,7 @@ function Quadrant({ v, onAsk }) {
   const W = 640; const H = 260; const P = 30;
   const maxX = Math.max(...v.points.map((p) => p.x)) * 1.05; const maxY = Math.max(...v.points.map((p) => p.y), v.avgRoas * 1.2) * 1.08;
   const X = (x) => P + (x / maxX) * (W - P * 1.5); const Y = (y) => H - P - (y / maxY) * (H - P * 1.6);
-  const top = [...v.points].sort((a, b) => b.x - a.x).slice(0, 4);
+  const top = [...v.points].sort((a, b) => b.x - a.x).slice(0, 2);
   const tipFor = (p) => [p.name, `Spend ${p.xText} · ROAS ${p.yText}`, `${QUAD[p.quad]?.[0] || ""}: ${QUAD_HINT[p.quad] || ""}`, ...(v.avgRoas ? [`${p.y >= v.avgRoas ? "+" : ""}${Math.round(((p.y - v.avgRoas) / v.avgRoas) * 1000) / 10}% vs the account's ${v.avgRoas}x`] : []), ...(onAsk ? ["Click to ask about it"] : [])];
   const shown = (p) => only === null || p.quad === only;
   const named = (p) => hot === p.name || (only !== null ? p.quad === only && top.includes(p) : top.includes(p));
