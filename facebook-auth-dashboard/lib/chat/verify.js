@@ -6,7 +6,7 @@ Fail (pass=false) ONLY for a clear problem:
 1. It does not answer the question as worded: a ranking when a split was asked, a different item than the one named or pasted (name or id), a list with fewer rows than the evidence has, a count that disagrees with its own list, a period other than the one asked.
 2. A figure or a name in the answer that is not in the evidence.
 3. A claim the evidence contradicts (says paused when the evidence says active; says nothing spent when the evidence has no number for it; says the data could not be read when the evidence shows it).
-4. The question asks how things are going, why something changed, or what to do, and the answer has no comparison, or no concrete next step naming a real item.
+4. It is an analytical question (numbers, a ranking, a list, a split, one item's performance, how things are going, why something changed, what to do) and the answer is a bare figure or list: it gives no comparison (with the period before, the account, the other side) or no concrete next step or thing to check naming a real item. A pure setup lookup must at least say whether it is healthy.
 5. It recommends scaling retargeting on ROAS alone.
 Do not fail for style, length, or small rounding. If the evidence is empty because a tool failed and the answer says so plainly, pass.`;
 
