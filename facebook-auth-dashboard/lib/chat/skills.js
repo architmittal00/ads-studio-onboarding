@@ -59,10 +59,87 @@ Read patterns across ads (format, hook, offer, angle) from the names and say wha
   },
 };
 
+// What each skill is FOR. The orchestrator reads these (it is told nothing else about when to use which), so a new kind of question is handled by adding or editing a skill here, never by adding a routing rule.
+const WHEN = {
+  rca: "Why a number changed or dropped, root cause, 'what happened'.",
+  funnel: "Where people drop between click and purchase, conversion leaks, cart abandonment.",
+  creative: "How ads / creatives perform, fatigue, which ads to pause, scale or test next.",
+  audit: "A full review or audit of the ad account over a longer period.",
+  cro: "The website, store or landing page conversion, page reviews.",
+  budget: "Budgets, pacing, what to scale or cut, where to move money.",
+  general: "Advice or explanation about ads and e-commerce that needs little or no data.",
+  overview: "How the account is doing right now or over a period ('how is my account doing', 'how did we do this month'): the headline numbers and what moved.",
+  audience: "Retargeting vs prospecting, cold vs warm, new vs existing customers, which audiences or audience types work, lists of retargeting or prospecting campaigns / ad sets.",
+  entity: "One named (or pasted-id) campaign, ad set or ad: its numbers, status, budget, settings, whether it is delivering.",
+  listing: "Lists of campaigns, ad sets or ads (active, paused, by name, by campaign) with their numbers.",
+  formats: "Which creative format (video, static image, carousel, catalog, partnership) works best.",
+  setup: "How the account is set up: pixels and events, custom conversions, audiences inventory, balance and spend cap, automated rules, partnership ads, targeting searches (interests, locations, languages), ad previews, change history.",
+  recall: "A question about what an earlier answer in this conversation said ('the first one you listed', 'how many did you show', 'why did you say that').",
+  compare: "Comparing two campaigns, ad sets, ads, formats, audiences or periods.",
+};
+for (const [id, when] of Object.entries(WHEN)) if (SKILLS[id]) SKILLS[id].when = when;
+
+Object.assign(SKILLS, {
+  overview: {
+    title: "Account overview",
+    when: WHEN.overview,
+    plan: ["Read the account's headline numbers for the period and the one before", "Find what moved and why", "Write the answer with a next step"],
+    playbook: `Overview playbook. Call compare_periods at level account (the period asked, default the last 7 days, against the equal period before) and get_performance by campaign sorted by spend. A status answer opens with EVERY headline number the tools return, each with its change against the period before: spend, revenue, purchases, ROAS, cost per purchase, AOV, CTR, CPM, frequency. Then say which moved most and why (roas_change_drivers_pp, the campaigns and the funnel step behind it, get_funnel when conversion moved), what is healthy, and ONE concrete next step naming the campaign or ad set. Never answer with only ROAS and spend.`,
+  },
+  audience: {
+    title: "Audience types and retargeting vs prospecting",
+    when: WHEN.audience,
+    plan: ["Classify every ad set as retargeting or prospecting from its targeting", "Add up spend, revenue and ROAS per side", "Write the answer with caveats and a next step"],
+    playbook: `Audience playbook. For retargeting vs prospecting, cold vs warm, new vs existing customers, or a list of retargeting / prospecting campaigns or ad sets: call get_audience_split FIRST. It classifies every ad set from its real targeting (a custom audience that is not a lookalike, or a retargeting / RT name = retargeting; everything else, including broad and Advantage+, = prospecting) and returns each side's share of revenue and of spend, ROAS, cost per purchase, its campaigns and its top ad sets. Never answer this by searching campaign names for "retarget" or by ranking campaigns. Lists must come from the same classification, with spend, revenue and ROAS for each. State the caveat when ad sets have no audience signal (the retargeting share is a floor). Retargeting is never scaled on ROAS alone: its ROAS is high and capped by audience size, so check frequency and audience size (get_performance with frequency, list_audiences) before suggesting more budget, and say that prospecting feeds it. Use list_audiences for the audience inventory and sizes.`,
+  },
+  entity: {
+    title: "One campaign, ad set or ad",
+    when: WHEN.entity,
+    plan: ["Find the exact item by name or id", "Read its numbers and settings", "Write the answer with its status and a next step"],
+    playbook: `Entity playbook. Find the exact item first: a pasted Meta id goes to app_read entity_details (or find_* with that id's parent), a name to find_campaigns / find_adsets / find_ads; copy the id from the result. Then read its numbers with get_entity_metrics (the period asked, default the last 7 days, against the period before) and its status and budget from the lookup. Never conclude that an item had no spend because it is missing from a ranking: look it up. An item that is ACTIVE but shows no spend is a delivery problem to check (budget, schedule, audience, review status), never "paused". Say its status in the answer, compare it with the account's numbers, and give one next step.`,
+  },
+  listing: {
+    title: "Lists of campaigns, ad sets and ads",
+    when: WHEN.listing,
+    plan: ["Read the full list with its numbers", "Write every row", "Say what stands out"],
+    playbook: `Listing playbook. For "the active / paused campaigns" call find_campaigns with status "active" / "paused" and an empty query (never a name search); for ad sets of a campaign find_adsets with its campaign_id; for ads find_ads. List EVERY row the lookup returns (it says total_matches: if fewer are shown, say "showing N of M"), each with its status and, when the lookup has them, spend and ROAS of the last 7 days and its budget, as a short table. If the numbers could not be read, say so and never say which items spent. Then one line on what stands out (the biggest spender, an active one with no spend, a paused one that was recently running) and a next step.`,
+  },
+  formats: {
+    title: "Creative formats",
+    when: WHEN.formats,
+    plan: ["Group the ads by their real creative format", "Compare spend share, ROAS and cost per purchase", "Write the verdict with the thin-volume caveat"],
+    playbook: `Formats playbook. Call get_format_breakdown (Video, Image, Carousel, Catalog, Partnership, from each ad's real creative). Compare formats on ROAS and cost per purchase TOGETHER WITH their share of spend; call a winner only when its volume is not thin, and name the formats too thin to judge. End with one thing to test or shift. Never answer with the top single ad.`,
+  },
+  setup: {
+    title: "Account setup and assets",
+    when: WHEN.setup,
+    plan: ["Look the setup up with the app's own reads", "Say whether it is healthy", "Write the answer with a next step"],
+    playbook: `Setup playbook. Use app_read for the setup facts (pixels, pixel_events, custom_conversions, balances, low_balance, rules_check, custom_rules, partnership_*, interest_search, targeting_search, ad_preview, entity_history, recent_changes, ad_creative for an ad's text) and list_audiences for audiences. After the lookup say what it MEANS: healthy or a problem (a pixel that has not fired for days, an audience too small to deliver, a spend cap close to its limit), how it compares, and the one next step. A list or a figure with no reading of it is a failed answer. Ids for app_read come from find_* results, never from memory.`,
+  },
+  recall: {
+    title: "What an earlier answer said",
+    when: WHEN.recall,
+    plan: ["Find it in the conversation", "Quote it exactly"],
+    playbook: `Recall playbook. The answer is in this conversation: read the earlier messages and quote the item, number or list exactly. Count the rows you actually listed. Make no tool call unless the earlier answer does not contain it. If it is not in the conversation, say so.`,
+  },
+  compare: {
+    title: "Compare two things",
+    when: WHEN.compare,
+    plan: ["Read both on the same period", "Compare on the metrics that matter", "Say which wins and why"],
+    playbook: `Compare playbook. Read each item with get_entity_metrics (or compare_periods for two periods, get_format_breakdown for formats, get_audience_split for audience types) on the SAME period. Compare spend, ROAS, cost per purchase and purchases together, say which is better and by how much, flag thin volume, and end with one next step.`,
+  },
+});
+
 export const SKILL_IDS = Object.keys(SKILLS);
+export const MAX_SKILLS = 3;
+
+/** One line per skill for the orchestrator's prompt: the skills are described to the model, never wired to wordings. */
+export function describeSkills() {
+  return SKILL_IDS.map((id) => `- ${id}: ${SKILLS[id].when || SKILLS[id].title}`).join("\n");
+}
 
 export function playbooksFor(ids) {
-  const picked = (ids || []).filter((id) => SKILLS[id]).slice(0, 2);
+  const picked = (ids || []).filter((id) => SKILLS[id]).slice(0, MAX_SKILLS);
   const use = picked.length ? picked : ["general"];
   return { ids: use, text: use.map((id) => `### Skill: ${SKILLS[id].title}\n${SKILLS[id].playbook}`).join("\n\n"), plan: SKILLS[use[0]].plan };
 }

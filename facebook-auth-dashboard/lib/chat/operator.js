@@ -117,7 +117,7 @@ const STATUS_WORDS = (s) => String(s || "").toLowerCase().replace(/_/g, " ");
 const SUBTYPE_OF = { website: "WEBSITE", engagement: "ENGAGEMENT", lookalike: "LOOKALIKE", customer_list: "CUSTOM", instagram: "IG_BUSINESS", catalog: "CLAIM" };
 const bound = (a) => Number(a.approximate_count_upper_bound) || 0;
 
-async function listAudiencesTool(env, a) {
+export async function listAudiencesTool(env, a) {
   const all = await fetchAudiences(env);
   const seen = new Set();
   let rows = all.filter((x) => { const k = x.name.trim().toLowerCase(); return seen.has(k) ? false : (seen.add(k), true); });
@@ -136,7 +136,7 @@ async function listAudiencesTool(env, a) {
 
 const targetingNames = (t) => ({ audiences: (t?.custom_audiences || []).map((x) => x.name || x.id), excluded: (t?.excluded_custom_audiences || []).map((x) => x.name || x.id) });
 const ID_ONLY = /^\d{8,}$/;
-async function findAdsetsTool(ctx, a) {
+export async function findAdsetsTool(ctx, a) {
   if (ID_ONLY.test(String(a.campaign_id || ""))) {
     const r = await graphGetAllPages(`/${a.campaign_id}/adsets`, ctx.token, { fields: "id,name,effective_status,created_time,daily_budget,lifetime_budget,optimization_goal,campaign{name},targeting{custom_audiences,excluded_custom_audiences}", limit: 100 }).catch(() => ({ data: [] }));
     const rows = (r.data || []).filter((d) => d.effective_status !== "DELETED").map((d) => ({ id: d.id, name: d.name, status: STATUS_WORDS(d.effective_status), created: String(d.created_time || "").slice(0, 16), campaign: d.campaign?.name, daily_budget: d.daily_budget ? Number(d.daily_budget) / 100 : undefined, goal: d.optimization_goal, ...targetingNames(d.targeting) })).sort((x, y) => String(y.created).localeCompare(String(x.created)));
@@ -153,7 +153,7 @@ async function findAdsetsTool(ctx, a) {
   rows.sort((x, y) => String(y.created || "").localeCompare(String(x.created || "")));
   return rows.length ? { note: "Every ad set whose name has these words. Use the id of the row whose name is exactly what the person called the ad set.", ad_sets: rows } : { ad_sets: [], note: "No ad set matched those words. Try fewer or different words." };
 }
-async function findLevelTool(ctx, level, a) {
+export async function findLevelTool(ctx, level, a) {
   if (level === "ad" && (ID_ONLY.test(String(a.adset_id || "")) || ID_ONLY.test(String(a.campaign_id || "")))) {
     const parent = ID_ONLY.test(String(a.adset_id || "")) ? a.adset_id : a.campaign_id;
     const r = await graphGetAllPages(`/${parent}/ads`, ctx.token, { fields: "id,name,effective_status,adset{name}", limit: 100 }).catch(() => ({ data: [] }));

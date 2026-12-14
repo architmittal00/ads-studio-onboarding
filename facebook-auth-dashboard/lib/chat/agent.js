@@ -1,4 +1,5 @@
 import { TOOL_DEFS, accountMeta, forModel, hostOf, runTool, todayIn, urlsIn } from "./tools";
+import { LOOKUP_DEFS, LOOKUP_NAMES, runLookup } from "./lookupTools";
 import { CHAT_MODEL, FALLBACK_MODEL, MAX_TURN_USD } from "./models";
 import { Cancelled } from "./llm";
 import { playbooksFor } from "./skills";
@@ -10,7 +11,8 @@ import { headlineOf, stripUngrounded, ungroundedQuotes } from "./grounding";
 // One chat turn: the model answers from read-only Meta tools in a capped loop on an open-weight model via OpenRouter.
 // Spend (OpenRouter's own cost accounting) is accumulated in the caller's `usage` object so it is recorded even if the turn fails.
 
-const MAX_STEPS = 10;
+const MAX_STEPS = 12;
+const ALL_TOOLS = [...TOOL_DEFS, ...LOOKUP_DEFS]; // every skill uses the same belt: the analysis tools and the read-only look-ups
 
 // No fixed template: the agent decides the shape of each answer from what the question needs. `shape` is only a hint from the router.
 const RESPONSE_DESIGN = (shape) => `RESPONSE DESIGN. Decide the shape of THIS answer from what THIS question needs; never reuse a template or the structure of an earlier answer. The router's hint is "${shape}" (a lookup, a diagnosis, a page/creative review, a comparison of options, advice, an explanation, or a clarifying question); override it if the question needs something else.
@@ -73,13 +75,18 @@ const statusFor = (name, a = {}) => {
   if (name === "remember_fact") return "Saving that to your account context…";
   if (name === "review_page_visually") { try { return `Opening ${new URL(a.url).hostname} and taking screenshots…`; } catch { return "Taking screenshots of the page…"; } }
   if (name === "read_landing_page") { try { return `Reading ${new URL(a.url).hostname}…`; } catch { return "Reading the page…"; } }
+  if (name === "find_campaigns") return "Looking up your campaigns…";
+  if (name === "find_adsets") return "Looking up your ad sets…";
+  if (name === "find_ads") return "Looking up your ads…";
+  if (name === "list_audiences") return "Reading your audiences…";
+  if (name === "app_read") return "Reading the account setup…";
   if (name === "list_entities") return `Looking up your ${a.level === "adset" ? "ad sets" : "campaigns"}…`;
   return "Working…";
 };
 
 export { Cancelled };
 
-async function complete(messages, withTools, model = CHAT_MODEL.id, maxTokens = 7000, signal) {
+export async function complete(messages, withTools, model = CHAT_MODEL.id, maxTokens = 7000, signal) {
   let res;
   let text;
   try {
@@ -90,7 +97,7 @@ async function complete(messages, withTools, model = CHAT_MODEL.id, maxTokens = 
       body: JSON.stringify({
         model,
         messages,
-        ...(withTools ? { tools: TOOL_DEFS, tool_choice: "auto" } : {}),
+        ...(withTools ? { tools: ALL_TOOLS, tool_choice: "auto" } : {}),
         temperature: 0.2,
         max_tokens: maxTokens,
         usage: { include: true },
@@ -136,7 +143,7 @@ const WRAP_UP = "Write your final answer now from the tool results above (or fro
  * history: earlier turns [{role, content}]. budgetUsd: stop calling the model once this much has been spent this turn.
  * usage: caller-owned accumulator { requests, promptTokens, completionTokens, costUsd }.
  */
-export async function runTurn({ token, accountId, email, threadId, accountFacts = [], history = [], message, budgetUsd, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, signal, shouldStop = () => false }) {
+export async function runTurn({ token, accountId, email, threadId, accountFacts = [], history = [], message, budgetUsd, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, signal, shouldStop = () => false, app = null, routed: givenRoute = null, feedback = "" }) {
   const started = Date.now();
   const cap = Math.min(budgetUsd ?? MAX_TURN_USD, MAX_TURN_USD);
   const meta = await accountMeta(accountId, token);
@@ -145,19 +152,20 @@ export async function runTurn({ token, accountId, email, threadId, accountFacts 
   const allowedHosts = new Set([...history.filter((h) => h.role === "user").map((h) => h.content), message].flatMap(urlsIn).map(hostOf).filter(Boolean));
   for (const f of accountFacts) if (f.key === "website") { const h = hostOf(f.value); if (h) allowedHosts.add(h); }
   const userText = [...history.filter((h) => h.role === "user").map((h) => h.content), message].join("\n");
-  const ctx = { userText, allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], seen: "", bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
+  const ctx = { app, userText, allowedHosts, token, accountId, email, threadId, today, currency: meta.currency, visuals: [], seen: "", bill: (u) => { usage.requests += 1; usage.promptTokens += u.promptTokens; usage.completionTokens += u.completionTokens; usage.costUsd += u.costUsd; } };
 
   // Gate + route: off-topic questions stop here; otherwise pick the skills and show the plan.
   const lastAssistant = [...history].reverse().find((h) => h.role === "assistant")?.content || "";
-  const routed = await route({ message, lastAssistant, complete: (msgs, o) => complete(msgs, false, CHAT_MODEL.id, o?.maxTokens || 350, signal) });
-  if (routed.usage) bill(usage, { usage: routed.usage }, CHAT_MODEL.id);
+  const recent = history.slice(-4).map((h) => `${h.role}: ${String(h.content || "").replace(/\s+/g, " ").slice(0, 600)}`).join("\n");
+  const routed = givenRoute || await route({ message, lastAssistant, recent, complete: (msgs, o) => complete(msgs, false, CHAT_MODEL.id, o?.maxTokens || 350, signal) });
+  if (!givenRoute && routed.usage) bill(usage, { usage: routed.usage }, CHAT_MODEL.id);
   if (!routed.allowed) return { answer: REFUSAL, blocks: [{ type: "markdown", text: REFUSAL }], followups: [], refused: true, trace: [], ms: Date.now() - started, account: meta.name };
   const skills = playbooksFor(routed.skills);
   const plan = routed.plan.length ? routed.plan : skills.plan;
   onPlan(plan, skills.ids);
   let round = 0;
 
-  const messages = [{ role: "system", content: system(meta, today, skills.text, routed.shape, message, contextForPrompt(accountFacts)) }, ...history, { role: "user", content: message }];
+  const messages = [{ role: "system", content: system(meta, today, skills.text, routed.shape, message, contextForPrompt(accountFacts)) }, ...history, { role: "user", content: feedback ? `${message}\n\n[A reviewer read your previous attempt at this question and found: ${feedback} Fix this now: use the tools again where the evidence is missing, answer the exact question as worded, and keep every figure and name from the tool results.]` : message }];
   const trace = [];
   const debug = [];
   let answer = "";
@@ -183,7 +191,7 @@ export async function runTurn({ token, accountId, email, threadId, accountFacts 
       onStatus(statusFor(tc.function.name, args));
       const t0 = Date.now();
       let out; let error = "";
-      try { out = forModel(await runTool(tc.function.name, args, ctx)); ctx.seen += out; } catch (e) { error = e.message; out = JSON.stringify({ error: error.slice(0, 300) }); }
+      try { out = forModel(LOOKUP_NAMES.has(tc.function.name) ? await runLookup(tc.function.name, args, ctx) : await runTool(tc.function.name, args, ctx)); ctx.seen += out; } catch (e) { error = e.message; out = JSON.stringify({ error: error.slice(0, 300) }); }
       trace.push({ tool: tc.function.name, args, ms: Date.now() - t0, error: error ? error.slice(0, 200) : undefined });
       return { role: "tool", tool_call_id: tc.id, content: out };
     }));
@@ -240,5 +248,5 @@ export async function runTurn({ token, accountId, email, threadId, accountFacts 
   }
   const report = failed ? { blocks: [{ type: "markdown", text: answer }], followups: [] } : parseReport(answer, ctx.visuals);
   const memo = [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", ctx.reviewed?.length ? `pages reviewed with screenshots: ${[...new Set(ctx.reviewed)].join(", ")}` : "", ctx.savedFacts?.length ? `saved to the account context: ${ctx.savedFacts.join("; ")}` : ""].filter(Boolean).join(" | ");
-  return { memo, answer, blocks: report.blocks, followups: report.followups, skills: skills.ids, stopped, failed, trace, debug: debug.length ? debug : undefined, ms: Date.now() - started, account: meta.name };
+  return { memo, answer, blocks: report.blocks, followups: report.followups, skills: skills.ids, routed, evidence: ctx.seen, stopped, failed, trace, debug: debug.length ? debug : undefined, ms: Date.now() - started, account: meta.name };
 }

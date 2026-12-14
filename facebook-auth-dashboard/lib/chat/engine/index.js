@@ -21,6 +21,7 @@ import { routeEntityQuestion } from "./entityRoute";
 import { rankOrderOf, resolveReference, updateMemory } from "./memory";
 import { DETAIL_Q, answerSize, shrinkAnswer } from "./size";
 import { skillMatches } from "./matchers";
+import { runOrchestrated } from "../orchestrator";
 import { SPLIT_Q, FORMAT_Q, confidentRoute, datesFromText, actionFromText, recallFrameFromText, trendFrameFromText, whyFrameFromText, breakdownFrameFromText, plainRankingFrame, patchFrame, accountScalarFrame, metaQuestion, countFrameFromText, landingFrameFromText, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
@@ -114,6 +115,13 @@ export async function runChatTurn(params) {
     const blocks = [{ type: "markdown", text: out.text }, ...(out.choices?.length ? [{ type: "choices", groups: out.choices }] : []), ...(out.item ? [{ type: "actions", items: [out.item] }] : [])];
     return { ...reply(out.text, { intent: "operator", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}), ...(out.trace?.length ? { trace: out.trace.map((t) => `${t.tool}(${t.args}) -> ${t.result}`) } : {}) }), blocks };
   };
+  // The orchestrator: a model decides which skills the question needs (lib/chat/orchestrator.js), nothing is matched on wording. On when the deployment sets CHAT_ORCHESTRATOR=1 or the request asks for it.
+  if (params.engine === "orchestrator" || process.env.CHAT_ORCHESTRATOR === "1") {
+    if (opState && (opState.ask || opState.open || opState.plan)) { const waiting = await operate(); stopCheck(); if (waiting) return waiting; }
+    const orchestrated = await runOrchestrated({ ...params, message }, { operate });
+    stopCheck();
+    return { ...orchestrated, account: orchestrated.account || meta.name };
+  }
   // A plain numbers question ("which of them had the best CTR?") after an operator answer that left nothing open is a reporting question: the reporting engine reads it, not the operator.
   const metricAsk = /\b(roas|cpa|cpm|ctr|cvr|aov|spend|spent|purchases?|revenue|cost per|impressions?|reach|frequency|clicks?)\b/i.test(message) && !/\b(pause|activate|turn on|rename|change|set|update|edit|budget|duplicate|copy|launch|create|add|remove|exclude|preview|audience)\b/i.test(message);
   const opLive = opState && (opState.ask || opState.open || opState.plan || !metricAsk);
