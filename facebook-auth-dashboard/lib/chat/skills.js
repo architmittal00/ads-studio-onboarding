@@ -5,7 +5,7 @@ export const SKILLS = {
   rca: {
     title: "Root-cause analysis (why did performance change)",
     plan: ["Compare the two periods and find which driver moved", "Find where it came from (campaigns, ad sets, ads, placements, audiences)", "Find when it started and match it to changes", "Check and rule out other explanations", "Turn it into prioritised actions"],
-    playbook: `RCA playbook. Work like an investigator: form hypotheses, test each with data, and rule things out. Do at least four tool calls for a "why" question.
+    playbook: `RCA playbook. Work like an investigator: form hypotheses, test each with data, and rule things out. You have three rounds of tool calls (several calls together in each round) and about 100 seconds: round 1 = compare_periods at account level and by campaign plus get_funnel; round 2 = drill into the driver that moved (placement, ad, device, daily trend) and get_changes; round 3 only if something is still unexplained. Then write the answer: the cause with numbers, what you ruled out, one next step.
 1. Frame the periods. If the person gives a date the drop started, use compare_periods with since/until around it (period A = after, B = the same length before). Otherwise last 7 vs previous 7, then also 14 or 30 if the picture is unclear.
 2. Read roas_change_drivers_pp: it splits the ROAS change between AOV, click→purchase rate, CTR and CPM (cost of reach). Name the one or two drivers that explain most of the change and quantify them ("CPM alone cost 9 points of ROAS").
 3. Drill where the driver lives:
