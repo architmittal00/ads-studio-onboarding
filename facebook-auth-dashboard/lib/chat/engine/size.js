@@ -16,7 +16,7 @@ export function answerSize({ intent, slots = {}, message = "" }) {
   if (intent === "performance_lookup") return (!slots.breakdown || slots.breakdown === "none") && (slots.top_n === 1 || ONE_ITEM.test(q)) ? "one_line" : "full";
   if (intent === "landing_pages") return /\b(most|top|main|biggest|majority)\b/i.test(q) && !/\b(pages|urls|links|list)\b/i.test(q) ? "one_line" : "full";
   if (intent === "entity_metrics") return (slots.metrics || []).length <= 4 ? "one_line" : "full";
-  if (intent === "entity_compare") return "one_line";
+  if (intent === "entity_compare") return "short";
   if (intent === "recall") return "short";
   if (intent === "explain_previous") return "short";
   return "full";
@@ -29,13 +29,13 @@ export function shrinkAnswer(text, size) {
   if (size === "short") return plain.split(/\n{2,}/).slice(0, 4).join("\n\n").trim();
   const first = plain.split(/\n{2,}/)[0] || plain;
   const s = sentences(first);
-  const out = s.slice(0, 2).join(" ");
-  return (out.length > 360 ? s.slice(0, 1).join(" ") : out).trim();
+  const out = s.slice(0, 3).join(" ");
+  return (out.length > 520 ? s.slice(0, 2).join(" ") : out).trim();
 }
 
 /** Extra evidence for the writer: how big to write. */
 export function sizeInstruction(size) {
-  if (size === "one_line") return "Write ONE sentence (at most two short ones), under 40 words: the answer with its figure and the period it covers, nothing else. No heading, no list, no table, no action block, no follow-ups block. Quote figures as the {F#} ids from facts_you_may_quote.";
-  if (size === "short") return "Write a short plain answer in 2 to 4 short paragraphs. No heading, no table, no action block.";
+  if (size === "one_line") return "Write at most THREE short sentences, under 75 words: (1) the answer with its figure and the period it covers; (2) how it compares (with the period before, or with the account average / the other item) and what most likely explains it, only if the facts show it; (3) one specific next step or what to check, naming the item. Never bare numbers. No heading, no list, no table, no action block, no follow-ups block. Quote figures as the {F#} ids from facts_you_may_quote.";
+  if (size === "short") return "Write a short plain answer in 2 to 4 short paragraphs: the answer, the comparison and likely cause, and one next step. No heading, no table, no action block.";
   return null;
 }

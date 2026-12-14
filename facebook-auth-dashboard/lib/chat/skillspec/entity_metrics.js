@@ -12,7 +12,7 @@ const spec = {
   answer: {
     widgets: ["kpis"],
     followups: ["Which of its ads is the best?", "How does it compare to the account?", "Show me its trend"],
-    brief: "Answer in one or two sentences about the ONE item named in computed.entity: the asked metrics for the period (default ROAS, spend, purchases and cost per purchase), how they moved against the period before, and the period in plain words. If the question compares with the account, give the account's figure beside it (facts). Never present the account's numbers as the item's, and never mention other campaigns, ad sets or ads. Use only the facts, written as {F#}.",
+    brief: "Answer in two or three short sentences: the numbers, how they moved, and what to check or do next about the ONE item named in computed.entity: the asked metrics for the period (default ROAS, spend, purchases and cost per purchase), how they moved against the period before, and the period in plain words. If the question compares with the account, give the account's figure beside it (facts). Never present the account's numbers as the item's, and never mention other campaigns, ad sets or ads. Use only the facts, written as {F#}.",
   },
   actions: { offer: [] },
   checks: ["only this item's numbers", "never the account's numbers as the item's", "says the period", "figures come from the facts"],

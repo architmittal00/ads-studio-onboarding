@@ -12,7 +12,7 @@ const spec = {
   answer: {
     widgets: [],
     followups: ["Which one should I scale?", "Show me their trend", "How do they compare on ROAS?"],
-    brief: "Compare the TWO items named in computed.compare on the asked metrics (default ROAS, cost per purchase and spend), in one or two sentences: which is better on each, with both figures (use the facts, written as {F#}), and the period in plain words. Do not discuss any other item.",
+    brief: "Compare the TWO items named in computed.compare on the asked metrics (default ROAS, cost per purchase and spend), in two or three short sentences: the numbers, how they moved, and what to check or do next: which is better on each, with both figures (use the facts, written as {F#}), and the period in plain words. Do not discuss any other item.",
   },
   actions: { offer: [] },
   checks: ["only this item's numbers", "never the account's numbers as the item's", "says the period", "figures come from the facts"],
