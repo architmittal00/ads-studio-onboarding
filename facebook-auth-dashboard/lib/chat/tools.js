@@ -64,8 +64,21 @@ async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_
     if (!first?.report_run_id) return first?.data || [];
     delete params.sort; params.limit = 500;
   }
-  const json = await graphGetInsights(`/${ctx.accountId}/insights`, ctx.token, params);
-  return json.data || [];
+  try {
+    const json = await graphGetInsights(`/${ctx.accountId}/insights`, ctx.token, params);
+    return json.data || [];
+  } catch (e) {
+    // A big account's ad / ad set report sometimes fails as a whole ("reduce the amount of data", a generic Meta error). Ask again for only the biggest spenders, smaller each time, instead of giving the person nothing.
+    if (level === "account" || e?.name === "Cancelled") throw e;
+    let last = e;
+    for (const limit of [150, 60]) {
+      try {
+        const json = await graphGet(`/${ctx.accountId}/insights`, ctx.token, { ...params, sort: ["spend_descending"], limit });
+        if (json?.data?.length) { (ctx.softGaps ||= []).push(`Meta could not return every ${level} for this window, so only the ${json.data.length} biggest spenders were read.`); return json.data; }
+      } catch (e2) { last = e2; }
+    }
+    throw last;
+  }
 }
 
 const labelOf = (raw, level, group) => {

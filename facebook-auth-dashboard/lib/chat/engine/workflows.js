@@ -58,6 +58,7 @@ async function call(run, label, name, args, { quiet = false } = {}) {
   run.trace.push({ tool: name, args, ms: Date.now() - t0, error });
   if (!error && data) (run.results ||= []).push({ name, args, data });
   run.act?.({ id, label: actionText, state: error ? "error" : "done", ms: Date.now() - t0 });
+  if (ctx.softGaps?.length) { for (const g of ctx.softGaps.splice(0)) if (!run.gaps.includes(g)) run.gaps.push(g); }
   if (error) { run.gaps.push(`${label}: ${error}`); return null; }
   const { visuals, visual_ids: visualIds, ...rest } = data || {};
   if (name === "get_landing_pages" && Array.isArray(rest.pages) && rest.pages.length) run.ctx.found = rest.pages.slice(0, 4).map((g) => `${g.url} (spend ${g.spend}, ROAS ${g.roas})`);
