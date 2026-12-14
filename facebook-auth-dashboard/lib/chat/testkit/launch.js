@@ -364,6 +364,18 @@ export async function runLaunchTests() {
       ok("meta_api_read caps the page size", got[got.length - 1].params.limit === 100 && lim.ok);
     } finally { delete graphHooks.graphGet; }
   }
+  // a picker option whose ad name is longer than the 90-character label still gets its id and numbers (matched by the start of the name), and CTR is shown
+  {
+    const longName = "prs_Haircolor_pre_ifs_Padmas_ife_ces_English_cee_uis_2218_uie_ 12Aug_lgs_English_lge_with_a_really_long_tail_of_words";
+    const { account } = setup([call("top_performers", { level: "ad", metric: "ctr", days: 7 }), call("ask_user", { lead: "Pick ads.", questions: [{ id: "ads", title: "Which ads", multi: true, options: [{ label: longName.slice(0, 90), send: "use it" }] }] }), say("x")]);
+    const base = graphHooks.graphGet;
+    graphHooks.graphGet = async (path, token, params = {}) => (/\/insights$/.test(String(path)) && params.level === "ad") ? { data: [{ ad_id: "9100", ad_name: longName, adset_name: "A", spend: "6000", actions: [{ action_type: "purchase", value: "3" }], purchase_roas: [{ value: "0.8" }], ctr: "2.2" }] } : base(path, token, params);
+    try {
+      const t = await run(account, "which ads have the best ctr");
+      const o = t.choices?.[0]?.options?.[0];
+      ok("a long ad name in a picker still gets its id and stats incl. CTR", o?.adId === "9100" && /CTR/.test(JSON.stringify(o?.stats || [])), JSON.stringify(o));
+    } finally { teardown(); }
+  }
   // the plan review turns short-answer questions into options
   {
     const { account } = setup([say("x")]);

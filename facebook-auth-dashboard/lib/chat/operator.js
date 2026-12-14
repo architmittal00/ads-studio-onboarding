@@ -383,10 +383,10 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         for (const q of qs) {
           let fromRows = 0; const seenL = new Set();
           q.options = q.options.filter((o) => { const k = o.label.toLowerCase(); if (seenL.has(k)) return false; seenL.add(k); return true; }).map((o) => {
-            const row = st.rankRows.get(o.label.trim().toLowerCase()) || [...st.rankRows.values()].find((r) => o.label.toLowerCase().includes(String(r.name).toLowerCase()));
+            const row = st.rankRows.get(o.label.trim().toLowerCase()) || [...st.rankRows.values()].find((r) => o.label.toLowerCase().includes(String(r.name).toLowerCase())) || (o.label.length >= 60 ? [...st.rankRows.values()].find((r) => String(r.name).toLowerCase().startsWith(o.label.trim().toLowerCase())) : undefined); // a long name is cut to 90 characters in the label: match its start
             if (!row) return o;
             fromRows++;
-            return { ...o, send: row.thumb !== undefined ? `use the ad "${row.name}" (ad id ${row.id})` : o.send, label: row.name, adId: row.thumb !== undefined ? row.id : undefined, thumb: row.thumb || undefined, parent: row.parent || undefined, stats: [{ k: "Purchases", v: String(row.purchases) }, { k: "ROAS", v: String(row.roas) }, { k: "Spent", v: money(row.spend) }], note: `${row.purchases} purchases · ROAS ${row.roas} · ${money(row.spend)} spent${row.parent ? ` · ${row.parent}` : ""}` };
+            return { ...o, send: row.thumb !== undefined ? `use the ad "${row.name}" (ad id ${row.id})` : o.send, label: row.name, adId: row.thumb !== undefined ? row.id : undefined, thumb: row.thumb || undefined, parent: row.parent || undefined, stats: [{ k: "Purchases", v: String(row.purchases) }, { k: "ROAS", v: String(row.roas) }, ...(row.ctr ? [{ k: "CTR", v: `${row.ctr}%` }] : []), { k: "Spent", v: money(row.spend) }], note: `${row.purchases} purchases · ROAS ${row.roas}${row.ctr ? ` · CTR ${row.ctr}%` : ""} · ${money(row.spend)} spent${row.parent ? ` · ${row.parent}` : ""}` };
           });
           if (fromRows > 1) q.multi = true;
         }
