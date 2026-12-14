@@ -41,6 +41,7 @@ ASKING INSTEAD OF GUESSING: if you need a fact that is not in the list above, in
 
 HOW YOU WORK
 - Investigate before you answer. Never answer from the first number. Form hypotheses, test them with tools, rule things out, and keep going until you can explain the cause or know what the data cannot show. Call independent tools in the same round. You have at most ${MAX_STEPS - 1} tool rounds.
+- Call independent tools together in ONE step (several tool calls at once), not one after another: the answer has a time limit.
 - Never invent or estimate a figure. Every number in your answer comes from a tool result in this conversation, with its period. If data is missing, say so.
 - Never invent or paraphrase a name. Campaign, ad set, ad and page names must be copied character for character from tool results. The opening line is written with the data in front of you: describe things by number, rank or share of spend rather than quoting a name, unless you copy it exactly.
 - Do not project beyond the data. If you estimate an impact (extra purchases, revenue), label it an estimate, show the arithmetic from tool numbers in one line, and keep it conservative; never state a monthly or yearly figure you did not derive from a tool result.
@@ -92,7 +93,7 @@ export async function complete(messages, withTools, model = CHAT_MODEL.id, maxTo
   let text;
   try {
     res = await fetch(`${(process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "")}/chat/completions`, {
-      signal,
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(75000)]) : AbortSignal.timeout(75000),
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, "HTTP-Referer": process.env.APP_URL || "http://localhost", "X-Title": "Sentinel chat" },
       body: JSON.stringify({
@@ -144,7 +145,7 @@ const WRAP_UP = "Write your final answer now from the tool results above (or fro
  * history: earlier turns [{role, content}]. budgetUsd: stop calling the model once this much has been spent this turn.
  * usage: caller-owned accumulator { requests, promptTokens, completionTokens, costUsd }.
  */
-export async function runTurn({ token, accountId, email, threadId, accountFacts = [], history = [], message, budgetUsd, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, signal, shouldStop = () => false, app = null, routed: givenRoute = null, feedback = "" }) {
+export async function runTurn({ token, accountId, email, threadId, accountFacts = [], history = [], message, budgetUsd, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, signal, shouldStop = () => false, app = null, routed: givenRoute = null, feedback = "", deadlineAt = 0 }) {
   const started = Date.now();
   const cap = Math.min(budgetUsd ?? MAX_TURN_USD, MAX_TURN_USD);
   const meta = await accountMeta(accountId, token);
@@ -176,8 +177,11 @@ export async function runTurn({ token, accountId, email, threadId, accountFacts 
   for (let step = 1; step <= MAX_STEPS; step++) {
     if (shouldStop()) throw new Cancelled();
     if (usage.costUsd >= cap) { stopped = "budget"; break; }
-    const last = step === MAX_STEPS;
-    const json = await complete(messages, !last, CHAT_MODEL.id, 7000, signal);
+    // Out of time (the function has a hard limit): no more tool rounds, write the answer from what has been read.
+    const last = step === MAX_STEPS || (deadlineAt && Date.now() > deadlineAt - 30000);
+    if (last && deadlineAt && step < MAX_STEPS) debug.push({ deadline: "wrapping up with what was read", step });
+    let json;
+    try { json = await complete(messages, !last, CHAT_MODEL.id, 7000, signal); } catch (e) { if (e instanceof Cancelled || signal?.aborted) throw e; debug.push({ model: CHAT_MODEL.id, error: String(e?.message || e).slice(0, 160) }); break; }
     bill(usage, json, CHAT_MODEL.id);
     const msg = json.choices?.[0]?.message || {};
     if (!msg.tool_calls?.length) {
