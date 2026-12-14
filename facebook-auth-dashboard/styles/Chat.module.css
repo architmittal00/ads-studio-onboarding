@@ -569,3 +569,30 @@
 .progNote { font-size: 11.5px; color: var(--t2); }
 @keyframes progSlide { from { left: -35%; } to { left: 100%; } }
 @media (prefers-reduced-motion: reduce) { .progSpin, .progBar i { animation-duration: 3s; } }
+
+/* Interactive charts and tiles: hover / focus / tap shows exact figures in a floating card; clicking an item puts it in the question box */
+.hoverWrap { position: relative; }
+.hoverable { cursor: pointer; border-radius: 10px; transition: background 0.12s ease, box-shadow 0.12s ease, transform 0.12s ease, border-color 0.12s ease; outline: none; }
+.hoverable:hover, .hoverable:focus-visible { background: rgba(var(--purple-rgb), 0.07); box-shadow: 0 0 0 1px rgba(var(--purple-rgb), 0.35); }
+.kpi.hoverable:hover, .kpi.hoverable:focus-visible { transform: translateY(-2px); box-shadow: var(--shadow-sm), 0 0 0 1px rgba(var(--purple-rgb), 0.35); }
+.barRow.hoverable, .divRow.hoverable, .fRow.hoverable { padding: 3px 6px; margin: 0 -6px; }
+.barRow.hoverable:hover .barFill, .fRow.hoverable:hover .fBar { filter: brightness(1.12); }
+.tip { position: absolute; z-index: 20; pointer-events: none; display: flex; flex-direction: column; gap: 2px; max-width: 280px; padding: 8px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--border2); box-shadow: var(--shadow-sm), 0 6px 18px rgba(0, 0, 0, 0.16); font-size: 11.5px; line-height: 1.35; color: var(--t2); font-variant-numeric: tabular-nums; }
+.tipHead { font-weight: 800; color: var(--t1); overflow-wrap: anywhere; }
+.tipLine { color: var(--t2); }
+.tipLine:last-child { color: var(--t3); }
+.lineCursor { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(var(--purple-rgb), 0.5); pointer-events: none; z-index: 1; }
+.lineDot { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--purple); border: 2px solid var(--bg); pointer-events: none; z-index: 1; }
+.dotLive { cursor: pointer; outline: none; transition: r 0.12s ease, opacity 0.12s ease; }
+.dotLive:hover, .dotLive:focus-visible { stroke: var(--t1); stroke-width: 2; }
+.quadName { pointer-events: none; font-weight: 700; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }
+.legendBtn { border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; padding: 3px 8px; border-radius: 20px; transition: background 0.12s ease; }
+.legendBtn:hover, .legendBtn:focus-visible { background: rgba(var(--purple-rgb), 0.1); outline: none; }
+.legendOn { background: rgba(var(--purple-rgb), 0.16); box-shadow: 0 0 0 1px rgba(var(--purple-rgb), 0.4); }
+.legendItem.hoverable { padding: 2px 8px; }
+.tbl tbody tr { transition: background 0.1s ease; }
+.tbl tbody tr:hover td { background: rgba(var(--purple-rgb), 0.06); }
+.segCard { transition: border-color 0.12s ease, box-shadow 0.12s ease; }
+.segCard:hover { border-color: rgba(var(--purple-rgb), 0.4); box-shadow: var(--shadow-sm); }
+@media (hover: none) { .hoverable:hover { background: transparent; box-shadow: none; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .hoverable, .dotLive, .legendBtn, .tbl tbody tr { transition: none; } .kpi.hoverable:hover { transform: none; } }
