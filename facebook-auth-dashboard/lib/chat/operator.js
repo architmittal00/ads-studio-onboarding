@@ -325,7 +325,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       }
       if (name === "hand_off") { st.handoff = true; return { ok: true }; }
       if (OPERATOR_ANALYSIS.includes(name)) { const r = await runTool(name, a, { ...ctx, visuals: [], seen: "" }); return { data: forModel(r) }; }
-      if (name === "list_audiences") { const r = await listAudiencesTool(env, a); if (a.show_to_person === true) st.list = r.display; st.listHead = a.show_to_person === true ? `This ad account has ${r.total_in_account} custom audiences${r.matching !== r.total_in_account ? `; ${r.matching} match what you asked` : ""}${r.shown < r.matching ? `, showing ${r.shown}` : ""}:` : ""; return r; }
+      if (name === "list_audiences") { const r = await listAudiencesTool(env, a); const show = a.show_to_person === true || /\?\s*$|^\s*(which|what|show|list|any|are there)\b/i.test(String(message || "")) && /\b(audiences?|these|updated|recent(ly)?|latest|newest|created|biggest|largest|lookalikes?)\b/i.test(String(message || "")); if (show) st.list = r.display; st.listHead = show ? `This ad account has ${r.total_in_account} custom audiences${r.matching !== r.total_in_account ? `; ${r.matching} match what you asked` : ""}${r.shown < r.matching ? `, showing ${r.shown}` : ""}:` : ""; return r; }
       if ((name === "find_adsets" || name === "find_ads") && (a.campaign_id || a.adset_id) && ![a.campaign_id, a.adset_id].filter(Boolean).every((x) => knownIds.has(String(x)))) return { ok: false, problem: "That id did not come from a lookup in this turn. Find the campaign / ad set first (find_campaigns / recent_campaigns / find_adsets) and use the id it returns." };
       if (name === "find_adsets") return await findAdsetsTool(ctx, a);
       if (name === "recent_campaigns") {
@@ -557,7 +557,9 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   if (st.questions) {
     const have = st.questions.started ? "To set this up I still need:" : "Sure. To set this up I need:";
     const notes = st.questions.notes.length ? `\n\n${st.questions.notes.map((n) => `- ${n}`).join("\n")}` : "";
-    return { text: `${have}\n\n${st.questions.questions.map((q) => `- ${q}`).join("\n")}${notes}`, pending, choices: st.questions.choices };
+    // a side question asked while the launch was being set up (which audiences were updated recently?) is answered first, then the open questions follow
+    const side = st.list ? `${st.listHead}\n\n${st.list}\n\n` : "";
+    return { text: `${side}${have}\n\n${st.questions.questions.map((q) => `- ${q}`).join("\n")}${notes}`, pending, choices: st.questions.choices };
   }
   if (!final) return st.list ? { text: `${st.listHead}\n\n${st.list}\n\nSizes are Meta's estimate. Tell me which one to use, or ask for another cut (only lookalikes, the biggest, a word in the name).`, pending } : null;
   // A figure like "5.8M" in the answer that no tool returned is not allowed to stand: the tool's own list replaces the answer.

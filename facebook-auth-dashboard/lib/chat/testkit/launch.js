@@ -620,6 +620,15 @@ export async function runLaunchTests() {
       ok("audiences can be listed by recent update, newest first, with the date", /Website visitors 30d[^\n]*updated 2023-11-14/.test(t.text) && t.text.indexOf("Website visitors 30d") < t.text.indexOf("LAL 1% Buyers"), t.text);
     } finally { teardown(); }
   }
+  // a side question while the launch still lacks its audience: the answer comes first, then the open questions (the model looked the audiences up without the show flag and also re-proposed)
+  {
+    const plan = { campaign: { objective: "SALES", budget_mode: "CBO", daily_budget: 1000 }, adsets: [{ audience: { kind: "custom", names: [] } }], ads: [] };
+    const { account } = setup([calls(call("list_audiences", { sort: "updated_desc", limit: 3 }), call("propose_launch_campaign", { plan })), say("ok")]);
+    try {
+      const t = await run(account, "which of these was recently updated", { intent: "operator", plan, open: "which custom audience" });
+      ok("a side question during a launch is answered before the open questions", /Website visitors 30d[^\n]*updated 2023-11-14/.test(t.text) && /still need/i.test(t.text) && t.text.indexOf("Website visitors 30d") < t.text.search(/still need/i), t.text);
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);
