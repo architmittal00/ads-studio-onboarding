@@ -383,10 +383,10 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         for (const q of qs) {
           let fromRows = 0; const seenL = new Set();
           q.options = q.options.filter((o) => { const k = o.label.toLowerCase(); if (seenL.has(k)) return false; seenL.add(k); return true; }).map((o) => {
-            const row = st.rankRows.get(o.label.trim().toLowerCase()) || [...st.rankRows.values()].find((r) => o.label.toLowerCase().includes(String(r.name).toLowerCase()));
+            const row = st.rankRows.get(o.label.trim().toLowerCase()) || [...st.rankRows.values()].find((r) => o.label.toLowerCase().includes(String(r.name).toLowerCase())) || (o.label.length >= 60 ? [...st.rankRows.values()].find((r) => String(r.name).toLowerCase().startsWith(o.label.trim().toLowerCase())) : undefined); // a long name is cut to 90 characters in the label: match its start
             if (!row) return o;
             fromRows++;
-            return { ...o, send: row.thumb !== undefined ? `use the ad "${row.name}" (ad id ${row.id})` : o.send, label: row.name, adId: row.thumb !== undefined ? row.id : undefined, thumb: row.thumb || undefined, parent: row.parent || undefined, stats: [{ k: "Purchases", v: String(row.purchases) }, { k: "ROAS", v: String(row.roas) }, { k: "Spent", v: money(row.spend) }], note: `${row.purchases} purchases · ROAS ${row.roas} · ${money(row.spend)} spent${row.parent ? ` · ${row.parent}` : ""}` };
+            return { ...o, send: row.thumb !== undefined ? `use the ad "${row.name}" (ad id ${row.id})` : o.send, label: row.name, adId: row.thumb !== undefined ? row.id : undefined, thumb: row.thumb || undefined, parent: row.parent || undefined, stats: [{ k: "Purchases", v: String(row.purchases) }, { k: "ROAS", v: String(row.roas) }, ...(row.ctr ? [{ k: "CTR", v: `${row.ctr}%` }] : []), { k: "Spent", v: money(row.spend) }], note: `${row.purchases} purchases · ROAS ${row.roas}${row.ctr ? ` · CTR ${row.ctr}%` : ""} · ${money(row.spend)} spent${row.parent ? ` · ${row.parent}` : ""}` };
           });
           if (fromRows > 1) q.multi = true;
         }
@@ -467,7 +467,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   const msgs = [{ role: "system", content: SYSTEM({ today, currency, plan: st.plan, proposals: waiting }) }, ...recent, { role: "user", content: userTurn }];
   let final = "";
   const startedAt = Date.now();
-  let nudged = false; let promised = 0; let asked = false; let figsNudged = false;
+  let nudged = false; let audNudged = false; let promised = 0; let asked = false; let figsNudged = false;
   const lastAssistantText = [...(history || [])].reverse().find((h) => h.role === "assistant")?.content || "";
   // a launch still being BUILT (a change already waiting for its yes is a different state: questions about it are answered, not re-proposed)
   const inLaunch = !(waiting && waiting.length) && (!!(state?.plan && (state.plan.campaign || state.plan.adsets)) || /To set this up I still need|campaign to add them to/i.test(lastAssistantText));
@@ -493,6 +493,12 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
       if (inLaunch && !launchNudged && !st.handoff && !st.steps.length && !st.questions && !st.asks && !trace.some((t) => t.tool === "propose_launch_campaign") && round < MAX_ROUNDS - 1) {
         launchNudged = true;
         msgs.push({ role: "assistant", content: final }, { role: "user", content: "[system] A campaign launch is being set up. Do not answer in words only: call propose_launch_campaign now with the FULL plan: everything the person has chosen so far in this conversation (the ads as copy_from_ad_id with the ids shown as \"(ad id N)\" in their messages, the audiences, the custom conversion, the budget and CBO, the campaign). The code then asks for whatever is still missing." });
+        continue;
+      }
+      // A list of audiences typed from memory (sizes and update dates are the account's, not the model's): look it up with the sort the person asked for.
+      if (!audNudged && !st.list && !trace.some((t) => t.tool === "list_audiences") && (final.match(/^\s*[-*] \*\*[^*\n]+\*\* \(/gm) || []).length >= 3 && /audience/i.test(`${message} ${final}`) && round < MAX_ROUNDS - 1) {
+        audNudged = true;
+        msgs.push({ role: "assistant", content: final }, { role: "user", content: "[system] You listed audiences without looking them up in this turn, so their order, sizes and dates are not the account's. Call list_audiences now with show_to_person true and the sort the person asked for (updated_desc for recently updated, created_desc for newest, size_desc for biggest), then answer in one short line." });
         continue;
       }
       // Ids in an answer must come from a lookup in this turn (or a change waiting for a yes): never from memory. One nudge to look them up, then the answer is withheld.
