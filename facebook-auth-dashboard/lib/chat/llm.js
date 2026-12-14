@@ -1,4 +1,4 @@
-import { CHAT_MODEL } from "./models";
+import { CHAT_MODEL, FALLBACK_MODEL } from "./models";
 
 // One thin client for OpenRouter chat completions (open-weight models only; our choice, never the user's).
 export class Cancelled extends Error {}
@@ -13,7 +13,21 @@ export const textOf = (msg) => {
 // Test seam: lib/chat/testkit replaces the model with a deterministic stand-in so whole conversations run offline. Never set in production.
 export const testHooks = {};
 
-export async function chat({ messages, model = CHAT_MODEL.id, maxTokens = 2000, temperature = 0.2, signal, timeoutMs = 90000, fast = false, reasoning = "auto", tools = null }) {
+// A provider that fails the call ("Provider returned error", overloaded, a timeout: it can be deterministic for one particular conversation) must not end in an error screen: the same call is made once on the backup model.
+const PROVIDER_FAILURE = /provider returned error|overloaded|temporarily|timed? ?out|upstream|no endpoints|capacity|rate limit/i;
+export async function chat(opts) {
+  try {
+    return await chatOnce(opts);
+  } catch (e) {
+    if (e instanceof Cancelled || opts.signal?.aborted || testHooks.chat) throw e;
+    const model = opts.model || CHAT_MODEL.id;
+    if (model === FALLBACK_MODEL.id || !PROVIDER_FAILURE.test(String(e?.message || e))) throw e;
+    console.error("chat provider failed, retrying on the backup model:", model, String(e?.message || e).slice(0, 120));
+    return chatOnce({ ...opts, model: FALLBACK_MODEL.id });
+  }
+}
+
+async function chatOnce({ messages, model = CHAT_MODEL.id, maxTokens = 2000, temperature = 0.2, signal, timeoutMs = 90000, fast = false, reasoning = "auto", tools = null }) {
   if (testHooks.chat) return testHooks.chat({ messages, model, maxTokens, temperature, fast, tools });
   let res; let text;
   // Quick calls (understanding, planning, writing from evidence) do not need hidden reasoning, which made a write take anywhere from 2 to 70 seconds.
