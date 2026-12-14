@@ -4,7 +4,7 @@
 const JUDGE = `You review an answer written by an ads analyst before the person sees it. Judge ONLY against the QUESTION and the EVIDENCE (what the tools returned). Reply with ONE JSON object and nothing else: {"pass": true|false, "problems": [{"kind": "wrong"|"thin", "text": "short problem"}, ...]}. kind "wrong" = problems 1, 2, 3 and 5 below (the answer is wrong, off the question, ungrounded or contradicted); kind "thin" = problems 4 and 6 (right but missing the comparison, the next step or the small-sample caveat).
 Fail (pass=false) ONLY for a clear problem:
 1. It does not answer the question as worded: a ranking when a split was asked, a different item than the one named or pasted (name or id), a list with fewer rows than the evidence has, a count that disagrees with its own list, a period other than the one asked.
-2. A figure or a name in the answer that is not in the evidence.
+2. A figure or a name in the answer that is not in the evidence. Only when the EVIDENCE is marked COMPLETE: when it is marked CUT its beginning is missing, so never fail a figure you cannot find; fail only a figure that contradicts what you can see. Ignore chart markers like [[v1]].
 3. A claim the evidence contradicts (says paused when the evidence says active; says nothing spent when the evidence has no number for it; says the data could not be read when the evidence shows it).
 4. It is an analytical question (numbers, a ranking, a list, a split, one item's performance, how things are going, why something changed, what to do) and the answer is a bare figure or list: it gives no comparison (with the period before, the account, the other side) or no concrete next step or thing to check naming a real item. A pure setup lookup must at least say whether it is healthy.
 5. It recommends scaling retargeting on ROAS alone.
@@ -21,7 +21,7 @@ export async function judgeAnswer({ question, answer, evidence = "", history = "
   try {
     const json = await complete([
       { role: "system", content: JUDGE },
-      { role: "user", content: `QUESTION:\n${String(question).slice(0, 700)}\n\n${history ? `RECENT CONVERSATION:\n${history.slice(0, 1500)}\n\n` : ""}EVIDENCE (tool results, may be cut):\n${String(evidence).slice(-9000) || "(none)"}\n\nANSWER:\n${String(answer).slice(0, 5000)}` },
+      { role: "user", content: `QUESTION:\n${String(question).slice(0, 700)}\n\n${history ? `RECENT CONVERSATION:\n${history.slice(0, 1500)}\n\n` : ""}EVIDENCE (tool results, marked ${String(evidence).length > 45000 ? "CUT" : "COMPLETE"}):\n${String(evidence).slice(-45000) || "(none)"}\n\nANSWER:\n${String(answer).slice(0, 5000)}` },
     ], { maxTokens: 300 });
     const out = parse(json.choices?.[0]?.message?.content) || null;
     if (out && out.pass === false && Array.isArray(out.problems)) problems.push(...out.problems.map((p) => (typeof p === "string" ? { kind: "wrong", text: p } : { kind: p?.kind === "thin" ? "thin" : "wrong", text: String(p?.text || "") })).map((p) => ({ kind: p.kind, text: p.text.slice(0, 220) })).filter((p) => p.text).slice(0, 4));

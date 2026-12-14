@@ -533,6 +533,12 @@ export async function runLaunchTests() {
     const a = await judgeAnswer({ question: "q", answer: "a", evidence: "e", complete: failing });
     const b = await judgeAnswer({ question: "q", answer: "a", evidence: "e", complete: broken });
     ok("the verifier fails a bad answer with its reasons and fails open when the judge breaks", !a.pass && a.problems.length === 1 && b.pass, JSON.stringify({ a, b }));
+    let seen = "";
+    const spy = async (msgs) => { seen = msgs[1].content; return { choices: [{ message: { content: JSON.stringify({ pass: true, problems: [] }) } }] }; };
+    await judgeAnswer({ question: "q", answer: "a", evidence: "x".repeat(30000) + "FIRST", complete: spy });
+    const longSeen = seen;
+    await judgeAnswer({ question: "q", answer: "a", evidence: "x".repeat(60000), complete: spy });
+    ok("the verifier sees 30,000+ characters of evidence and is told when the beginning is cut", /COMPLETE/.test(longSeen) && longSeen.includes("FIRST") && /CUT/.test(seen), longSeen.slice(0, 80));
     const mixed = async () => ({ choices: [{ message: { content: JSON.stringify({ pass: false, problems: [{ kind: "thin", text: "no next step" }, { kind: "wrong", text: "ranked, not split" }] }) } }] });
     const m = await judgeAnswer({ question: "q", answer: "a", evidence: "e", complete: mixed });
     ok("the verifier tells a wrong answer (retry) from a thin one (a short addition)", m.problems.filter((p) => p.kind === "wrong").length === 1 && m.problems.filter((p) => p.kind === "thin").length === 1 && a.problems[0].kind === "wrong", JSON.stringify(m));
