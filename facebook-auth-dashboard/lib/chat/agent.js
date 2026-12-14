@@ -25,7 +25,7 @@ Always: open with "# " and ONE sentence that answers the question directly (with
 - An action plan block, only when the person needs to do something, 1 to 6 specific items; leave it out for lookups, explanations and clarifying questions.
 - One line on confidence or gaps, only when data is thin or the conclusion is uncertain.
 - Two or three short follow-up questions, when natural.
-Length follows the question: lookup 60-150 words, explanation 100-250, advice or comparison 200-450, diagnosis, audit or page review 400-900.`;
+Length follows the question, and every extra sentence is seconds the person waits: lookup 60-150 words, explanation 100-200, advice or comparison 150-300, status, diagnosis or audit 250-450 (a page review up to 600). Cut padding, never the figures, the comparison, the cause or the next step.`;
 
 const system = (m, today, skillText, shape = "diagnosis", question = "", facts = { text: "(nothing saved yet)", unknown: [] }) => `You are Sentinel: an autonomous ads analyst AGENT for e-commerce and D2C brands, working inside their Meta Ads account. You investigate; you do not chat. You are given tools that read the live account.
 Account: ${m.name} · currency ${m.currency} · time zone ${m.timezone} · today is ${today}.
@@ -204,7 +204,13 @@ export async function runTurn({ token, accountId, email, threadId, accountFacts 
       onStatus(statusFor(tc.function.name, args));
       const t0 = Date.now();
       let out; let error = "";
-      try { out = forModel(LOOKUP_NAMES.has(tc.function.name) ? await runLookup(tc.function.name, args, ctx) : await runTool(tc.function.name, args, ctx)); ctx.seen += out; } catch (e) { error = e.message; out = JSON.stringify({ error: error.slice(0, 300) }); }
+      try {
+        // One slow source must not hold the whole answer: a tool still running after 30 s is left out and the model is told so, so it can write with what it has.
+        let timer;
+        const run = LOOKUP_NAMES.has(tc.function.name) ? runLookup(tc.function.name, args, ctx) : runTool(tc.function.name, args, ctx);
+        const result = await Promise.race([run, new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("took longer than 30 s and was left out: say that part could not be checked")), 30000); })]).finally(() => clearTimeout(timer));
+        out = forModel(result); ctx.seen += out;
+      } catch (e) { error = e.message; out = JSON.stringify({ error: error.slice(0, 300) }); }
       trace.push({ tool: tc.function.name, args, ms: Date.now() - t0, error: error ? error.slice(0, 200) : undefined });
       return { role: "tool", tool_call_id: tc.id, content: out };
     }));
