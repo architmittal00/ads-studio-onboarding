@@ -115,12 +115,18 @@ export async function runChatTurn(params) {
     const blocks = [{ type: "markdown", text: out.text }, ...(out.choices?.length ? [{ type: "choices", groups: out.choices }] : []), ...(out.item ? [{ type: "actions", items: [out.item] }] : [])];
     return { ...reply(out.text, { intent: "operator", ...(out.pending ? { pending: out.pending } : {}), ...(out.memo ? { memo: out.memo } : {}), ...(out.trace?.length ? { trace: out.trace.map((t) => `${t.tool}(${t.args}) -> ${t.result}`) } : {}) }), blocks };
   };
-  // The orchestrator: a model decides which skills the question needs (lib/chat/orchestrator.js), nothing is matched on wording. On when the deployment sets CHAT_ORCHESTRATOR=1 or the request asks for it.
-  if (params.engine === "orchestrator" || process.env.CHAT_ORCHESTRATOR === "1") {
-    if (opState && (opState.ask || opState.open || opState.plan)) { const waiting = await operate(); stopCheck(); if (waiting) return waiting; }
-    const orchestrated = await runOrchestrated({ ...params, message }, { operate });
-    stopCheck();
-    return { ...orchestrated, account: orchestrated.account || meta.name };
+  // The orchestrator is the default: a model decides which skills the question needs (lib/chat/orchestrator.js) and nothing is matched on wording. The older rule-based flow below runs only when the request asks for it (engine: "legacy"), when the deployment sets CHAT_ORCHESTRATOR=0, or as the automatic fallback when the orchestrator fails quickly.
+  if (params.engine !== "legacy" && process.env.CHAT_ORCHESTRATOR !== "0") {
+    const tOrch = Date.now();
+    try {
+      if (opState && (opState.ask || opState.open || opState.plan)) { const waiting = await operate(); stopCheck(); if (waiting) return waiting; }
+      const orchestrated = await runOrchestrated({ ...params, message }, { operate });
+      stopCheck();
+      return { ...orchestrated, account: orchestrated.account || meta.name };
+    } catch (e) {
+      if (e instanceof Cancelled || e?.name === "Cancelled" || shouldStop() || Date.now() - tOrch > 70000) throw e;
+      console.error("orchestrator failed, using the rule-based flow:", String(e?.message || e).slice(0, 200));
+    }
   }
   // A plain numbers question ("which of them had the best CTR?") after an operator answer that left nothing open is a reporting question: the reporting engine reads it, not the operator.
   const metricAsk = /\b(roas|cpa|cpm|ctr|cvr|aov|spend|spent|purchases?|revenue|cost per|impressions?|reach|frequency|clicks?)\b/i.test(message) && !/\b(pause|activate|turn on|rename|change|set|update|edit|budget|duplicate|copy|launch|create|add|remove|exclude|preview|audience)\b/i.test(message);

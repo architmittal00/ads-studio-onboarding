@@ -79,7 +79,7 @@ export default async function handler(req, res) {
       lastProvenance: recent.provenance || null,
       lastMemory: recent.memory || null,
       message: text,
-      engine: req.body?.engine === "orchestrator" ? "orchestrator" : undefined,
+      engine: req.body?.engine === "legacy" ? "legacy" : undefined,
       engineModel: req.body?.engineModel === "main" ? "main" : undefined,
       budgetUsd: Math.min(MAX_TURN_USD, allowance.remainingUsd),
       usage,

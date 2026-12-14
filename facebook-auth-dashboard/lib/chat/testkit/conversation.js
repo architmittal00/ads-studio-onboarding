@@ -17,7 +17,7 @@ export async function runConversation({ turns, today = todayIn("Asia/Kolkata"), 
     const results = [];
     for (const turn of turns) {
       const message = typeof turn === "string" ? turn : turn.q;
-      const out = await runChatTurn({ token: "test-token", accountId: fake.state.accountId, email: "test@example.com", threadId: "t1", accountFacts: [], history, pending, lastEntities, lastFrame, lastProvenance, lastMemory, message, usage, onStatus() {}, onPlan() {}, onStep() {}, onAction() {} });
+      const out = await runChatTurn({ engine: "legacy", token: "test-token", accountId: fake.state.accountId, email: "test@example.com", threadId: "t1", accountFacts: [], history, pending, lastEntities, lastFrame, lastProvenance, lastMemory, message, usage, onStatus() {}, onPlan() {}, onStep() {}, onAction() {} });
       history = [...history, { role: "user", content: message }, { role: "assistant", content: String(out.answer || "").slice(0, 700) }].slice(-8);
       pending = out.pending || null;
       if (out.entities) lastEntities = out.entities;
