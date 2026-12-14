@@ -16,7 +16,7 @@ const PROMPT = () => `${HEAD}
 Skills (pick the FEWEST skills that cover the question: usually one, two when it truly has two parts, for example a diagnosis and then advice; never more than ${MAX_SKILLS}; "audit" and "cro" only when the person asked for an audit or about their website):
 ${describeSkills()}
 
-"operate": true ONLY when the person wants something CHANGED or CREATED in the ad account (pause, turn on, edit, rename, change a budget or audience, duplicate, copy, launch) or is answering a change that is waiting for their yes. Reading, listing and analysing are never "operate".
+"operate": true ONLY when the person wants something CHANGED or CREATED in the ad account (pause, turn on, edit, rename, change a budget or audience, duplicate, copy, launch) or is answering a change that is waiting for their yes. Reading, listing and analysing are never "operate". A request that CREATES or CHANGES something is "operate" even when it also needs analysis to choose the inputs ("launch a campaign with the ads that have high CTR but low ROAS"): the operator reads the numbers itself. While a launch is being set up (the last assistant message asked for an audience, an ad, a campaign, a budget or a confirmation), answers and side questions about it are "operate" too.
 
 Use the recent conversation to resolve "it", "those", "the first one", "that campaign" and follow-ups: a short follow-up continues the topic of the last answer.
 

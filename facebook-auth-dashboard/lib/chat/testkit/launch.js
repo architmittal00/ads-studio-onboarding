@@ -18,10 +18,10 @@ import { buildRequest, appAction, prepareWrite, runRead } from "../appActions";
 // What is checked is the code around the model: tools see the account, what is asked/shown comes from code, a figure the tools did not return cannot stand, and nothing is
 // written before "yes".
 const AUDIENCES = [
-  { id: "111111", name: "Buyers 180d", subtype: "CUSTOM", approximate_count_lower_bound: 10500, approximate_count_upper_bound: 12300 },
-  { id: "222222", name: "Website visitors 30d", subtype: "WEBSITE", approximate_count_lower_bound: 4400000, approximate_count_upper_bound: 4800000 },
-  { id: "333333", name: "LAL 1% Buyers", subtype: "LOOKALIKE", approximate_count_lower_bound: 5000000, approximate_count_upper_bound: 5800000 },
-  { id: "444444", name: "ATC 25 Sept", subtype: "WEBSITE", approximate_count_lower_bound: 61000, approximate_count_upper_bound: 71800 },
+  { time_updated: 1700000100, id: "111111", name: "Buyers 180d", subtype: "CUSTOM", approximate_count_lower_bound: 10500, approximate_count_upper_bound: 12300 },
+  { time_updated: 1700000500, id: "222222", name: "Website visitors 30d", subtype: "WEBSITE", approximate_count_lower_bound: 4400000, approximate_count_upper_bound: 4800000 },
+  { time_updated: 1700000300, id: "333333", name: "LAL 1% Buyers", subtype: "LOOKALIKE", approximate_count_lower_bound: 5000000, approximate_count_upper_bound: 5800000 },
+  { time_updated: 1700000200, id: "444444", name: "ATC 25 Sept", subtype: "WEBSITE", approximate_count_lower_bound: 61000, approximate_count_upper_bound: 71800 },
 ];
 const calls = (...cs) => ({ content: "", tool_calls: cs.flatMap((c) => c.tool_calls) });
 const call = (name, args, id = `c${Math.random()}`) => ({ content: "", tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
@@ -390,6 +390,15 @@ export async function runLaunchTests() {
       ok("a picked ad is found by id and its creative reused", rv.plan.ads[0]?.creativeId === "777001" && !rv.questions.some((q) => /ad/.test(q)), JSON.stringify(rv.questions) + JSON.stringify(rv.plan.ads));
     } finally { teardown(); }
   }
+  // found live: ads picked in the selector ("use the ad X (ad id N)") were dropped from the launch plan ("No ads yet"): an id in the person's own message counts as looked up, and the latest pick is always part of the plan
+  {
+    const plan = { campaign: { objective: "SALES", budget_mode: "CBO", budget_amount: 1000, name: "QA launch" }, adsets: [{ audience: { kind: "broad", names: [] }, goal: "purchases" }], ads: [] };
+    const { account } = setup([call("propose_launch_campaign", { plan }), say("ok")], { adsets: [{ id: "120252041332840425", name: "Hero video", creative: { id: "777001" } }] });
+    try {
+      const t = await run(account, 'launch it with the ad "Hero video" (ad id 120252041332840425)');
+      ok("an ad the person picked by id is in the launch plan, not 'No ads yet'", /Hero video/.test(t.text) && !/No ads yet/.test(t.text), t.text.slice(0, 500));
+    } finally { teardown(); }
+  }
   // plain answers that mention things created earlier are not rewritten; a bare yes is answered plainly
   {
     const { account } = setup([say("The campaign created today is Sentinel Testing Archit; it was launched today and is paused.")]);
@@ -567,6 +576,14 @@ export async function runLaunchTests() {
     const byPair = Object.fromEntries(r.map((p) => [p.a_id + p.b_id, p]));
     ok("overlap = reach A + reach B - reach together", byPair.AB.overlap_reach === 300000 && byPair.AB.overlap_pct_of_smaller === 37.5 && byPair.AC.overlap_reach === 20000 && byPair.BC.overlap_reach === 0, JSON.stringify(byPair));
     ok("the pair that shares most of the smaller reach comes first", r[0].a_id + r[0].b_id === "AB", JSON.stringify(r.map((p) => p.a_id + p.b_id)));
+  }
+  // "which of these was recently updated" is answered from the audiences' own update time, not with an apology and a promise
+  {
+    const { account } = setup([call("list_audiences", { sort: "updated_desc", limit: 2, show_to_person: true }), say("Here they are.")]);
+    try {
+      const t = await run(account, "which of these audiences was recently updated?");
+      ok("audiences can be listed by recent update, newest first, with the date", /Website visitors 30d[^\n]*updated 2023-11-14/.test(t.text) && t.text.indexOf("Website visitors 30d") < t.text.indexOf("LAL 1% Buyers"), t.text);
+    } finally { teardown(); }
   }
   // no cancels
   {

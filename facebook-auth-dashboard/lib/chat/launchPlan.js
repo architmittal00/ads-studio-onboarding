@@ -60,7 +60,7 @@ export function cleanPlan(raw) {
 
 /** The ad account's custom audiences (customer lists, website, engagement, lookalikes) with Meta's size range. Cached for one request in env.cache. */
 export function fetchAudiences(env) {
-  return (env.cache.audiences ||= graphGetAllPages(`/${env.accountId}/customaudiences`, env.token, { fields: "id,name,subtype,approximate_count_lower_bound,approximate_count_upper_bound", limit: 200 }).then((r) => r.data || []).catch(() => []));
+  return (env.cache.audiences ||= graphGetAllPages(`/${env.accountId}/customaudiences`, env.token, { fields: "id,name,subtype,approximate_count_lower_bound,approximate_count_upper_bound,time_updated,time_created", limit: 200 }).then((r) => r.data || []).catch(() => []));
 }
 const compact = (n) => (n >= 1e6 ? `${Math.round(n / 1e5) / 10}M` : n >= 1e3 ? `${Math.round(n / 100) / 10}K` : String(n));
 /** Meta's size range in words. Meta reports "1000" for anything at or under 1,000 and -1 when it has no estimate. */
