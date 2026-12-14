@@ -444,9 +444,11 @@ const PLURAL_RANK = /\b(top|best|worst|highest|lowest|biggest|largest|most|least
 const WASTE_Q = /\b(wast(?:ed|e|es|ing)|burn(?:ed|ing|s|t)?|bleed(?:ing|s)?|losing money|lost money|inefficient|overspen(?:d|ding|t)|not converting|no purchases|dead spend|money (?:down the drain|drain))\b/i;
 // "video, static or carousel?", "which creative format works best": a question about FORMATS, not a ranking of ads (the format breakdown tool answers it)
 export const FORMAT_Q = /\b(video|static|carousel|catalog|image)s?\b[^.?!]*\b(or|vs\.?|versus)\b[^.?!]*\b(video|static|carousel|catalog|image)s?\b|\b(creative|ad) (format|type)s?\b|\bformats?\b[^.?!]*\b(work|perform|best|win)/i;
+// "how much of my revenue is retargeting vs prospecting", "cold vs warm", "new vs existing customers": a SPLIT of the account by audience type, never a ranking of campaigns
+export const SPLIT_Q = /\b(retargeting|re-?targeting|prospecting|remarketing|cold|warm|new customers?|existing customers?)\b[^.?!]*\b(vs\.?|versus|or|and|compared|against|split)\b[^.?!]*\b(retargeting|re-?targeting|prospecting|remarketing|cold|warm|new|existing)\b|\b(retargeting|prospecting|remarketing)\b[^.?!]*\b(revenue|spend|share|split|how much|percent(age)?|%)\b|\b(revenue|spend|share|split|how much|percent(age)?)\b[^.?!]*\b(retargeting|prospecting|remarketing)\b/i;
 export function plainRankingFrame(question, today, lastFrame = null) {
   const q = String(question || "");
-  if (FORMAT_Q.test(q)) return null;
+  if (FORMAT_Q.test(q) || SPLIT_Q.test(q)) return null;
   if (WASTE_Q.test(q) && !DECIDE_Q.test(q) && !dimensionsNamed(q).length && !/\b(why|explain|mean|means|how (do|can) i)\b/i.test(q)) {
     const lvl = /\bad ?sets?\b|\badsets?\b/i.test(q) ? "adset" : /\bcampaigns?\b/i.test(q) ? "campaign" : /\b(ads?|creatives?)\b/i.test(q) ? "ad" : "adset";
     const dates = datesFromText(q, today);
@@ -864,6 +866,7 @@ export function confidentRoute(message, { today, lastFrame, lastMemory, lastProv
   if (!q || q.length > 220 || pending?.ask || TELLS_US.test(q)) return null;
   if (!/\?\s*$|^(show|list|give|tell|compare|rank|what|which|how|why|who|when|where|is|are|was|were|do|does|did|can|should|top|best|worst)\b/i.test(q)) return null;
   if (metaQuestion(q, !!lastProvenance)) return "meta";
+  if (SPLIT_Q.test(q) || FORMAT_Q.test(q)) return null; // read by the free agent with its split tools
   if (recallFrameFromText(q, lastMemory)) return "recall";
   if (actionFromText(q)) return "action";
   if (plainRankingFrame(q, today, lastFrame)) return "ranking";

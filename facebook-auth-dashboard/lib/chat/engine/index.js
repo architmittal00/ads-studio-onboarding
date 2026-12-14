@@ -21,7 +21,7 @@ import { routeEntityQuestion } from "./entityRoute";
 import { rankOrderOf, resolveReference, updateMemory } from "./memory";
 import { DETAIL_Q, answerSize, shrinkAnswer } from "./size";
 import { skillMatches } from "./matchers";
-import { confidentRoute, datesFromText, actionFromText, recallFrameFromText, trendFrameFromText, whyFrameFromText, breakdownFrameFromText, plainRankingFrame, patchFrame, accountScalarFrame, metaQuestion, countFrameFromText, landingFrameFromText, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
+import { SPLIT_Q, FORMAT_Q, confidentRoute, datesFromText, actionFromText, recallFrameFromText, trendFrameFromText, whyFrameFromText, breakdownFrameFromText, plainRankingFrame, patchFrame, accountScalarFrame, metaQuestion, countFrameFromText, landingFrameFromText, contextShift, shapeOnly, unboundNumbers, claimIssues, claimsFromText, contractIssues, DECIDE_Q, draftTalk, mentionsFromText, PAUSE_Q, periodFromText, rankFrameFromText, removeDraftTalk, stripMarkdownTables, entitiesFromResults, frameOf, inheritFrame, refersBack, routeOverride, softenClaims, strongRefersBack } from "./guards";
 import { understand } from "./understand";
 import { WORKFLOWS, fillGaps } from "./workflows";
 import { write } from "./writer";
@@ -132,6 +132,8 @@ export async function runChatTurn(params) {
   if (u.offTopic && !ON_TOPIC.test(message)) return reply(REFUSAL, { refused: true });
   if (u.intent === "operate") { const out = await operate(); if (out) return out; u.intent = "explore"; }
   u.intent = routeOverride(message, u.intent); // a safety net over the model's classification: delivery-only questions are delivery questions
+  // a split by audience type or by creative format is read by the free agent with its own tools (get_audience_split / get_format_breakdown), never as a ranking of campaigns
+  if ((SPLIT_Q.test(message) || FORMAT_Q.test(message)) && ["performance_lookup", "breakdown_analysis", "explore", "ranked_scope"].includes(u.intent)) u.intent = "explore";
   // "these five ad sets" with nothing remembered to point at: ask which ones, never guess.
   if (history.length && !lastEntities?.items?.length && strongRefersBack(message) && !["site_audit", "explain_concept", "explain_previous", "save_context", "take_action"].includes(u.intent)) {
     return reply("I do not have a list from my previous answer to match that to. Tell me which ad sets, campaigns or ads you mean (or ask for a ranking first, for example the top 5 ad sets by spend) and I will look them up.", { intent: u.intent });
