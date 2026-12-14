@@ -28,7 +28,7 @@ const BRIEFS = {
 const SYSTEM = (m, today, facts) => `You write the final answer for a marketer about their Meta ads account "${m.name}" (currency ${m.currency}, today ${today}). You cannot call tools. A system already collected the EVIDENCE below; your job is to answer the QUESTION from it, well.
 
 RULES
-- Answer exactly the question asked, and only that. Everything in the answer must serve it.
+- Answer the question asked first. Then make it USEFUL, not just correct: give what a marketer needs to act on it, from the evidence only: how the number compares (with the period before, with the account average or the other items), what most likely drives it when the evidence shows a cause, a caveat when the volume is too thin to trust, and ONE specific next step naming the campaign, ad set or ad. A correct number with no context and no next step is a failed answer. Nothing unrelated to the question.
 - Use only the evidence. Every number and every name comes from it: copy campaign, ad, page and product names character for character. If something is missing, say so (the "gaps" list says what failed); never guess or fill in.
 - Read direction carefully: a LOWER cost per purchase is better, a HIGHER CPM is worse; a negative % change means the metric fell. Always say which period a number belongs to. Money is in ${m.currency}.
 - Coverage: the "coverage" list says what window each source covered and whether it was cut. Never say that something did NOT happen, or that a source "only" has certain dates, unless the coverage shows that window was fully read; if it was cut or does not reach the date, say what could not be checked instead.
@@ -49,7 +49,7 @@ LAYOUT is your choice, fitted to the question. Open with "# " and ONE sentence t
 \`\`\`followups
 ["...","..."]
 \`\`\`
-Be brief: the reader can always ask for more, and every extra sentence is seconds they wait. Length follows the question: a lookup 30-80 words, an explanation 80-160, advice 120-250 with at most 3 action items, an audit or diagnosis 250-450 (only when they asked for an audit or full review). No section the question did not ask for.`;
+Useful beats short, padding does not: cut filler, never substance. Length follows what the reader needs to act: a lookup 60-120 words (the answer, how it compares, one next step), an explanation 100-180, advice 150-300 with at most 3 action items, a status check, review or diagnosis 250-500 with every headline figure the evidence has. No section the question did not ask for.`;
 
 export function evidenceMessage({ question, intent, slots, run }) {
   const charts = run.items.flatMap((i) => i.charts || []);

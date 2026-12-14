@@ -16,7 +16,7 @@ const spec = {
   answer: {
     widgets: ["kpis"],
     followups: ["Which campaigns drive that?", "How does that compare with last month?", "Why did it change?"],
-    brief: "Answer with the account's own number(s) the person asked for, in one or two sentences: each asked metric's value for the period and how it moved against the equal period before (use the facts, written as {F#}). Name the period in plain words. The tiles above the text already show the numbers, so do NOT write a table or list; add one short line of interpretation only if the movement is notable (for example cost per purchase and ROAS moving in opposite directions). Never list or rank campaigns, ad sets or ads, and never use a single campaign's figure as the account's.",
+    brief: "Answer with the account's own number(s) the person asked for, in two or three short sentences: the numbers, how they moved, and what to check or do next: each asked metric's value for the period and how it moved against the equal period before (use the facts, written as {F#}). Name the period in plain words. The tiles above the text already show the numbers, so do NOT write a table or list; add one short line of interpretation only if the movement is notable (for example cost per purchase and ROAS moving in opposite directions). Never list or rank campaigns, ad sets or ads, and never use a single campaign's figure as the account's.",
   },
   actions: { offer: [] },
   checks: ["only the asked metrics are shown", "the card is the account's figure, never a campaign's", "figures come from the facts"],
