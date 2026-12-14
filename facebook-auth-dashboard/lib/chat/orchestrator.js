@@ -1,7 +1,8 @@
 import { runTurn } from "./agent";
 import { chat } from "./llm";
 import { route, REFUSAL } from "./router";
-import { judgeAnswer } from "./verify";
+import { addMissing, insertAddition, judgeAnswer } from "./verify";
+import { parseReport } from "./report";
 import { CHAT_MODEL, UNDERSTAND_MODEL } from "./models";
 import { Cancelled } from "./llm";
 
@@ -18,9 +19,9 @@ const bill = (usage, json) => {
   usage.costUsd += typeof u.cost === "number" ? u.cost : ((u.prompt_tokens || 0) * CHAT_MODEL.in + (u.completion_tokens || 0) * CHAT_MODEL.out) / 1e6;
 };
 
-// The small quick calls (reading the question into skills, judging an answer) use the fast model; only the tool-using agent may use the main one. Env CHAT_ORCH_MODEL_ID sets the agent's model (default: main); a request may ask for "fast" to compare.
+// The small quick calls (reading the question into skills, judging an answer) use the fast model; only the tool-using agent may use the main one. The agent runs on the fast model by default (live A/B: the main model took 2-3x longer with the same answer quality); env CHAT_ORCH_MODEL_ID sets another, a request may ask for "main" to compare.
 const quick = (signal) => (msgs, o) => chat({ messages: msgs, model: UNDERSTAND_MODEL.id, maxTokens: o?.maxTokens || 400, fast: true, signal, timeoutMs: 25000 });
-const agentModelFor = (choice) => (choice === "fast" ? UNDERSTAND_MODEL.id : process.env.CHAT_ORCH_MODEL_ID || CHAT_MODEL.id);
+const agentModelFor = (choice) => (choice === "main" ? CHAT_MODEL.id : process.env.CHAT_ORCH_MODEL_ID || UNDERSTAND_MODEL.id);
 
 /** params: what runChatTurn got (token, accountId, history, message, usage, signal...). hooks.operate: the operator's turn (null when it has nothing to do). */
 export async function runOrchestrated(params, hooks = {}) {
@@ -59,13 +60,27 @@ export async function runOrchestrated(params, hooks = {}) {
     const verdict = await judgeAnswer({ question: message, answer: out.answer, evidence: out.evidence, history: recent, complete: quick(signal) });
     timings.judge_ms = Date.now() - tJudge;
     if (verdict.usage) bill(usage, { usage: verdict.usage });
-    if (!verdict.pass && !shouldStop() && left() > 135000 && usage.costUsd < (params.budgetUsd ?? Infinity) * 0.6) {
+    const wrong = verdict.problems.filter((p) => p.kind === "wrong");
+    const thin = verdict.problems.filter((p) => p.kind === "thin");
+    // A wrong answer is asked for again (the agent, with the reasons). A right but thin one is not: a short addition (the comparison, the next step) is written from the same evidence, a few seconds instead of a second full pass.
+    if (wrong.length && !shouldStop() && left() > 135000 && usage.costUsd < (params.budgetUsd ?? Infinity) * 0.6) {
       onStatus("Improving the answer…");
       timings.retried = true;
-      const retry = await runTurn({ ...params, routed, feedback: verdict.problems.join(" "), deadlineAt: started + 175000, model });
+      const retry = await runTurn({ ...params, routed, feedback: wrong.map((p) => p.text).join(" "), deadlineAt: started + 175000, model });
       if (!retry.failed && retry.answer) return { ...retry, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills, retried: true, problems: verdict.problems } };
     }
-    return { ...out, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills, verified: verdict.pass } };
+    if (!wrong.length && thin.length && !shouldStop() && left() > 20000) {
+      const tAdd = Date.now();
+      const add = await addMissing({ question: message, answer: out.answer, evidence: out.evidence, problems: thin, complete: quick(signal) });
+      timings.add_ms = Date.now() - tAdd;
+      if (add.usage) bill(usage, { usage: add.usage });
+      if (add.text) {
+        const patched = insertAddition(out.answer, add.text);
+        const report = parseReport(patched, out.visuals || []);
+        return { ...out, answer: patched, blocks: report.blocks, followups: report.followups?.length ? report.followups : out.followups, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills, added: true, problems: verdict.problems } };
+      }
+    }
+    return { ...out, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills, verified: verdict.pass, problems: verdict.problems } };
   }
   return { ...out, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills } };
 }
