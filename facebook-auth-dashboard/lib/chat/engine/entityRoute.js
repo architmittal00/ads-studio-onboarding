@@ -144,11 +144,12 @@ export async function routeEntityQuestion({ message, u, ctx, pending, today, mem
   return { apply: { intent: "entity_metrics", slots: { entity: e, metrics: f.metrics || null, compareAccount: !!f.compareAccount, ...(f.since ? { since: f.since, until: f.until } : carried.since ? { since: carried.since, until: carried.until } : { last_n_days: f.last_n_days || carried.last_n_days || null }) }, qframe: { task: "metrics", status: "found", mention } } };
 }
 
-/** A campaign, ad set or ad by its Meta id: { level, id, name, status } | { error } | null. */
+/** A campaign, ad set or ad by its Meta id: { level, id, name, status } | { error } | null. Graph tells the node type itself (metadata=1); asking for fields only some levels have would fail the whole call. */
 async function entityById(ctx, id) {
-  const o = await graphGet(`/${id}`, ctx.token, { fields: "name,account_id,effective_status,objective,optimization_goal,campaign_id,adset_id" });
+  const o = await graphGet(`/${id}`, ctx.token, { fields: "name,account_id,effective_status", metadata: 1 });
   if (!o?.name) return null;
   if (String(o.account_id || "").replace(/^act_/, "") !== String(ctx.accountId || "").replace(/^act_/, "")) return { error: `${o.name} (${id}) is not in the ad account of this conversation, so I will not read it here.` };
-  const level = o.adset_id ? "ad" : o.campaign_id || o.optimization_goal ? "adset" : "campaign";
+  const type = String(o.metadata?.type || "").toLowerCase();
+  const level = type === "ad" ? "ad" : type === "adset" ? "adset" : type === "campaign" ? "campaign" : o.adset_id ? "ad" : o.campaign_id || o.optimization_goal ? "adset" : "campaign";
   return { level, id: String(id), name: o.name, status: String(o.effective_status || "").toLowerCase().replace(/_/g, " ") };
 }
