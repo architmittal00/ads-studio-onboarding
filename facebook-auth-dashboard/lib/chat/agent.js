@@ -146,7 +146,7 @@ const WRAP_UP = "Write your final answer now from the tool results above (or fro
  * history: earlier turns [{role, content}]. budgetUsd: stop calling the model once this much has been spent this turn.
  * usage: caller-owned accumulator { requests, promptTokens, completionTokens, costUsd }.
  */
-export async function runTurn({ token, accountId, email, threadId, accountFacts = [], history = [], message, budgetUsd, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, signal, shouldStop = () => false, app = null, routed: givenRoute = null, feedback = "", deadlineAt = 0 }) {
+export async function runTurn({ token, accountId, email, threadId, accountFacts = [], history = [], message, budgetUsd, usage, onStatus = () => {}, onPlan = () => {}, onStep = () => {}, signal, shouldStop = () => false, app = null, routed: givenRoute = null, feedback = "", deadlineAt = 0, model: agentModel = CHAT_MODEL.id }) {
   const started = Date.now();
   const cap = Math.min(budgetUsd ?? MAX_TURN_USD, MAX_TURN_USD);
   const meta = await accountMeta(accountId, token);
@@ -170,6 +170,7 @@ export async function runTurn({ token, accountId, email, threadId, accountFacts 
 
   const messages = [{ role: "system", content: system(meta, today, skills.text, routed.shape, message, contextForPrompt(accountFacts)) }, ...history, { role: "user", content: feedback ? `${message}\n\n[A reviewer read your previous attempt at this question and found: ${feedback} Fix this now: use the tools again where the evidence is missing, answer the exact question as worded, and keep every figure and name from the tool results.]` : message }];
   const trace = [];
+  const rounds = [];
   const debug = [];
   let answer = "";
   let stopped = "";
@@ -182,10 +183,13 @@ export async function runTurn({ token, accountId, email, threadId, accountFacts 
     const last = step === MAX_STEPS || (deadlineAt && Date.now() > deadlineAt - 30000);
     if (last && deadlineAt && step < MAX_STEPS) debug.push({ deadline: "wrapping up with what was read", step });
     let json;
-    try { json = await complete(messages, !last, CHAT_MODEL.id, 7000, signal); } catch (e) { if (e instanceof Cancelled || signal?.aborted) throw e; debug.push({ model: CHAT_MODEL.id, error: String(e?.message || e).slice(0, 160) }); break; }
-    bill(usage, json, CHAT_MODEL.id);
+    const tModel = Date.now();
+    try { json = await complete(messages, !last, agentModel, 7000, signal); } catch (e) { if (e instanceof Cancelled || signal?.aborted) throw e; debug.push({ model: CHAT_MODEL.id, error: String(e?.message || e).slice(0, 160) }); break; }
+    bill(usage, json, agentModel);
+    const modelMs = Date.now() - tModel;
     const msg = json.choices?.[0]?.message || {};
     if (!msg.tool_calls?.length) {
+      rounds.push({ model_ms: modelMs, final: true });
       answer = textOf(msg);
       // A model that has no tools left sometimes writes the call it wanted as text: that is never an answer (the wrap-up below asks again, tools off).
       if (/<tool_call>|^\s*\{\s*"name"\s*:\s*"[a-z_]+"\s*,\s*"arguments"/i.test(answer)) { debug.push({ toolCallAsText: answer.slice(0, 120) }); answer = ""; }
@@ -194,6 +198,7 @@ export async function runTurn({ token, accountId, email, threadId, accountFacts 
     }
     // Thinking models need their reasoning handed back with the tool results.
     messages.push({ role: "assistant", content: textOf(msg), tool_calls: msg.tool_calls, ...(msg.reasoning_details ? { reasoning_details: msg.reasoning_details } : {}) });
+    const tTools = Date.now();
     const results = await Promise.all(msg.tool_calls.map(async (tc) => {
       let args = {}; try { args = JSON.parse(tc.function.arguments || "{}"); } catch { /* the model sent bad JSON */ }
       onStatus(statusFor(tc.function.name, args));
@@ -204,6 +209,7 @@ export async function runTurn({ token, accountId, email, threadId, accountFacts 
       return { role: "tool", tool_call_id: tc.id, content: out };
     }));
     messages.push(...results);
+    rounds.push({ model_ms: modelMs, tools_ms: Date.now() - tTools, tools: msg.tool_calls.map((tc) => tc.function.name) });
     if (shouldStop()) throw new Cancelled();
     round += 1;
     onStep(Math.min(round, plan.length));
@@ -256,5 +262,5 @@ export async function runTurn({ token, accountId, email, threadId, accountFacts 
   }
   const report = failed ? { blocks: [{ type: "markdown", text: answer }], followups: [] } : parseReport(answer, ctx.visuals);
   const memo = [ctx.found?.length ? `pages the ads send traffic to: ${ctx.found.join("; ")}` : "", ctx.reviewed?.length ? `pages reviewed with screenshots: ${[...new Set(ctx.reviewed)].join(", ")}` : "", ctx.savedFacts?.length ? `saved to the account context: ${ctx.savedFacts.join("; ")}` : ""].filter(Boolean).join(" | ");
-  return { memo, answer, blocks: report.blocks, followups: report.followups, skills: skills.ids, routed, evidence: ctx.seen, stopped, failed, trace, debug: debug.length ? debug : undefined, ms: Date.now() - started, account: meta.name };
+  return { memo, answer, blocks: report.blocks, followups: report.followups, skills: skills.ids, routed, evidence: ctx.seen, timings: { rounds }, stopped, failed, trace, debug: debug.length ? debug : undefined, ms: Date.now() - started, account: meta.name };
 }

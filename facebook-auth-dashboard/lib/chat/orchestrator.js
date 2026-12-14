@@ -1,7 +1,8 @@
-import { complete, runTurn } from "./agent";
+import { runTurn } from "./agent";
+import { chat } from "./llm";
 import { route, REFUSAL } from "./router";
 import { judgeAnswer } from "./verify";
-import { CHAT_MODEL } from "./models";
+import { CHAT_MODEL, UNDERSTAND_MODEL } from "./models";
 import { Cancelled } from "./llm";
 
 // The orchestrator. One model call reads the question and the conversation and decides which skills (lib/chat/skills.js) the question needs, and whether the person wants something CHANGED.
@@ -17,6 +18,10 @@ const bill = (usage, json) => {
   usage.costUsd += typeof u.cost === "number" ? u.cost : ((u.prompt_tokens || 0) * CHAT_MODEL.in + (u.completion_tokens || 0) * CHAT_MODEL.out) / 1e6;
 };
 
+// The small quick calls (reading the question into skills, judging an answer) use the fast model; only the tool-using agent may use the main one. Env CHAT_ORCH_MODEL_ID sets the agent's model (default: main); a request may ask for "fast" to compare.
+const quick = (signal) => (msgs, o) => chat({ messages: msgs, model: UNDERSTAND_MODEL.id, maxTokens: o?.maxTokens || 400, fast: true, signal, timeoutMs: 25000 });
+const agentModelFor = (choice) => (choice === "fast" ? UNDERSTAND_MODEL.id : process.env.CHAT_ORCH_MODEL_ID || CHAT_MODEL.id);
+
 /** params: what runChatTurn got (token, accountId, history, message, usage, signal...). hooks.operate: the operator's turn (null when it has nothing to do). */
 export async function runOrchestrated(params, hooks = {}) {
   const { history = [], message, usage, signal, onStatus = () => {}, shouldStop = () => false } = params;
@@ -25,7 +30,9 @@ export async function runOrchestrated(params, hooks = {}) {
   const recent = history.slice(-4).map((h) => `${h.role}: ${String(h.content || "").replace(/\s+/g, " ").slice(0, 600)}`).join("\n");
 
   onStatus("Understanding your question…");
-  const routed = await route({ message, lastAssistant, recent, complete: (msgs, o) => complete(msgs, false, CHAT_MODEL.id, o?.maxTokens || 450, signal) });
+  const t0 = Date.now();
+  const routed = await route({ message, lastAssistant, recent, complete: quick(signal) });
+  const timings = { route_ms: Date.now() - t0 };
   if (routed.usage) bill(usage, { usage: routed.usage });
   if (!routed.allowed) return { answer: REFUSAL, blocks: [{ type: "markdown", text: REFUSAL }], followups: [], refused: true, trace: [], ms: Date.now() - started };
   if (shouldStop()) throw new Cancelled();
@@ -38,21 +45,27 @@ export async function runOrchestrated(params, hooks = {}) {
 
   // One wall-clock budget for the whole turn (the function is killed at 240 s): the agent stops reading at ~130 s and writes up what it has; the verifier and a retry only run when there is time left.
   const deadlineAt = started + 135000;
-  let out = await runTurn({ ...params, routed, deadlineAt });
-  if (out.failed || out.refused || !out.answer) return { ...out, orchestrated: { skills: routed.skills } };
+  const model = agentModelFor(params.engineModel);
+  const tAgent = Date.now();
+  let out = await runTurn({ ...params, routed, deadlineAt, model });
+  timings.agent_ms = Date.now() - tAgent; timings.model = model; timings.rounds = out.timings?.rounds;
+  if (out.failed || out.refused || !out.answer) return { ...out, timings, orchestrated: { skills: routed.skills } };
 
   // The verifier: does this answer the question as worded, from the evidence, with a next step where one is needed?
   const left = () => started + 215000 - Date.now();
   if (!params.noVerify && left() > 45000) {
     onStatus("Checking the answer…");
-    const verdict = await judgeAnswer({ question: message, answer: out.answer, evidence: out.evidence, history: recent, complete: (msgs, o) => complete(msgs, false, CHAT_MODEL.id, o?.maxTokens || 300, signal) });
+    const tJudge = Date.now();
+    const verdict = await judgeAnswer({ question: message, answer: out.answer, evidence: out.evidence, history: recent, complete: quick(signal) });
+    timings.judge_ms = Date.now() - tJudge;
     if (verdict.usage) bill(usage, { usage: verdict.usage });
     if (!verdict.pass && !shouldStop() && left() > 135000 && usage.costUsd < (params.budgetUsd ?? Infinity) * 0.6) {
       onStatus("Improving the answer…");
-      const retry = await runTurn({ ...params, routed, feedback: verdict.problems.join(" "), deadlineAt: started + 175000 });
-      if (!retry.failed && retry.answer) return { ...retry, ms: Date.now() - started, orchestrated: { skills: routed.skills, retried: true, problems: verdict.problems } };
+      timings.retried = true;
+      const retry = await runTurn({ ...params, routed, feedback: verdict.problems.join(" "), deadlineAt: started + 175000, model });
+      if (!retry.failed && retry.answer) return { ...retry, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills, retried: true, problems: verdict.problems } };
     }
-    return { ...out, ms: Date.now() - started, orchestrated: { skills: routed.skills, verified: verdict.pass } };
+    return { ...out, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills, verified: verdict.pass } };
   }
-  return { ...out, ms: Date.now() - started, orchestrated: { skills: routed.skills } };
+  return { ...out, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills } };
 }
