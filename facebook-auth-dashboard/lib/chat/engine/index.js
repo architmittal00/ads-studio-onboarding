@@ -130,13 +130,13 @@ export async function runChatTurn(params) {
   stopCheck();
   const tUnderstand = Date.now() - mark;
   if (u.offTopic && !ON_TOPIC.test(message)) return reply(REFUSAL, { refused: true });
-  if (u.intent === "operate") { const out = await operate(); if (out) return out; u.intent = "explore"; }
-  u.intent = routeOverride(message, u.intent); // a safety net over the model's classification: delivery-only questions are delivery questions
   // a split by audience type or by creative format has its own workflow: a model left to choose tools answers it with name filters or a ranking of campaigns
-  if ((SPLIT_Q.test(message) || FORMAT_Q.test(message)) && ["performance_lookup", "breakdown_analysis", "explore", "ranked_scope", "account_health", "budget_advice"].includes(u.intent)) {
+  if ((SPLIT_Q.test(message) || FORMAT_Q.test(message)) && ["performance_lookup", "breakdown_analysis", "explore", "ranked_scope", "account_health", "budget_advice", "operate"].includes(u.intent)) {
     u.intent = SPLIT_Q.test(message) ? "audience_split" : "format_breakdown";
     u.slots = { last_n_days: periodFromText(message, today) || null };
   }
+  if (u.intent === "operate") { const out = await operate(); if (out) return out; u.intent = "explore"; }
+  u.intent = routeOverride(message, u.intent); // a safety net over the model's classification: delivery-only questions are delivery questions
   // "these five ad sets" with nothing remembered to point at: ask which ones, never guess.
   if (history.length && !lastEntities?.items?.length && strongRefersBack(message) && !["site_audit", "explain_concept", "explain_previous", "save_context", "take_action"].includes(u.intent)) {
     return reply("I do not have a list from my previous answer to match that to. Tell me which ad sets, campaigns or ads you mean (or ask for a ranking first, for example the top 5 ad sets by spend) and I will look them up.", { intent: u.intent });

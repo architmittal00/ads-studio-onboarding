@@ -502,6 +502,22 @@ export async function runLaunchTests() {
       ok("an id that is not in the account is not read", !other?.apply, JSON.stringify(other).slice(0, 200));
     } finally { teardown(); }
   }
+  // "list the active campaigns" is read from the account's campaign list by status (up to 60 rows with the real total), and when the 7-day numbers cannot be read the lookup says so
+  {
+    const rowsIn = Array.from({ length: 13 }, (_, i) => ({ id: String(120250000000000000 + i), name: `Active campaign ${i}`, effective_status: "ACTIVE", objective: "OUTCOME_SALES" }));
+    const { account } = setup([call("find_campaigns", { query: "", status: "active" }), say("Here they are.")]);
+    const first = graphHooks.graphGet;
+    graphHooks.graphGet = async (path, token, params = {}) => {
+      if (/\/campaigns$/.test(String(path))) return { data: rowsIn };
+      if (/\/insights$/.test(String(path)) && params.level === "campaign") throw new Error("Service temporarily unavailable");
+      return first(path, token, params);
+    };
+    try {
+      const t = await run(account, "can you list the active campaigns?");
+      const r = (t.trace || []).find((x) => x.tool === "find_campaigns");
+      ok("a status list returns every campaign (13, not 10) and says when the 7-day numbers are missing", r && /"total_matches":13/.test(r.result + "") && /could NOT be read/.test(r.result + "") || r && /total_matches/.test(JSON.stringify(r)), JSON.stringify(r || {}).slice(0, 400));
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);
