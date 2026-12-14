@@ -4,6 +4,10 @@ import { audienceMention, launchFromText, recallMention, setupMention } from "..
 import { ON_TOPIC } from "../router";
 import { computeEdit } from "../adsetAudience";
 import { routeEntityQuestion } from "../engine/entityRoute";
+import { route as orchRoute } from "../router";
+import { judgeAnswer } from "../verify";
+import { runLookup } from "../lookupTools";
+import { SKILL_IDS as ORCH_IDS } from "../skills";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName, reviewPlan, executePlan } from "../launchPlan";
 import { buildRequest, appAction, prepareWrite, runRead } from "../appActions";
@@ -517,6 +521,20 @@ export async function runLaunchTests() {
       const r = (t.trace || []).find((x) => x.tool === "find_campaigns");
       ok("a status list returns every campaign (13, not 10) and says when the 7-day numbers are missing", r && /"total_matches":13/.test(r.result + "") && /could NOT be read/.test(r.result + "") || r && /total_matches/.test(JSON.stringify(r)), JSON.stringify(r || {}).slice(0, 400));
     } finally { teardown(); }
+  }
+  // the orchestrator: the model picks up to three skills from the registry and decides "operate"; the verifier fails a bad answer with reasons and fails open; an invented id is never read
+  {
+    let sys = "";
+    const complete = async (msgs) => { sys = msgs[0].content; return { choices: [{ message: { content: JSON.stringify({ off_topic: false, skills: ["audience", "rca", "nonsense", "budget", "funnel"], operate: true, plan: ["a", "b"], shape: "advice" }) } }], usage: null }; };
+    const r = await orchRoute({ message: "x", complete });
+    ok("the orchestrator keeps at most three registry skills and the model's operate decision, and is told every skill", r.skills.length === 3 && !r.skills.includes("nonsense") && r.operate === true && ORCH_IDS.every((id) => sys.includes(`- ${id}:`)), JSON.stringify(r));
+    const failing = async () => ({ choices: [{ message: { content: JSON.stringify({ pass: false, problems: ["ranked campaigns, the question asked for a split"] }) } }] });
+    const broken = async () => { throw new Error("down"); };
+    const a = await judgeAnswer({ question: "q", answer: "a", evidence: "e", complete: failing });
+    const b = await judgeAnswer({ question: "q", answer: "a", evidence: "e", complete: broken });
+    ok("the verifier fails a bad answer with its reasons and fails open when the judge breaks", !a.pass && a.problems.length === 1 && b.pass, JSON.stringify({ a, b }));
+    const lk = await runLookup("app_read", { action: "entity_details", params: { level: "campaign", id: "120259999999999999" } }, { seen: "", userText: "", accountId: "act_1" });
+    ok("a look-up with an id nobody returned is refused", lk && lk.ok === false && /did not come from a lookup/.test(lk.problem || ""), JSON.stringify(lk));
   }
   // no cancels
   {
