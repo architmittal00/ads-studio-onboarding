@@ -22,6 +22,7 @@ export function describe(name, a = {}) {
     case "get_creatives": return `Pulling your ads with their pictures, ranked by ${words(a.sort_by || "spend")}, ${span(a)}`;
     case "get_changes": return `Reading the edits people made in the account, ${a.since && a.until ? `${day(a.since)}–${day(a.until)}` : `last ${a.last_n_days || 7} days`}`;
     case "get_landing_pages": return "Finding the pages your ads send traffic to";
+    case "get_format_breakdown": return "Comparing creative formats";
     case "read_landing_page": return `Reading the text of ${hostOf(a.url) || "the page"}`;
     case "review_page_visually": return `Opening ${hostOf(a.url) || "the page"}, taking phone and desktop screenshots and reviewing them`;
     case "list_entities": if (a.ids || a.names) return `Looking up the ${words(a.level || "campaign")}s you mean (their campaign, status, budget and launch date)`;

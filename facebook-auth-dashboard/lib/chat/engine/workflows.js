@@ -58,6 +58,7 @@ async function call(run, label, name, args, { quiet = false } = {}) {
   run.trace.push({ tool: name, args, ms: Date.now() - t0, error });
   if (!error && data) (run.results ||= []).push({ name, args, data });
   run.act?.({ id, label: actionText, state: error ? "error" : "done", ms: Date.now() - t0 });
+  if (ctx.softGaps?.length) { for (const g of ctx.softGaps.splice(0)) if (!run.gaps.includes(g)) run.gaps.push(g); }
   if (error) { run.gaps.push(`${label}: ${error}`); return null; }
   const { visuals, visual_ids: visualIds, ...rest } = data || {};
   if (name === "get_landing_pages" && Array.isArray(rest.pages) && rest.pages.length) run.ctx.found = rest.pages.slice(0, 4).map((g) => `${g.url} (spend ${g.spend}, ROAS ${g.roas})`);
@@ -254,7 +255,7 @@ async function rankedScope(run, { emit }) {
 // ── the account's own number(s) for a period (skill: account metrics) ─────────────────────────────────────────────────────────
 async function accountMetrics(run, { emit }) {
   const s = run.slots;
-  const args = { metrics: s.metrics, ...(s.since ? { since: s.since, until: s.until } : { last_n_days: s.last_n_days || 7 }) };
+  const args = { metrics: [...new Set([...(s.metrics || []), ...(s.context || [])])].slice(0, 4), ...(s.since ? { since: s.since, until: s.until } : { last_n_days: s.last_n_days || 7 }) };
   defaultPeriod(run, s.last_n_days || 7, !!(s.since || s.last_n_days));
   const r = await call(run, "The account's numbers for the period", "get_account_metrics", args);
   emit(0); emit(1);
