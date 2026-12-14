@@ -253,6 +253,10 @@ export async function runChatTurn(params) {
   // If the question needs a source this workflow did not read (when / who: the launch and edit history), fetch it now rather than answering "I cannot".
   if (!["site_audit", "explain_concept", "what_if", "lifecycle", "delivery_check", "why_changed", "save_context"].includes(u.intent)) { await fillGaps(run); stopCheck(); }
 
+  // Nothing at all came back and every failure is Meta's own temporary trouble: say that plainly. A model asked to write an answer from no data invents advice ("retry the pull, then check ROAS").
+  if (!(run.results || []).length && run.gaps?.length && run.gaps.every((g) => /temporarily unavailable|intermittent error|\bcode 2\b|failed after \d+ attempts|service error|took longer than|request limit|too many calls/i.test(g))) {
+    return reply("Meta's ads service did not return your numbers: it is having a temporary problem on its side (it answered \"service temporarily unavailable\"). Nothing is wrong with your account or with this question.\n\nTry the same question again in a minute or two. If it keeps happening, ask for a shorter period (for example the last 3 days) and I will read less data.", { intent: u.intent, trace: run.trace, memo: "Meta's service was temporarily unavailable, nothing was read; no figures were given" });
+  }
   act({ id: "write", label: "Writing the answer from what was found", state: "running" });
   const known = () => `${ctx.seen}\n${userText}\n${accountFacts.map((f) => f.value).join("\n")}`;
   const rewriteOnce = (feedback) => writeOnce(feedback, 9000); // a repair gets a short fuse: a slow one costs the person more than it fixes

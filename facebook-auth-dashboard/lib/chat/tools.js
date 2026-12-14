@@ -45,6 +45,8 @@ function periodOf(args, today, which = "a") {
 }
 
 async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_KEYS, daily = false, campaignIds = null, adsetIds = null, entityIds = null, allStatuses = false, topBySpend = 0 } = {}) {
+  // Meta already answered "service temporarily unavailable" for this question: the next reads fail at once instead of each waiting out four more attempts (which ran past the function's time limit).
+  if (ctx.metaDown) throw new Error("Service temporarily unavailable: Meta is not answering right now [skipped]");
   const group = BREAKDOWN_GROUPS.find((g) => g.value === breakdown) || BREAKDOWN_GROUPS[0];
   const fields = resolveGraphFields(keys, [], level === "account" ? "account" : level);
   const params = { level: level === "account" ? "account" : level, fields: fields.join(","), time_range: { since: period.since, until: period.until }, limit: 500 };
@@ -69,6 +71,7 @@ async function insightRows(ctx, level, period, { breakdown = "none", keys = ROW_
     return json.data || [];
   } catch (e) {
     // A big account's ad / ad set report sometimes fails as a whole ("reduce the amount of data", a generic Meta error). Ask again for only the biggest spenders, smaller each time, instead of giving the person nothing.
+    if (/temporarily unavailable|intermittent error|\bcode 2\b/i.test(String(e?.message))) { ctx.metaDown = true; throw e; }
     if (level === "account" || e?.name === "Cancelled") throw e;
     let last = e;
     for (const limit of [150, 60]) {
