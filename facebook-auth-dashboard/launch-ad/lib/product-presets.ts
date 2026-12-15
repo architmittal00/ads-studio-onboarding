@@ -17,6 +17,8 @@ export interface ProductRow {
   ctr: number;
   /** purchases per click, in percent */
   cvr: number;
+  /** false = Meta listed it in the product breakdown but it is not a product of the chosen catalog (an ad post id, a dynamic-creative asset); absent when no catalog was checked */
+  inCatalog?: boolean;
 }
 
 export type PresetKey = 'best_sellers' | 'most_spent' | 'highest_converting' | 'best_roas';
