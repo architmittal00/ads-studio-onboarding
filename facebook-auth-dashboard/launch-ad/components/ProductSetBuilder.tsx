@@ -48,6 +48,10 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
     setPicked(new Map(top.filter((r) => r.retailerId).map((r) => [r.retailerId, { name: r.name, image: r.image }])));
     track('product_set_preset', { preset: key, count: top.length });
   };
+  const setMany = (items: [string, Picked][], on: boolean) => {
+    setPreset(''); setMade(null);
+    setPicked((m) => { const next = new Map(m); for (const [id, p] of items) { if (!id) continue; if (on) next.set(id, p); else next.delete(id); } return next; });
+  };
   const toggle = (id: string, p: Picked) => {
     if (!id) return;
     setPreset(''); setMade(null);
@@ -82,20 +86,28 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
       <p className="note">Build a product set from the products that did best, or pick products yourself. Results are for the date range above; the set is saved to the catalog you choose when you create it, and can be used in any catalog ad.</p>
 
       <h3 style={{ margin: '18px 0 8px' }}>Our recommendations</h3>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '0 0 10px', flexWrap: 'wrap' }}>
+        <span className="label" style={{ margin: 0 }}>Number of products</span>
+        {COUNTS.map((n) => (
+          <button key={n} type="button" className={count === n ? 'btn-primary sm' : 'btn-link'} onClick={() => { setCount(n); if (preset) applyPreset(preset, n); }}>Top {n}</button>
+        ))}
+        <span className="hint" style={{ margin: 0 }}>then pick a recommendation</span>
+      </div>
       <div className="ps-presets" style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
         {PRESETS.map((p) => (
-          <button key={p.key} type="button" className={preset === p.key ? 'card ps-preset on' : 'card ps-preset'} style={{ textAlign: 'left', cursor: 'pointer', outline: preset === p.key ? '2px solid var(--purple)' : undefined }} disabled={perf.loading || !rows.length} onClick={() => { setSource('performance'); applyPreset(p.key); }}>
-            <b>{p.label}</b>
+          <button key={p.key} type="button" className={preset === p.key ? 'card ps-preset on' : 'card ps-preset'} style={{ textAlign: 'left', cursor: 'pointer', minHeight: 84, outline: preset === p.key ? '2px solid var(--purple)' : undefined }} disabled={perf.loading || !rows.length} onClick={() => { setSource('performance'); if (preset === p.key) { setPicked(new Map()); setPreset(''); } else applyPreset(p.key); }}>
+            <b>{preset === p.key ? '✓ ' : ''}{p.label}</b>
             <div className="hint" style={{ margin: '4px 0 0' }}>{p.about}</div>
           </button>
         ))}
       </div>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '10px 0', flexWrap: 'wrap' }}>
-        <span className="label" style={{ margin: 0 }}>How many products</span>
-        {COUNTS.map((n) => (
-          <button key={n} type="button" className={count === n ? 'btn-primary sm' : 'btn-link'} onClick={() => { setCount(n); if (preset) applyPreset(preset, n); }}>{n}</button>
-        ))}
-      </div>
+      {preset ? (
+        <div className="notice good" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginTop: 10 }}>
+          <span><b>{PRESETS.find((x) => x.key === preset)?.label}</b> · top {count}: {picked.size.toLocaleString('en-IN')} {picked.size === 1 ? 'product' : 'products'} selected{picked.size < count ? ` (only ${picked.size} had enough results)` : ''}</span>
+          <button type="button" className="btn-primary sm" onClick={() => { setMade(null); setError(''); setModal(true); }}>Create product set</button>
+          <button type="button" className="btn-link" onClick={() => { setPicked(new Map()); setPreset(''); }}>Clear</button>
+        </div>
+      ) : null}
       {perf.loading ? <Loading /> : perf.error ? <div className="notice bad">{perf.error}</div> : !rows.length ? (
         <div className="notice warn">No product-level results for this catalog in the selected range: there were no catalog ad results with products in it. Pick a longer range, or choose products from the whole catalog below.</div>
       ) : null}
@@ -117,7 +129,7 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
       {source === 'performance' ? (
         <div className="cat-table-wrap">
           <table className="cat-table">
-            <thead><tr><th /><th className="ad">Product</th><th className="num">Spend</th><th className="num">Purchases</th><th className="num">ROAS</th><th className="num">CTR</th><th className="num">Conv. rate</th></tr></thead>
+            <thead><tr><th><input type="checkbox" aria-label="Select all shown" disabled={!filtered.some((r) => r.retailerId)} checked={filtered.some((r) => r.retailerId) && filtered.filter((r) => r.retailerId).every((r) => picked.has(r.retailerId))} onChange={(e) => setMany(filtered.filter((r) => r.retailerId).map((r) => [r.retailerId, { name: r.name, image: r.image }]), e.target.checked)} /></th><th className="ad">Product</th><th className="num">Spend</th><th className="num">Purchases</th><th className="num">ROAS</th><th className="num">CTR</th><th className="num">Conv. rate</th></tr></thead>
             <tbody>
               {filtered.map((r) => (
                 <tr key={r.id}>
@@ -136,7 +148,7 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
           {perf.data?.unmatched ? <div className="hint" style={{ padding: '8px 14px' }}>{perf.data.unmatched.toLocaleString('en-IN')} other items in the results are not products of this catalog and are not shown.</div> : null}
         </div>
       ) : (
-        <CatalogBrowser catalogId={catalogId} q={q} picked={picked} onToggle={toggle} />
+        <CatalogBrowser catalogId={catalogId} q={q} picked={picked} onToggle={toggle} onSetMany={setMany} />
       )}
 
       {picked.size > 0 && !modal ? (
@@ -194,7 +206,7 @@ function Thumb({ src }: { src?: string }) {
 }
 
 /** The whole catalog, 50 products at a time, searched by name (the catalog may hold a million products). */
-function CatalogBrowser({ catalogId, q, picked, onToggle }: { catalogId: string; q: string; picked: Map<string, Picked>; onToggle: (id: string, p: Picked) => void }) {
+function CatalogBrowser({ catalogId, q, picked, onToggle, onSetMany }: { catalogId: string; q: string; picked: Map<string, Picked>; onToggle: (id: string, p: Picked) => void; onSetMany: (items: [string, Picked][], on: boolean) => void }) {
   const [term, setTerm] = useState(q);
   useEffect(() => { const t = setTimeout(() => setTerm(q), 350); return () => clearTimeout(t); }, [q]);
   const [list, setList] = useState<BrowseProduct[]>([]);
@@ -215,7 +227,7 @@ function CatalogBrowser({ catalogId, q, picked, onToggle }: { catalogId: string;
   return (
     <div className="cat-table-wrap">
       <table className="cat-table">
-        <thead><tr><th /><th className="ad">Product</th><th className="num">Price</th><th>Availability</th></tr></thead>
+        <thead><tr><th><input type="checkbox" aria-label="Select all shown" disabled={!list.some((p) => p.retailerId)} checked={list.some((p) => p.retailerId) && list.filter((p) => p.retailerId).every((p) => picked.has(p.retailerId))} onChange={(e) => onSetMany(list.filter((p) => p.retailerId).map((p) => [p.retailerId, { name: p.name, image: p.image }]), e.target.checked)} /></th><th className="ad">Product</th><th className="num">Price</th><th>Availability</th></tr></thead>
         <tbody>
           {list.map((p) => (
             <tr key={p.id}>
