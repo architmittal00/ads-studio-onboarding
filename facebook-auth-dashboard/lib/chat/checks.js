@@ -12,7 +12,7 @@ import { SPECS, specFor } from "./skillspec";
 import { confidentRoute, SPLIT_Q } from "./engine/guards";
 import { SKILLS as ORCH_SKILLS, SKILL_IDS as ORCH_IDS, describeSkills, playbooksFor } from "./skills";
 import { LOOKUP_DEFS } from "./lookupTools";
-import { TOOL_DEFS as ORCH_TOOL_DEFS } from "./tools";
+import { TOOL_DEFS as ORCH_TOOL_DEFS, distinctLabels } from "./tools";
 import { RUBRICS, QUESTIONS, scoreAnswer } from "./testkit/usefulness";
 import { skillMatches } from "./engine/matchers";
 import { CONTEXT_CORPUS, ORDER_CORPUS, PERIOD_CORPUS, ROUTING_CORPUS } from "./routingCorpus";
@@ -26,6 +26,7 @@ import { sanitizeModules } from "./engine/plan";
 import { cleanSlots, fixLookupMetric, fixLookupOrder } from "./engine/understand";
 import { buildGist } from "./engine/gist";
 import { splitCells } from "./mdCells";
+import { dropUnansweredQuestions } from "./turns";
 
 // Regression checks built from real answers that went wrong. They run in code only (no model, no Meta, no cost): GET /api/chat/eval?checks=1.
 // Every time an answer is reported as unsatisfactory, add a check here that fails if the same mistake can happen again.
@@ -223,6 +224,8 @@ export const CHECKS = [
   { name: "a creative-format question is not read as a ranking of ads, and a single metric brings its context", run: () => { const m = skillMatches("Which creative format is working best, video, static or carousel?", "2026-12-14"); const f = accountScalarFrame("What was my ROAS last week?", "2026-12-14"); return m.length === 0 && f?.metrics.length === 1 && f.context?.includes("spend") ? null : bag({ m, f }); } },
   { name: "a retargeting-vs-prospecting question is not read as a ranking of campaigns", run: () => { const qs = ["How much of my revenue comes from retargeting vs prospecting campaigns?", "What share of my spend goes to retargeting?", "cold vs warm audiences: where does the revenue come from?", "can you list all the retargeting campaign ?"]; const bad = qs.filter((q) => skillMatches(q, "2026-12-14").length || confidentRoute(q, { today: "2026-12-14" })); return bad.length ? bag(bad) : null; } },
   { name: "a plain list of active campaigns is not a split question", run: () => (SPLIT_Q.test("can you list the active campaigns?") || SPLIT_Q.test("show me my top 5 ads by purchases") ? bag("claimed") : null) },
+  { name: "a question whose answer failed is not carried into the next turn", run: () => { const rows = [{ role: "user", content: "q1" }, { role: "assistant", content: "a1" }, { role: "user", content: "q2 (failed)" }, { role: "user", content: "q3" }]; const kept = dropUnansweredQuestions(rows).map((r) => r.content).join(); return kept === "q1,a1" ? null : bag(kept); } },
+  { name: "long campaign names that share a prefix get short labels that still differ", run: () => { const n = ["SR1503_Shesha_All Products_2026_Sales_AO_A+_India_28_April_Creative Testing ABO_9 NOV + SR", "SR1503_Shesha_All Products_2026_Sales_AO_A+_India_28_April_Open_13_Dec_2026_Regional + SR", "SR1503_Shesha_All Products_2026_Sales_AO_A+_India_28_April_Retargeting_Dec + SR"]; const f = distinctLabels(n, 36); const l = n.map(f); return new Set(l).size === 3 && l.every((x) => x.length <= 38 && !/^SR1503/.test(x)) && f("") === "" ? null : bag(l); } },
   { name: "orchestrator: every skill says when it is for and how to do it; the orchestrator is told all of them", run: () => { const bad = ORCH_IDS.filter((id) => !ORCH_SKILLS[id].when || !ORCH_SKILLS[id].playbook || !ORCH_SKILLS[id].plan?.length); const d = describeSkills(); const missing = ORCH_IDS.filter((id) => !d.includes(`- ${id}:`)); return !bad.length && !missing.length && ORCH_IDS.length >= 14 ? null : bag({ bad, missing, n: ORCH_IDS.length }); } },
   { name: "orchestrator: every skill uses the same tool belt and no tool name is defined twice", run: () => { const names = [...ORCH_TOOL_DEFS, ...LOOKUP_DEFS].map((d) => d.function.name); const dup = names.filter((n, i) => names.indexOf(n) !== i); const need = ["get_audience_split", "get_format_breakdown", "get_entity_metrics", "find_campaigns", "find_adsets", "find_ads", "app_read", "list_audiences", "meta_api_read"].filter((n) => !names.includes(n)); return !dup.length && !need.length ? null : bag({ dup, need }); } },
   { name: "'What was my ROAS last week?' is a plain number for the account", run: () => { const f = accountScalarFrame("What was my ROAS last week?", "2026-12-08"); return f?.metrics[0] === "roas" && f.last_n_days === 7 ? null : bag(f); } },
