@@ -650,6 +650,17 @@ export async function runLaunchTests() {
       ok("an audience list typed from memory is replaced by the looked-up one", /updated 2023-11-14/.test(t.text) && !/WV 90D/.test(t.text), t.text);
     } finally { teardown(); }
   }
+  // "which of these was recently updated" after an audience list is answered from the account (re-sorted, with dates) without asking the model
+  {
+    const { account } = setup([say("should not be used")]);
+    try {
+      const hist = [{ role: "assistant", content: "This ad account has 4 custom audiences, showing 4:\n\n- **Buyers 180d** (customer list): 10K\n\nSizes are Meta's estimate. Tell me which one to use." }];
+      const t = await run(account, "which of these was recently updated", { intent: "operator", open: "which custom audience" }, { history: hist });
+      ok("a re-sort follow-up is answered from the account, newest update first", /Website visitors 30d[^\n]*updated 2023-11-14/.test(t.text) && t.text.indexOf("Website visitors 30d") < t.text.indexOf("LAL 1% Buyers") && t.pending?.open === "which custom audience", t.text);
+      const pick = await run(account, "use Buyers 180d and ATC 25 Sept for the audience", { intent: "operator", open: "which custom audience" }, { history: hist });
+      ok("choosing audiences is not mistaken for a re-sort", !/most recently updated/.test(pick.text || ""), pick.text);
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);
