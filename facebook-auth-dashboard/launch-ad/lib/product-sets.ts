@@ -14,13 +14,15 @@ const pick = (list?: { action_type: string; value: string }[]) => {
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Meta rows (one per product_id, maybe several) -> one row per product id with summed numbers. The value Meta returns is "<id>, <name>"; the id before the comma is used. */
-export function mergeProductInsights(rows: any[]): Map<string, { spend: number; impressions: number; clicks: number; purchases: number; revenue: number }> {
-  const out = new Map<string, { spend: number; impressions: number; clicks: number; purchases: number; revenue: number }>();
+export function mergeProductInsights(rows: any[]): Map<string, { name: string; spend: number; impressions: number; clicks: number; purchases: number; revenue: number }> {
+  const out = new Map<string, { name: string; spend: number; impressions: number; clicks: number; purchases: number; revenue: number }>();
   for (const r of rows || []) {
     // Meta writes the breakdown value as "<product id>, <product name>" (the name can be blank): the id is the part before the comma.
     const id = String(r?.product_id ?? '').split(',')[0].trim();
     if (!id || /\s/.test(id) || id.length > 120) continue;
-    const cur = out.get(id) || { spend: 0, impressions: 0, clicks: 0, purchases: 0, revenue: 0 };
+    const value = String(r?.product_id ?? '');
+    const cur = out.get(id) || { name: '', spend: 0, impressions: 0, clicks: 0, purchases: 0, revenue: 0 };
+    if (!cur.name && value.includes(',')) cur.name = value.slice(value.indexOf(',') + 1).trim();
     cur.spend += Number(r.spend) || 0;
     cur.impressions += Number(r.impressions) || 0;
     cur.clicks += Number(r.inline_link_clicks ?? r.clicks) || 0;
@@ -53,8 +55,10 @@ const toInfo = (p: any) => ({
   url: String(p.url || ''),
 });
 
-/** Per-product results for the catalog's ads in the date range. The breakdown's product ids are matched to the catalog's products (by retailer id, then by item id). */
-export async function productPerformance(token: string, a: { account: string; catalog: string; since: string; until: string }): Promise<{ rows: ProductRow[]; unmatched: number; sample: string[]; notes: string[] }> {
+/** Per-product results for the ad account in the date range, read straight from Meta's product_id breakdown (the value carries the product's name, so no catalog is needed).
+ *  With a catalog the ids are also matched to its products (by retailer id, then by item id): matched rows get their image/price and `inCatalog: true`, the rest (ad post ids,
+ *  dynamic-creative assets that Meta lists in the same breakdown) get `inCatalog: false`. `all` keeps those rows; without it only catalog products are returned. */
+export async function productPerformance(token: string, a: { account: string; catalog?: string; since: string; until: string; all?: boolean }): Promise<{ rows: ProductRow[]; unmatched: number; sample: string[]; notes: string[] }> {
   const rows = await graph.list<any>(`${a.account}/insights`, token, {
     level: 'account',
     breakdowns: 'product_id',
@@ -66,29 +70,35 @@ export async function productPerformance(token: string, a: { account: string; ca
   const ids = [...merged.keys()];
   const found = new Map<string, any>(); // breakdown id -> catalog product
   const notes: string[] = []; // why ids could not be matched, shown to whoever is debugging an empty list
-  const chunks: string[][] = [];
-  for (let i = 0; i < ids.length; i += 40) chunks.push(ids.slice(i, i + 40));
-  await Promise.all(chunks.map(async (chunk) => {
-    try {
-      const res = await graph.get<{ data: any[] }>(`${a.catalog}/products`, token, { fields: FIELDS, filter: { retailer_id: { is_any: chunk } }, limit: 100 });
-      for (const p of res.data || []) if (chunk.includes(String(p.retailer_id))) found.set(String(p.retailer_id), p);
-    } catch (e) { notes.push(`retailer lookup: ${(e as Error).message}`.slice(0, 200)); }
-  }));
-  const numeric = ids.filter((i) => !found.has(i) && /^\d{6,17}$/.test(i));
-  for (let i = 0; i < numeric.length; i += 40) {
-    const chunk = numeric.slice(i, i + 40);
-    try {
-      const res = await graph.get<Record<string, any>>('', token, { ids: chunk.join(','), fields: `${FIELDS},product_catalog{id}` });
-      for (const [id, p] of Object.entries(res || {})) if (p && String(p.product_catalog?.id || a.catalog) === a.catalog) found.set(id, p);
-    } catch (e) { notes.push(`item lookup: ${(e as Error).message}`.slice(0, 200)); }
+  if (a.catalog) {
+    const catalog = a.catalog;
+    const chunks: string[][] = [];
+    for (let i = 0; i < ids.length; i += 40) chunks.push(ids.slice(i, i + 40));
+    await Promise.all(chunks.map(async (chunk) => {
+      try {
+        const res = await graph.get<{ data: any[] }>(`${catalog}/products`, token, { fields: FIELDS, filter: { retailer_id: { is_any: chunk } }, limit: 100 });
+        for (const p of res.data || []) if (chunk.includes(String(p.retailer_id))) found.set(String(p.retailer_id), p);
+      } catch (e) { notes.push(`retailer lookup: ${(e as Error).message}`.slice(0, 200)); }
+    }));
+    const numeric = ids.filter((i) => !found.has(i) && /^\d{6,17}$/.test(i));
+    for (let i = 0; i < numeric.length; i += 40) {
+      const chunk = numeric.slice(i, i + 40);
+      try {
+        const res = await graph.get<Record<string, any>>('', token, { ids: chunk.join(','), fields: `${FIELDS},product_catalog{id}` });
+        for (const [id, p] of Object.entries(res || {})) if (p && String(p.product_catalog?.id || catalog) === catalog) found.set(id, p);
+      } catch (e) { notes.push(`item lookup: ${(e as Error).message}`.slice(0, 200)); }
+    }
   }
   const out: ProductRow[] = [];
   for (const [id, m] of merged) {
     const p = found.get(id);
-    if (p) out.push(withRatios({ ...toInfo(p), ...m }));
+    const { name, ...nums } = m;
+    if (p) out.push({ ...withRatios({ ...toInfo(p), ...nums }), inCatalog: true });
+    else if (!a.catalog) out.push(withRatios({ id, retailerId: id, name: name || id, image: '', price: '', availability: '', url: '', ...nums }));
+    else if (a.all) out.push({ ...withRatios({ id, retailerId: '', name: name || id, image: '', price: '', availability: '', url: '', ...nums }), inCatalog: false });
   }
   out.sort((x, y) => y.spend - x.spend);
-  return { rows: out, unmatched: merged.size - out.length, sample: ids.filter((i) => !found.has(i)).slice(0, 5), notes };
+  return { rows: out, unmatched: a.catalog ? merged.size - found.size : 0, sample: ids.filter((i) => !found.has(i)).slice(0, 5), notes };
 }
 
 /** A page of the catalog's products for browsing / picking, optionally by words of the name. */
