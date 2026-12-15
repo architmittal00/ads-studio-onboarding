@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Launch replay, verified live (2026-12-15)
+Your thread replayed on production (new thread, nothing confirmed): request -> picker of 6 ads with CTR/ROAS/spend/ids (all above-average CTR, below-average ROAS) -> 3 picked -> audience list -> "recently updated" answered in 4 s with dates -> audiences picked -> full proposal with the 3 ads, 3 audiences, custom conversion "Combos Collection Purchase", CBO Rs 1,000, campaign name dated today. PRs 865, 867-871. Still open: the full question-bank timing run, deleting the legacy flow, test-campaign leftovers, admin limit reset.
+
 ### Launch survives side questions (2026-12-15)
 Live replay of the launch thread showed: a side question answered by the analysis agent dropped the operator's state, so the next turn forgot the campaign (objective, CBO, audiences). The operator state (plan / open question) is now carried through up to 4 agent-answered turns (engine/index.js `carriedSide`), the operator reads 12 history messages while a launch is in progress, "which of these was recently updated" after an audience list is answered by code from the account's update times (PR 869), long ad names in the picker keep ids and stats and show CTR (PR 868), `top_performers` filters (PR 865).
 
