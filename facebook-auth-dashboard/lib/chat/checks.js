@@ -29,6 +29,7 @@ import { splitCells } from "./mdCells";
 import { dropUnansweredQuestions } from "./turns";
 import { recommend } from "../../launch-ad/lib/product-presets";
 import { sketchOf, leaf, and, or, not, estimateExpression, activeFilters } from "../audience/estimate";
+import { buildConditions, audienceFullName, audienceDescription, pipelineBody } from "../audience/conditions";
 import { mergeProductInsights, withRatios, productSetRequest } from "../../launch-ad/lib/product-sets";
 
 // Regression checks built from real answers that went wrong. They run in code only (no model, no Meta, no cost): GET /api/chat/eval?checks=1.
@@ -255,6 +256,28 @@ export const CHECKS = [
     if (small.low > 500 || small.high < 500) bad.push(`small and A: range ${small.low}-${small.high} misses 500`);
     if (!estimateExpression(c).exact || estimateExpression(c).estimate !== 1000) bad.push("a set smaller than K must be exact");
     if (estimateExpression(and(a, b)).low > Math.ceil(N / 6) || estimateExpression(and(a, b)).high < Math.ceil(N / 6)) bad.push("the range must contain the truth here");
+    return bad.length ? bag(bad) : null; } },
+  { name: "audience conditions: the text sent to the pipeline is built only from known values, in the pipeline's syntax", run: () => {
+    const manifest = {
+      filters: { gender: { values: { "0": "u", "1": "m", "2": "f" } }, high_value_shopper: { values: { "0": "n", "1": "y" } }, prepaid_affinity: { values: { "0": "n", "1": "y" } }, frequent_shoppers: { values: { "0": "n", "1": "y" } }, rto_risk: { values: { low: "l", med: "m", high: "h" } } },
+      sketches: [{ kind: "category", lvl: "l3", cat: "honey" }, { kind: "category", lvl: "l3", cat: "coffee_&_tea" }, { kind: "category", lvl: "l2", cat: "skin_care" }, { kind: "category", lvl: "l3", cat: "x'; drop" }],
+    };
+    const bad = [];
+    const one = buildConditions({ categories: [{ lvl: "l3", cat: "honey" }] }, manifest).conditions;
+    if (one !== "l1rfm.value:l3_cat='honey'") bad.push("one category: " + one);
+    const many = buildConditions({ categories: [{ lvl: "l3", cat: "honey" }, { lvl: "l3", cat: "coffee_&_tea" }, { lvl: "l2", cat: "skin_care" }], high_value_shopper: ["1"], prepaid_affinity: ["1"], rto_risk: ["low"], frequent_shoppers: ["1"], gender: ["1"] }, manifest).conditions;
+    const want = "(l1rfm.value:l3_cat='honey' or l1rfm.value:l3_cat='coffee_&_tea' or l1rfm.value:l2_cat='skin_care') AND high_value_shopper = 1 AND prepaid_affinity = 1 AND rto_risk = 'low' AND frequent_shoppers = 1 AND gender = '1'";
+    if (many !== want) bad.push("sample 2: " + many);
+    const any = buildConditions({ rto_risk: ["low", "med"], gender: ["1", "2"] }, manifest).conditions;
+    if (any !== "(rto_risk = 'low' or rto_risk = 'med') AND (gender = '1' or gender = '2')") bad.push("any-of: " + any);
+    if (buildConditions({ categories: [{ lvl: "l3", cat: "nope" }] }, manifest).problems.length !== 1) bad.push("unknown category accepted");
+    if (!buildConditions({ categories: [{ lvl: "l3", cat: "x'; drop" }] }, manifest).problems.length) bad.push("a quote got into a condition");
+    if (!buildConditions({}, manifest).problems.length) bad.push("an empty audience (everyone) must be refused");
+    if (buildConditions({ gender: ["0", "1", "2"] }, manifest).conditions !== "") bad.push("a filter allowing every value is no filter");
+    if (audienceFullName("Shesha 1", "  Healthy   food ") !== "SR - Shesha 1 - Healthy food") bad.push("name " + audienceFullName("Shesha 1", " Healthy   food "));
+    if (!/^Audience - \d{1,2} [A-Z][a-z]+ \d{4}$/.test(audienceDescription(new Date("2026-12-15T10:00:00Z")))) bad.push("description " + audienceDescription(new Date("2026-12-15T10:00:00Z")));
+    const body = pipelineBody({ conditions: "c", accessToken: "T", audienceName: "n", accountId: "act_959794116832864", description: "d" });
+    if (body.ad_account_id !== 959794116832864 || JSON.stringify(body.column_list) !== '["ENC_PHONE","CUSTOMER_EMAIL_NON_MD5"]') bad.push("pipeline body " + JSON.stringify(body));
     return bad.length ? bag(bad) : null; } },
   { name: "audience estimate: filters that allow every value (or none) are not filters", run: () => {
     const manifest = { filters: { gender: { values: { "0": "u", "1": "m", "2": "f" } }, high_value_shopper: { values: { "0": "n", "1": "y" } }, prepaid_affinity: { values: { "0": "n", "1": "y" } }, frequent_shoppers: { values: { "0": "n", "1": "y" } }, rto_risk: { values: { low: "l", med: "m", high: "h" } } } };

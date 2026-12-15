@@ -45,7 +45,13 @@ python3 audience-builder/export.py                                         # pac
 - `out/` (query results, sketches, the ledger) is git-ignored: it is derived from customer data and stays on this machine.
 - Sketches hold hashes of `ID`, never the IDs.
 
+## In the app (built)
+- Page `/audience-builder` (sidebar: Audience Builder): filters, category picker, live estimated size, name, a confirmation showing the exact condition, and "Create audience". After sending, it looks for the audience in the ad account every 20 s and shows Meta's own size range once it appears.
+- Admins (`AUDIENCE_ADMINS`, default archit.mittal@pickrr.com) see an upload box: pick the `audience-builder/out/export` folder after each rebuild. The data is stored in the app's database (`audience_data`; sent audiences are logged in `audience_log`).
+- Server: `pages/api/audience/{options,estimate,create,status,admin-upload}.js`, logic in `lib/audience/`. The condition text is built only from values in the uploaded data (`lib/audience/conditions.js`).
+- Pipeline: POST `https://ads.pickrr.com/audience/create/` (override with `AUDIENCE_PIPELINE_URL`) with `column_list` ["ENC_PHONE", "CUSTOMER_EMAIL_NON_MD5"], `conditions`, the person's Meta `access_token` (sent from the server only), `audience_name` ("SR - <account name> - <name>"), `ad_account_id`, `description` ("Audience - 15 December 2026"). It answers at once with `{"success": true, "message": "Audience creation started", "data": {"file_id": ...}}` and builds the audience in the background.
+- Chat: `audience_options`, `audience_estimate` (read) and `create_audience` (write, confirmed first).
+
 ## Still to build
-- Upload of `out/export/` to the app (protected endpoint, stored in the app's file storage) and the Audience Builder page: filter form, live estimate, "Create audience".
-- "Create audience": a call to the pipeline (needs its curl, parameters and sample calls), after the person confirms. Chat gets the same two actions.
-- Meta's matched size once the audience exists.
+- A recency filter (the pipeline accepts e.g. `l1rfm.value:l2_recency > '2026-10-01'`; it needs fixed windows to be estimated).
+- Re-running a build on a schedule.

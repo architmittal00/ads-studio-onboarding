@@ -34,6 +34,7 @@ import {
   ClipboardCheckIcon,
   UploadCloudIcon,
   ChatIcon,
+  FilterIcon,
 } from "./icons";
 
 const LINKS = [
@@ -48,6 +49,7 @@ const LINKS = [
   { href: "/partnership-ads", label: "Partnership Ads", icon: HandshakeIcon },
   { href: "/media-plan", label: "Media Plan", icon: CalendarIcon },
   { href: "/catalog-ads", label: "Catalog Ads", icon: TagIcon },
+  { href: "/audience-builder", label: "Audience Builder", icon: FilterIcon },
   { href: "/launch", label: "Launch Campaign", icon: RocketIcon },
   { href: "/launch-ad", label: "Launch Ad", icon: PlayIcon },
   { href: "/bulk-launch-ads", label: "Bulk Launch Ads", icon: UploadCloudIcon },

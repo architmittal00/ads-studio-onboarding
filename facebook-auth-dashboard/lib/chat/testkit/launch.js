@@ -478,6 +478,24 @@ export async function runLaunchTests() {
         rp.account === account && !noName.ok && !noIds.ok && !noCatalog.ok && good.ok && /Best sellers Dec/.test(good.summary) && /Products: 2/.test(good.summary) && /no ad is made/.test(good.summary), JSON.stringify([rp, noName, noIds, noCatalog, good]).slice(0, 500));
     } finally { teardown(); }
   }
+  // audiences: the chat prepares an audience from what the app's own route says it would send, and refuses what the route refuses
+  {
+    const { account } = setup([say("x")]);
+    const realFetch = globalThis.fetch;
+    const app = { origin: "http://app.test", cookie: "c=1" };
+    try {
+      const seen = [];
+      globalThis.fetch = async (url, init) => { seen.push({ url: String(url), body: init?.body }); return { ok: true, status: 200, text: async () => JSON.stringify({ sent: false, preview: { accountId: account, accountName: "Shesha 1", audienceName: "SR - Shesha 1 - Healthy food", description: "Audience - 15 December 2026", conditions: "(l1rfm.value:l3_cat='honey') AND gender = '1'", estimate: 123456, low: 100000, high: 150000, exact: false, warnings: [] } }) }; };
+      const good = await prepareWrite({ actionId: "create_audience", params: { audienceName: "Healthy food", selection: { gender: ["1"], categories: [{ lvl: "l3", cat: "honey" }] } }, token: "t", accountId: account, app });
+      const sentBody = JSON.parse(seen[0]?.body || "{}");
+      globalThis.fetch = async () => ({ ok: false, status: 400, text: async () => JSON.stringify({ error: "Choose at least one filter or category" }) });
+      const refused = await prepareWrite({ actionId: "create_audience", params: { audienceName: "Everyone", selection: {} }, token: "t", accountId: account, app });
+      const req = buildRequest(appAction("create_audience"), { audienceName: "x", selection: {}, accountId: "act_999", confirm: false }, account);
+      ok("audiences: a good one shows name, size and condition (and never confirms in the preview), a bad one is refused, the account is forced",
+        good.ok && /Healthy food/.test(good.summary) && /about 1,23,456/.test(good.summary) && /gender = '1'/.test(good.summary) && sentBody.confirm === false && !refused.ok && /at least one/.test(refused.problem) && req.accountId === account && req.confirm === true,
+        JSON.stringify([good, sentBody, refused, req]).slice(0, 500));
+    } finally { globalThis.fetch = realFetch; teardown(); }
+  }
   // asking for something the model can look up is sent back to look it up first
   {
     const a1 = { id: "120252508588880425", name: "T2", effective_status: "PAUSED", campaign_id: "7770001", targeting: {} };
