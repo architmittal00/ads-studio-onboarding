@@ -21,7 +21,7 @@ import {
 
 const MAX_RANGE_DAYS = 365;
 const MAX_ACCOUNTS = 10;
-const VALID_LEVELS = LEVEL_OPTIONS.map((l) => l.value).filter((v) => v !== "product");
+const VALID_LEVELS = LEVEL_OPTIONS.map((l) => l.value);
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // "Filter rows by name" (exclude, or include-only) is deliberately
@@ -34,9 +34,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // (where the name is actually visible), drops the non-matching entities,
 // and re-aggregates ("rolls up") what's left back into `level`-shaped rows
 // — see rollupRows()/mergeRawRows() below.
-const LEVEL_RANK = { account: 0, campaign: 1, adset: 2, ad: 3 };
-const NAME_FILTER_FIELD_LEVEL = { campaignName: "campaign", adsetName: "adset", adName: "ad" };
-const NAME_FILTER_RAW_FIELD = { campaignName: "campaign_name", adsetName: "adset_name", adName: "ad_name" };
+// "product" reads like the account level (a breakdown of it) and is never finer than anything, so campaign/ad set/ad filters still force a finer fetch and roll the result back up to products.
+const LEVEL_RANK = { account: 0, campaign: 1, adset: 2, ad: 3, product: 0 };
+const NAME_FILTER_FIELD_LEVEL = { campaignName: "campaign", adsetName: "adset", adName: "ad", productName: "product" };
+const NAME_FILTER_RAW_FIELD = { campaignName: "campaign_name", adsetName: "adset_name", adName: "ad_name", productName: "product_name" };
 const VALID_NAME_FILTER_FIELDS = Object.keys(NAME_FILTER_FIELD_LEVEL);
 
 // "Only show these IDs" — an id-based always-include-only filter, for
@@ -45,10 +46,11 @@ const VALID_NAME_FILTER_FIELDS = Object.keys(NAME_FILTER_FIELD_LEVEL);
 // name. Same finer-level-fetch-then-rollup mechanism: a Campaign ID filter
 // applied while viewing Account totals fetches at the campaign level, keeps
 // only the matching campaigns, and rolls the rest back up.
-const ID_FILTER_FIELD_LEVEL = { campaignId: "campaign", adsetId: "adset", adId: "ad" };
+const ID_FILTER_FIELD_LEVEL = { campaignId: "campaign", adsetId: "adset", adId: "ad", productId: "product" };
 // Meta's own name for each id filter field, so the filter can be sent with the insights request.
+// No Meta-side filter for products: the id filter on them is applied to the rows after they come back.
 const ID_FILTER_GRAPH_FIELD = { campaignId: "campaign.id", adsetId: "adset.id", adId: "ad.id" };
-const ID_FILTER_RAW_FIELD = { campaignId: "campaign_id", adsetId: "adset_id", adId: "ad_id" };
+const ID_FILTER_RAW_FIELD = { campaignId: "campaign_id", adsetId: "adset_id", adId: "ad_id", productId: "product_id" };
 const VALID_ID_FILTER_FIELDS = Object.keys(ID_FILTER_FIELD_LEVEL);
 const MAX_ID_FILTER_VALUES = 50;
 
@@ -302,6 +304,16 @@ function mergeRawRows(rows, customFields) {
   return merged;
 }
 
+// Meta writes the product breakdown as "<product id>, <product name>" (the name can be blank): split it into the
+// `product_id` / `product_name` fields every level-generic helper reads. Rows without a usable id are dropped.
+function splitProductRow(row) {
+  const value = String(row.product_id ?? "");
+  const id = value.split(",")[0].trim();
+  if (!id || /\s/.test(id) || id.length > 120) return null;
+  const name = value.includes(",") ? value.slice(value.indexOf(",") + 1).trim() : "";
+  return { ...row, product_id: id, product_name: name || id };
+}
+
 // Groups already-name-filtered raw rows by what they'd share once rolled up
 // to `level` — the level's own identity (its own id, or the literal string
 // "account" when `level` is "account" itself — see rowIdentityKey()) plus
@@ -382,7 +394,7 @@ export default async function handler(req, res) {
   const {
     accountIds,
     level = "account",
-    breakdownGroup = "none",
+    breakdownGroup: breakdownGroupIn = "none",
     metricKeys,
     customFields,
     customMetrics,
@@ -398,6 +410,8 @@ export default async function handler(req, res) {
     previousSince: customPreviousSince,
     previousUntil: customPreviousUntil,
   } = req.body || {};
+  // Products are a breakdown of the account (Meta's product_id), so a second breakdown is not offered with them.
+  const breakdownGroup = level === "product" ? "none" : breakdownGroupIn;
 
   if (!Array.isArray(accountIds) || accountIds.length === 0) {
     return res.status(400).json({ error: "At least one accountId is required" });
@@ -501,6 +515,10 @@ export default async function handler(req, res) {
     }
   }
 
+  if ((cleanNameFilters.some((f) => f.field === "productName") || idFilter?.field === "productId" && String(idFilter.value || "").trim()) && level !== "product") {
+    return res.status(400).json({ error: "Product name and product ID filters only apply at the Product level" });
+  }
+
   // {field, value} — field names which id column to match exactly (Campaign/
   // Ad Set/Ad ID), value is a raw string of one or more IDs (comma/whitespace/
   // newline separated, see parseIdList). Empty after parsing (e.g. blank or
@@ -565,15 +583,18 @@ export default async function handler(req, res) {
   const fields = fieldList.join(",");
   const token = session.accessToken;
 
+  // Products are read as an account-level insights call broken down by product_id.
+  const graphLevel = fetchLevel === "product" ? "account" : fetchLevel;
   const baseParams = {
-    level: fetchLevel,
+    level: graphLevel,
     fields,
     time_range: { since, until },
     limit: 500,
   };
   // With an id filter, ask Meta for just those entities instead of the whole account (applyIdFilter below stays as a safety net).
-  if (cleanIdFilter) baseParams.filtering = [{ field: ID_FILTER_GRAPH_FIELD[cleanIdFilter.field], operator: "IN", value: cleanIdFilter.values }];
-  if (group.breakdowns.length > 0) baseParams.breakdowns = group.breakdowns.join(",");
+  if (cleanIdFilter && ID_FILTER_GRAPH_FIELD[cleanIdFilter.field]) baseParams.filtering = [{ field: ID_FILTER_GRAPH_FIELD[cleanIdFilter.field], operator: "IN", value: cleanIdFilter.values }];
+  if (level === "product") baseParams.breakdowns = "product_id";
+  else if (group.breakdowns.length > 0) baseParams.breakdowns = group.breakdowns.join(",");
   if (validTimeIncrement) baseParams.time_increment = validTimeIncrement;
 
   let previousRange = null;
@@ -636,7 +657,7 @@ export default async function handler(req, res) {
   // lib/insightChunks.js for how weekly pieces stay on week boundaries).
   const currentChunks =
     validTimeIncrement && validTimeIncrement !== "monthly"
-      ? planChunks(since, until, { level: fetchLevel, hasBreakdown: group.breakdowns.length > 0, timeIncrement: validTimeIncrement, maxPieces: maxPiecesPerAccount(accountIds.length) })
+      ? planChunks(since, until, { level: graphLevel, hasBreakdown: group.breakdowns.length > 0 || level === "product", timeIncrement: validTimeIncrement, maxPieces: maxPiecesPerAccount(accountIds.length) })
       : [{ since, until }];
 
   // One flat list of calls across every account, every current-period chunk,
@@ -665,7 +686,7 @@ export default async function handler(req, res) {
   // time grouping, where a "zero row" has no clear meaning).
   let zeroSpendFailure = null;
   const wantZeroSpend = includeZeroSpend === true;
-  const canAddZeroRows = wantZeroSpend && fetchLevel !== "account" && group.breakdowns.length === 0 && !validTimeIncrement;
+  const canAddZeroRows = wantZeroSpend && fetchLevel !== "account" && level !== "product" && group.breakdowns.length === 0 && !validTimeIncrement;
   const zeroRowsPromise = canAddZeroRows
     ? Promise.all(
         accountIds.map((accountId) =>
@@ -734,7 +755,7 @@ export default async function handler(req, res) {
 
   // When the ids are already known (an id filter at the level being shown), status and budget are looked up while the
   // insights are still loading instead of after them. Used below only if the rows that come back are within those ids.
-  const earlyIds = cleanIdFilter && ID_FILTER_FIELD_LEVEL[cleanIdFilter.field] === level && !needsRollup && level !== "account" ? cleanIdFilter.values : null;
+  const earlyIds = cleanIdFilter && ID_FILTER_FIELD_LEVEL[cleanIdFilter.field] === level && !needsRollup && level !== "account" && level !== "product" ? cleanIdFilter.values : null;
   const earlyLookups = earlyIds
     ? {
         ids: new Set(earlyIds),
@@ -752,7 +773,7 @@ export default async function handler(req, res) {
   settled.forEach((result, i) => {
     const { accountId, period } = callPlan[i];
     if (result.status === "fulfilled") {
-      byAccount.get(accountId)[period].push(...(result.value.data || []));
+      byAccount.get(accountId)[period].push(...(level === "product" ? (result.value.data || []).map(splitProductRow).filter(Boolean) : result.value.data || []));
     } else {
       if (!firstFailure) firstFailure = result.reason;
       if (!accountErrors.some((e) => e.accountId === accountId)) {
@@ -791,7 +812,7 @@ export default async function handler(req, res) {
   // rolls up to a single row whose campaign_id is X. So this does NOT also
   // require `!needsRollup`.
   const statusIdField = LEVEL_ID_FIELD[level];
-  const canHaveStatus = !!statusIdField;
+  const canHaveStatus = !!statusIdField && level !== "product";
   // Budget is never an Ad-level concept (only campaigns/ad sets carry one),
   // unlike status/entityId which are meaningful at every non-account level.
   const canHaveBudget = canHaveStatus && (level === "campaign" || level === "adset");
@@ -903,6 +924,7 @@ export default async function handler(req, res) {
       // Same gating as status: absent only at the account level, where
       // there's no single entity to point at.
       if (canHaveStatus) out.entityId = row[statusIdField] || null;
+      else if (level === "product") out.entityId = row.product_id || null;
 
       if (compareToPrevious) {
         const prevRow = previousByKey.get(rowIdentityKey(row, level, breakdownGroup));
@@ -1054,7 +1076,7 @@ export default async function handler(req, res) {
   // validTimeIncrement is set — so there's no previous-period counterpart
   // to compute for these the way totalsRow has one.
   let pivotRows = null;
-  if (validTimeIncrement && level !== "account" && group.breakdowns.length === 0 && statusIdField) {
+  if (validTimeIncrement && level !== "account" && level !== "product" && group.breakdowns.length === 0 && statusIdField) {
     const entriesByEntity = new Map();
     for (const entry of allCurrentEntries) {
       const id = entry.row[statusIdField];

@@ -57,7 +57,7 @@ import BottomSheet from "@/components/BottomSheet";
 import ExploreMobileList from "@/components/ExploreMobileList";
 import styles from "@/styles/Home.module.css";
 import { track } from "@/lib/analytics";
-import ProductLevelPanel from "@/components/ProductLevelPanel";
+import { useProductCatalog, CreateProductSetFab } from "@/components/ProductSetModal";
 
 // The pinned right-hand actions cell of a child / date row (same look as the main rows' `stickyRight` column).
 const actionsCellStyle = { position: "sticky", right: 0, zIndex: 1, background: "var(--bg)", boxShadow: "-1px 0 0 var(--border2)", textAlign: "center", paddingLeft: 6, paddingRight: 6 };
@@ -159,8 +159,10 @@ const NAME_FILTER_FIELDS = [
   { field: "campaignName", label: "Campaign name", level: "campaign", rank: 1 },
   { field: "adsetName", label: "Ad set name", level: "adset", rank: 2 },
   { field: "adName", label: "Ad name", level: "ad", rank: 3 },
+  // Only offered at the Product level (the backend rejects it elsewhere).
+  { field: "productName", label: "Product name", level: "product", rank: 0 },
 ];
-const LEVEL_RANK = { account: 0, campaign: 1, adset: 2, ad: 3 };
+const LEVEL_RANK = { account: 0, campaign: 1, adset: 2, ad: 3, product: 0 };
 
 // "Only show these IDs" — the inclusion counterpart to "Exclude rows by
 // name" above, for jumping straight to specific entities spotted elsewhere
@@ -172,6 +174,7 @@ const ID_FILTER_FIELDS = [
   { field: "campaignId", label: "Campaign ID", level: "campaign", rank: 1 },
   { field: "adsetId", label: "Ad Set ID", level: "adset", rank: 2 },
   { field: "adId", label: "Ad ID", level: "ad", rank: 3 },
+  { field: "productId", label: "Product ID", level: "product", rank: 0 },
 ];
 const ALL_FILTER_FIELD_DEFS = [...NAME_FILTER_FIELDS, ...ID_FILTER_FIELDS];
 
@@ -453,7 +456,7 @@ function buildQuerySpecFromView(view, customMetrics, adAccounts) {
     // one-call-per-50-ads creative lookup — the biggest single contributor
     // to a large Ad-level query feeling slow.
     includeCreative: false,
-    breakdownGroup: view.breakdownGroup,
+    breakdownGroup: view.level === "product" ? "none" : view.breakdownGroup,
     metricKeys: view.metricKeys,
     customMetrics: (customMetrics || [])
       .filter((cm) => view.metricKeys.includes(cm.id))
@@ -466,7 +469,7 @@ function buildQuerySpecFromView(view, customMetrics, adAccounts) {
     // the first place (see addNameFilter below), but this stays defensive
     // against any other path that might someday add one with a blank value.
     nameFilters: (view.reportFormat ? [] : view.nameFilters || [])
-      .filter((f) => f.value.trim())
+      .filter((f) => f.value.trim() && (f.field !== "productName" || view.level === "product"))
       .map((f) => ({ field: f.field, value: f.value.trim(), mode: f.mode === "include" ? "include" : "exclude" })),
     // Omitted (not `null` — JSON.stringify keeps a `null` key but drops an
     // `undefined` one) when nothing's pasted, so a view that's never touched
@@ -474,8 +477,8 @@ function buildQuerySpecFromView(view, customMetrics, adAccounts) {
     // before it existed, same reasoning as previousSince/previousUntil below.
     // Omitted when off so existing views keep their cache key.
     // Not offered with date grouping, so a totals-only query for one must not start listing zero-spend entities.
-    includeZeroSpend: view.includeZeroSpend && !isLazyDatesView(view) ? true : undefined,
-    idFilter: !view.reportFormat && view.idFilter?.value?.trim() ? { field: view.idFilter.field, value: view.idFilter.value.trim() } : undefined,
+    includeZeroSpend: view.includeZeroSpend && !isLazyDatesView(view) && view.level !== "product" ? true : undefined,
+    idFilter: !view.reportFormat && view.idFilter?.value?.trim() && (view.idFilter.field !== "productId" || view.level === "product") ? { field: view.idFilter.field, value: view.idFilter.value.trim() } : undefined,
     since: range?.since,
     until: range?.until,
     // Daily / weekly / monthly grouping on campaigns, ad sets or ads is shown as one row per entity with the dates folded
@@ -496,7 +499,7 @@ function buildQuerySpecFromView(view, customMetrics, adAccounts) {
 
 function isLazyDatesView(view) {
   // Report format wants flat rows (account, campaign, date), not one row per campaign with dates folded underneath.
-  return !!view.timeIncrement && view.breakdownGroup === "none" && view.level !== "account" && view.viewMode !== "chart" && !view.reportFormat;
+  return !!view.timeIncrement && view.breakdownGroup === "none" && view.level !== "account" && view.level !== "product" && view.viewMode !== "chart" && !view.reportFormat;
 }
 
 // A query's result as the table wants it: when only the totals were asked for, the date grouping is still recorded on the
@@ -843,8 +846,6 @@ export default function Explore() {
   // tracked bidirectionally). Persisted alongside `views` — see the
   // persistence effect below.
   const [groups, setGroups] = useState([]);
-  // Bumped by "Update This View" on the Product level, whose results load in ProductLevelPanel instead of the insights query.
-  const [productRefresh, setProductRefresh] = useState(0);
 
   // Which tab (if any) is currently showing its rename text input in place
   // of its label — at most one at a time, cleared on commit/cancel/blur.
@@ -1352,7 +1353,6 @@ export default function Explore() {
   }
 
   function runQueryForView(view, force) {
-    if (view.level === "product") { setProductRefresh((n) => n + 1); return; } // product results load in ProductLevelPanel, not through the insights query
     if (!isViewRunnable(view, effectiveCatalog, adAccounts)) return;
     const spec = buildQuerySpecFromView(view, customMetrics, adAccounts);
     track("explore_query_run", { level: view.level, metric_count: view.metricKeys?.length, account_count: view.accountIds?.length, forced: !!force });
@@ -1585,6 +1585,13 @@ export default function Explore() {
   }
 
   const result = activeView.result;
+  // Product level: what the catalog knows about the products in the table (image, which ones are real catalog products).
+  const productCatalog = useProductCatalog({
+    enabled: result?.meta?.level === "product",
+    accountId: result?.meta?.accountIds?.[0],
+    since: result?.meta?.since,
+    until: result?.meta?.until,
+  });
   const chartableMetricKeys = result
     ? result.meta.metricKeys.filter((k) => isChartableForView(k, effectiveCatalog, result.meta.accountIds.length))
     : [];
@@ -1595,8 +1602,7 @@ export default function Explore() {
   // instead — a brand-new (or still-loading-for-the-first-time) view has
   // nothing else on screen, so the form it needs to run a query stays open
   // regardless of the stored preference.
-  // The Product level has no `result` (its table loads in ProductLevelPanel) but still has something to show beside the panel.
-  const hasResultArea = !!result || activeView.level === "product";
+  const hasResultArea = !!result;
   const queryPanelExpanded = !hasResultArea || (isMobile ? mobileQueryOpen : !queryPanelCollapsed);
   const queryPanelIsSheet = isMobile && hasResultArea;
 
@@ -2350,22 +2356,7 @@ export default function Explore() {
   // expanded, full-width under the collapsed-panel toolbar otherwise) — kept
   // as one value rather than duplicated JSX so there's exactly one copy of
   // this fairly large block to keep in sync.
-  const productSpec = activeView.level === "product" ? buildQuerySpecFromView(activeView, customMetrics, adAccounts) : {};
-  const resultArea = activeView.level === "product" ? (
-    <ProductLevelPanel
-      accountId={activeView.accountIds[0] || ""}
-      accountName={adAccounts.find((a) => a.id === activeView.accountIds[0])?.name}
-      currency={currencyByAccountId.get(activeView.accountIds[0])}
-      since={range?.since || ""}
-      until={range?.until || ""}
-      canRun={rangeValid}
-      refreshKey={productRefresh}
-      metricKeys={activeView.metricKeys}
-      customMetrics={productSpec.customMetrics}
-      customEvents={productSpec.customEvents}
-      effectiveCatalog={effectiveCatalog}
-    />
-  ) : (
+  const resultArea = (
     <>
       {activeView.error && <div className={styles.error}>Error: {activeView.error}</div>}
       {activeView.loading && !result && <Loader timer label={activeView.progressMessage || "Running your query…"} />}
@@ -2566,6 +2557,8 @@ export default function Explore() {
             <NoDataNotice meta={result.meta} />
           ) : activeView.viewMode === "table" ? (
             <ExploreResultsTable
+              productCatalog={productCatalog}
+              accountNameOf={(id) => adAccounts.find((a) => a.id === id)?.name}
               // Remounts on tab switch so SortableTable's own internal sort/
               // search/column-order/freeze state (seeded below from this
               // tab's last-saved values) genuinely belongs to this one tab,
@@ -3144,11 +3137,12 @@ export default function Explore() {
                     </div>
                     {activeView.level === "product" && (
                       <p className={styles.muted} style={{ marginTop: 8, fontSize: 12 }}>
-                        Product shows how each catalog product did for the first selected account and the date range above. Pick products in the table to make a product set. Breakdown, metrics and filters don't apply.
+                        Product lists each catalog product with the metrics below. Filters, comparison, grouping by time, charts and exports work like the other levels (the name filters for campaigns, ad sets and ads limit it to products those ads showed). Tick products in the table to create a product set.
                       </p>
                     )}
                   </div>
 
+                  {activeView.level !== "product" && (
                   <div>
                     <SectionHeading hint="One breakdown at a time — Meta restricts which dimensions can combine, so these are pre-combined, known-good groups rather than a free pick-any-combination list.">
                       Breakdown
@@ -3166,8 +3160,9 @@ export default function Explore() {
                       ))}
                     </select>
                   </div>
+                  )}
 
-                  {activeView.level !== "account" && (
+                  {activeView.level !== "account" && activeView.level !== "product" && (
                     <div>
                       <SectionHeading hint="By default only entities that spent in the date range are listed. Turn this on to also see campaigns, ad sets or ads with zero spend (paused, out of budget, or not yet delivering). Not available with a breakdown or daily/weekly/monthly grouping. Takes effect next time you run the query.">
                         Spend
@@ -3210,7 +3205,7 @@ export default function Explore() {
                     </div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                       <select className={styles.select} value={newFilterField} onChange={(e) => setNewFilterField(e.target.value)}>
-                        {NAME_FILTER_FIELDS.map((f) => (
+                        {NAME_FILTER_FIELDS.filter((f) => f.level !== "product" || activeView.level === "product").map((f) => (
                           <option key={f.field} value={f.field}>
                             {f.label}
                           </option>
@@ -3271,7 +3266,7 @@ export default function Explore() {
                         value={activeView.idFilter.field}
                         onChange={(e) => updateActive((v) => ({ idFilter: { ...v.idFilter, field: e.target.value } }))}
                       >
-                        {ID_FILTER_FIELDS.map((f) => (
+                        {ID_FILTER_FIELDS.filter((f) => f.level !== "product" || activeView.level === "product").map((f) => (
                           <option key={f.field} value={f.field}>
                             {f.label}
                           </option>
@@ -3617,7 +3612,7 @@ function leadingColumnDefs(meta, reportFormat = false) {
   // instead of listing them as their own column — a separate "Date" column
   // would be blank on every pivoted-parent row and redundant on every date
   // row (which already shows its date in place of the entity name).
-  const pivotMode = !!meta.timeIncrement && meta.breakdownGroup === "none" && meta.level !== "account" && !reportFormat;
+  const pivotMode = !!meta.timeIncrement && meta.breakdownGroup === "none" && meta.level !== "account" && meta.level !== "product" && !reportFormat;
   // Report format always leads with the account's name, even for one account, and always before the date.
   if (reportFormat) defs.push({ key: "accountId", label: "Account Name" });
   else if (meta.accountIds.length > 1) defs.push({ key: "accountId", label: "Account" });
@@ -3644,6 +3639,8 @@ function budgetFieldOf(rows, entityId) {
 }
 
 function ExploreResultsTable({
+  productCatalog,
+  accountNameOf,
   rows,
   meta,
   adAccounts,
@@ -3797,7 +3794,7 @@ function ExploreResultsTable({
   // Scoped the same way `drillDownEnabled` is (no breakdown active) plus
   // "there's an actual entity to group by" (not Level: Account, where every
   // row already IS one date with nothing above it to pivot into).
-  const timePivotEnabled = !!meta.timeIncrement && meta.breakdownGroup === "none" && meta.level !== "account" && !reportFormat;
+  const timePivotEnabled = !!meta.timeIncrement && meta.breakdownGroup === "none" && meta.level !== "account" && meta.level !== "product" && !reportFormat;
   const [pivotOpenIds, setPivotOpenIds] = useState(() => new Set());
   // When the query asked only for per-entity totals (`meta.lazyDates`), an entity's date rows are fetched the first time it is
   // opened: `{ [queryKey:entityId]: { status: "loading" | "loaded" | "error", rows, error } }`. The query is part of the key,
@@ -4175,6 +4172,14 @@ function ExploreResultsTable({
                   />
                 </button>
               )}
+              {meta.level === "product" && (
+                productCatalog?.info.get(row.entityId)?.image ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={productCatalog.info.get(row.entityId).image} alt="" width={26} height={26} style={{ borderRadius: 5, objectFit: "cover", flexShrink: 0 }} />
+                ) : (
+                  <span style={{ width: 26, height: 26, flexShrink: 0 }} />
+                )
+              )}
               {meta.level === "ad" && (
                 <Thumb
                   src={row.thumbnailUrl}
@@ -4281,7 +4286,7 @@ function ExploreResultsTable({
         },
       };
     }),
-    ...(selectableRows.length > 0
+    ...(selectableRows.length > 0 && meta.level !== "product"
       ? [
           {
             key: "__actions",
@@ -4799,6 +4804,16 @@ function ExploreResultsTable({
 
   return (
     <div>
+      {meta.level === "product" && (
+        <CreateProductSetFab
+          selectedIds={selectedIds}
+          catalog={productCatalog}
+          accountName={accountNameOf?.(meta.accountIds[0])}
+          since={meta.since}
+          until={meta.until}
+          onDone={clearSelection}
+        />
+      )}
       {(selectedIds.size > 0 || totalsRow) && (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, marginBottom: 8 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
