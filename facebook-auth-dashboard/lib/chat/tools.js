@@ -48,10 +48,15 @@ export function rankOverlaps(singles, unions) {
 export function distinctLabels(names, max = 36) {
   const uniq = [...new Set(names.map((n) => String(n || "")))];
   const toks = uniq.map((n) => n.split(/(?<=[_\s])/));
-  const common = (arrs, fromEnd) => { let k = 0; const min = Math.min(...arrs.map((t) => t.length)); while (k < min - 1 && arrs.every((t) => (fromEnd ? t[t.length - 1 - k] === arrs[0][arrs[0].length - 1 - k] : t[k] === arrs[0][k]))) k++; return k; };
-  const lead = uniq.length > 1 ? common(toks, false) : 0; const tail = uniq.length > 1 ? common(toks.map((t) => t.slice(lead)), true) : 0;
+  // a word that most of the names contain says nothing about which one is which
+  const count = new Map(); for (const t of toks) for (const w of new Set(t.map((x) => x.trim().toLowerCase()))) count.set(w, (count.get(w) || 0) + 1);
+  const shared = (w) => uniq.length > 2 && (count.get(w.trim().toLowerCase()) || 0) >= Math.ceil(uniq.length * 0.75);
   const out = new Map();
-  uniq.forEach((n, i) => { const t = toks[i].slice(lead, toks[i].length - tail).join("").trim() || n; out.set(n, t.length > max ? `${t.slice(0, max - 1).trim()}…` : t); });
+  uniq.forEach((n, i) => {
+    const keep = toks[i].filter((w) => !shared(w));
+    const t = (keep.length >= 2 ? keep.join("") : toks[i].join("")).replace(/^[_\s]+|[_\s]+$/g, "");
+    out.set(n, t.length > max ? `${t.slice(0, max - 1).trim()}…` : t);
+  });
   return (n) => out.get(String(n || "")) || String(n || "").slice(0, max);
 }
 
