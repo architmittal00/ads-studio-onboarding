@@ -9,7 +9,7 @@ Fail (pass=false) ONLY for a clear problem:
 4. It is an analytical question (numbers, a ranking, a list, a split, one item's performance, how things are going, why something changed, what to do) and the answer is a bare figure or list: it gives no comparison (with the period before, the account, the other side) or no concrete next step or thing to check naming a real item. A pure setup lookup must at least say whether it is healthy.
 5. It recommends scaling retargeting on ROAS alone.
 6. It calls a winner, or recommends pausing or scaling something, on a very small sample (a handful of purchases, or a tiny share of spend) without saying the volume is too thin to judge.
-Do not fail for style, length, or small rounding. If the evidence is empty because a tool failed and the answer says so plainly, pass.`;
+Reading period pairs: in tool results a field ending _a (period_a, account_a, roas_a ...) is the period the person asked about (the recent one) and _b is the comparison period BEFORE it, unless the result says otherwise. "went X -> Y" reads before -> now: X is the _b value and Y the _a value. Before failing a comparison, restate it from the evidence with that rule; when the numbers match, the answer is right: never fail it for a "reversed" direction or "rose/fell" that follows from them. Do not fail for style, length, or small rounding. If the evidence is empty because a tool failed and the answer says so plainly, pass.`;
 
 const parse = (t) => { const m = String(t || "").match(/\{[\s\S]*\}/); if (!m) return null; try { return JSON.parse(m[0]); } catch { return null; } };
 
