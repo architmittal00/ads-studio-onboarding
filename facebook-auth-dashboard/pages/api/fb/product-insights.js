@@ -25,7 +25,7 @@ export default async function handler(req, res) {
   try {
     const fieldList = resolveGraphFields(keys, [], "account", cleanMetrics, cleanEvents);
     for (const f of ["spend", "actions", "action_values"]) if (!fieldList.includes(f)) fieldList.push(f);
-    const raw = await graphGetInsights(`/${accountId}/insights`, session.accessToken, {
+    const result = await graphGetInsights(`/${accountId}/insights`, session.accessToken, {
       level: "account",
       breakdowns: "product_id",
       fields: fieldList.join(","),
@@ -33,6 +33,7 @@ export default async function handler(req, res) {
       limit: 500,
     }, { timeoutMs: 60000 });
 
+    const raw = result?.data || [];
     // One entry per product id (Meta can split a product over several rows, e.g. when its name differs).
     const byId = new Map();
     for (const row of raw || []) {
