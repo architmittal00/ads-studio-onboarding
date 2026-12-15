@@ -4,6 +4,7 @@ import { aiStatus, generateCopy } from '@/launch-ad/lib/ai-copy';
 import { translateCopy } from '@/launch-ad/lib/ai-translate';
 import { searchDetailedTargeting } from '@/lib/metaInterestSearch';
 import { graph, graphLog, GraphError } from '@/launch-ad/lib/graph';
+import { catalogProducts, createProductSet, productPerformance } from '@/launch-ad/lib/product-sets';
 import { buildTargeting, launch, previewCreative } from '@/launch-ad/lib/launch';
 import { PREVIEW_FORMATS, type PreviewFrame } from '@/launch-ad/lib/previews';
 import { getSession } from '@/launch-ad/lib/session';
@@ -262,6 +263,14 @@ async function handleGet(action: string, q: URLSearchParams, token: string): Pro
       });
     }
 
+    case 'product-performance':
+      // How each product of the catalog did in the date range (Meta's product_id breakdown).
+      return productPerformance(token, { account: act(q.get('account')), catalog: need(q.get('catalog'), 'catalog'), since: need(q.get('since'), 'since'), until: need(q.get('until'), 'until') });
+
+    case 'catalog-products':
+      // A page of the catalog's products to browse and pick from, optionally searched by name.
+      return catalogProducts(token, { catalog: need(q.get('catalog'), 'catalog'), q: q.get('q') || undefined, after: q.get('after') || undefined });
+
     case 'catalog-performance': {
       // Ad-level results for the date range, each ad marked catalog or not. A catalog ad has a product set on
       // its creative or ad set, or sits in a campaign with a catalog.
@@ -320,6 +329,9 @@ async function handleGet(action: string, q: URLSearchParams, token: string): Pro
 
 async function handlePost(action: string, body: any, token: string): Promise<any> {
   switch (action) {
+    case 'create-product-set':
+      // A product set made of chosen products (by retailer id), in the chosen catalog.
+      return createProductSet(token, { catalog: need(body.catalog, 'catalog'), name: body.name, retailerIds: body.retailerIds });
     case 'link-pixel':
       return graph.post(`${need(body.catalog, 'catalog')}/external_event_sources`, token, {
         external_event_sources: [need(body.pixel, 'pixel')],
