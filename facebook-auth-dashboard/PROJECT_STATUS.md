@@ -2041,3 +2041,6 @@ Replaced the separate product panel with a real `product` level in the normal Ex
 ### Catalog Ads > Create Product Set: layout and flow (2026-12-15)
 Same flow as the Explore Product level: the catalog is picked automatically (the one used in the ad account) and no longer sits above the page; selecting products shows a centred floating "Create product set · N" button that opens a pop-up with the catalog (changeable; the pop-up warns that only products that also exist in another catalog end up in the set) and the set name, and then "Create a catalog ad with this set". Fixed the broken layout from the old sticky bottom card overlapping the table, and the oversized product thumbnails (plain 36px images). Proper timed loader while catalogs are looked up (10-15 s the first time).
 
+### Create Product Set: select all and a smoother recommendation flow (2026-12-15)
+Header checkbox in both product tables (selects / unselects every row shown; in the catalog browser, the rows loaded so far). Recommendations now read top to bottom: pick "Top 10/20/30/50", then a recommendation card (click it again to unselect); the choice shows a summary line right under the cards ("Best sellers · top 20: 20 products selected", with Create product set and Clear), so there is no need to scroll to the table to continue. Changing the number re-applies the chosen recommendation.
+
