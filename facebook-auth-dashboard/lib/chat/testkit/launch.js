@@ -661,6 +661,20 @@ export async function runLaunchTests() {
       ok("choosing audiences is not mistaken for a re-sort", !/most recently updated/.test(pick.text || ""), pick.text);
     } finally { teardown(); }
   }
+  // ads were asked for but the plan has none: it is not proposed with "No ads yet"; without such a request a plan without ads is fine
+  {
+    const plan = { campaign: { objective: "SALES", budget_mode: "CBO", budget_amount: 1000, budget_period: "DAILY" }, adsets: [{ audience: { kind: "broad" } }], ads: [] };
+    const a1 = setup([call("propose_launch_campaign", { plan }), say("I will look up the ads first.")]);
+    try {
+      const t = await run(a1.account, "launch a sales campaign with ads that have high CTR but low ROAS, min spend 5000");
+      ok("a launch with ads asked for is not proposed without ads", !/Reply \*\*yes\*\*/.test(t.text) && !t.pending?.proposals?.length, t.text);
+    } finally { teardown(); }
+    const a2 = setup([call("propose_launch_campaign", { plan })]);
+    try {
+      const t = await run(a2.account, "launch a sales campaign, 1000 a day CBO, one broad ad set");
+      ok("a launch with no ads asked for is proposed", /Reply \*\*yes\*\*/.test(t.text), t.text);
+    } finally { teardown(); }
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);
