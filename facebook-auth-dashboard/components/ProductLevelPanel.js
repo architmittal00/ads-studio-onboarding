@@ -33,7 +33,7 @@ async function call(action, { method = "GET", params = {}, body } = {}) {
   return json.data;
 }
 
-export default function ProductLevelPanel({ accountId, accountName, currency, since, until, canRun }) {
+export default function ProductLevelPanel({ accountId, accountName, currency, since, until, canRun, refreshKey = 0 }) {
   const [catalogs, setCatalogs] = useState({ loading: true, list: [], error: "" });
   const [catalogId, setCatalogId] = useState("");
   // The table loads straight from Meta's product breakdown (names included). The catalog is found in the background to tell real products
@@ -80,7 +80,7 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
       .then((d) => live && setBase({ loading: false, rows: d?.rows || [], error: "" }))
       .catch((e) => live && setBase({ loading: false, rows: [], error: e.message }));
     return () => { live = false; };
-  }, [accountId, since, until, canRun]);
+  }, [accountId, since, until, canRun, refreshKey]);
 
   useEffect(() => {
     setPicked(new Set()); setPreset(""); setMade(null);
@@ -91,7 +91,7 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
       .then((d) => live && setMatched({ loading: false, rows: d?.rows || [], unmatched: d?.unmatched || 0, error: "" }))
       .catch((e) => live && setMatched({ loading: false, rows: [], unmatched: 0, error: e.message }));
     return () => { live = false; };
-  }, [accountId, catalogId, since, until, canRun]);
+  }, [accountId, catalogId, since, until, canRun, refreshKey]);
 
   const isMatched = !matched.loading && !matched.error && matched.rows.length > 0;
   const allRows = isMatched ? matched.rows : base.rows;

@@ -843,6 +843,8 @@ export default function Explore() {
   // tracked bidirectionally). Persisted alongside `views` — see the
   // persistence effect below.
   const [groups, setGroups] = useState([]);
+  // Bumped by "Update This View" on the Product level, whose results load in ProductLevelPanel instead of the insights query.
+  const [productRefresh, setProductRefresh] = useState(0);
 
   // Which tab (if any) is currently showing its rename text input in place
   // of its label — at most one at a time, cleared on commit/cancel/blur.
@@ -1350,7 +1352,7 @@ export default function Explore() {
   }
 
   function runQueryForView(view, force) {
-    if (view.level === "product") return; // product results load in ProductLevelPanel, not through the insights query
+    if (view.level === "product") { setProductRefresh((n) => n + 1); return; } // product results load in ProductLevelPanel, not through the insights query
     if (!isViewRunnable(view, effectiveCatalog, adAccounts)) return;
     const spec = buildQuerySpecFromView(view, customMetrics, adAccounts);
     track("explore_query_run", { level: view.level, metric_count: view.metricKeys?.length, account_count: view.accountIds?.length, forced: !!force });
@@ -2354,6 +2356,7 @@ export default function Explore() {
       since={range?.since || ""}
       until={range?.until || ""}
       canRun={rangeValid}
+      refreshKey={productRefresh}
     />
   ) : (
     <>
