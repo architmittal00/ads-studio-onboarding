@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Slow answers: repair instead of a second pass (2026-12-15)
+After the period-pair fix, re-measure (one run each): why 55 s, fatigue 53 s, rules 102 s, funnel 14 s (no retry). Retries now came from real flaws in the first answer, so a "wrong" verdict first tries `repairAnswer` (verify.js): the same answer corrected from the evidence already gathered (one call + a re-check, ~10 s, `timings.repair_ms`, `orchestrated.repaired`); only when it needs data the evidence lacks (NEED_DATA) or the re-check still says wrong does the agent run a second full pass.
+
 ### Slow answers: verifier false positives (2026-12-15)
 Timings of why / fatigue / rules / funnel (one run each, orchestrator, fast model): 56 s / 60 s / 52 s / 24 s; every one was retried by the verifier (a second agent pass, +20-25 s) and several "wrong" findings were false: it read `_a` (recent) / `_b` (before) pairs backwards ("went 2.74 -> 2.50" flagged as reversed). The judge prompt now states how period pairs read. Next: re-measure; if retries stay frequent, repair from the existing evidence instead of a full second pass.
 

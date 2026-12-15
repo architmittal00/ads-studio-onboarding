@@ -1,7 +1,7 @@
 import { runTurn } from "./agent";
 import { chat } from "./llm";
 import { route, REFUSAL } from "./router";
-import { addMissing, insertAddition, judgeAnswer } from "./verify";
+import { addMissing, insertAddition, judgeAnswer, repairAnswer } from "./verify";
 import { parseReport } from "./report";
 import { CHAT_MODEL, UNDERSTAND_MODEL } from "./models";
 import { Cancelled } from "./llm";
@@ -63,6 +63,22 @@ export async function runOrchestrated(params, hooks = {}) {
     const wrong = verdict.problems.filter((p) => p.kind === "wrong");
     const thin = verdict.problems.filter((p) => p.kind === "thin");
     // A wrong answer is asked for again (the agent, with the reasons). A right but thin one is not: a short addition (the comparison, the next step) is written from the same evidence, a few seconds instead of a second full pass.
+    // First the cheap fix: the same answer corrected from the evidence already gathered (one call and a re-check, ~10 s). Only when that is not enough, or needs data it does not have, the agent runs again.
+    if (wrong.length && !shouldStop() && out.evidence && String(out.evidence).length < 45000 && left() > 60000) {
+      onStatus("Correcting the answer…");
+      const tFix = Date.now();
+      const fix = await repairAnswer({ question: message, answer: out.answer, evidence: out.evidence, problems: wrong, complete: quick(signal) });
+      if (fix.usage) bill(usage, { usage: fix.usage });
+      if (fix.text) {
+        const again = await judgeAnswer({ question: message, answer: fix.text, evidence: out.evidence, history: recent, complete: quick(signal) });
+        if (again.usage) bill(usage, { usage: again.usage });
+        timings.repair_ms = Date.now() - tFix;
+        if (!again.problems.some((p) => p.kind === "wrong")) {
+          const report = parseReport(fix.text, out.visuals || []);
+          return { ...out, answer: fix.text, blocks: report.blocks, followups: report.followups?.length ? report.followups : out.followups, timings: { ...timings, total_ms: Date.now() - started }, ms: Date.now() - started, orchestrated: { skills: routed.skills, repaired: true, problems: verdict.problems } };
+        }
+      }
+    }
     if (wrong.length && !shouldStop() && left() > 135000 && usage.costUsd < (params.budgetUsd ?? Infinity) * 0.6) {
       onStatus("Improving the answer…");
       timings.retried = true;
