@@ -2027,4 +2027,4 @@ New "Product" option next to Account / Campaign / Ad Set / Ad in Explore custom 
 
 ### Explore Product level: no catalog to pick (2026-12-15)
 The product table now loads straight from Meta's product_id breakdown (the value is "id, name", same numbers as Ads Manager's Product ID report: top product 18,87,603 spend / 4,373 purchases / 1.38 ROAS matched the user's CSV). The catalog is found automatically in the background (first one, the account's used catalog) to flag which rows are real products, add images, and decide where a product set is created; a small selector next to "Create product set" lets you change it. Rows that are not catalog products (ad post ids, dynamic-creative assets that Meta lists in the same breakdown) are hidden by default behind "Also show N other rows" and can't be selected. `product-performance` now takes `catalog` optionally (`all=1` keeps non-catalog rows, flagged `inCatalog: false`); the Catalog Ads tab still passes a catalog and gets only products.
-
+Deploy of #883 did not start (GitHub merge hiccup), redeployed via a status-only change.
