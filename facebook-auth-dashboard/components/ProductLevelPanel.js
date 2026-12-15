@@ -17,6 +17,9 @@ const COLUMNS = [
   { key: "cvr", label: "Conv. rate", suffix: "%" },
 ];
 
+// Catalog lookups take several seconds (they walk the business's catalogs), so each account's list is kept for the session.
+const catalogMemo = new Map();
+
 async function call(action, { method = "GET", params = {}, body } = {}) {
   const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
   const res = await fetch(`/api/launch-ad/meta/${action}${qs.toString() ? `?${qs}` : ""}`, {
@@ -56,7 +59,8 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
     let live = true;
     setCatalogs({ loading: true, list: [], error: "" });
     setCatalogId("");
-    call("catalogs", { params: { account: accountId } })
+    const known = catalogMemo.get(accountId);
+    (known ? Promise.resolve(known) : call("catalogs", { params: { account: accountId } }).then((l) => { catalogMemo.set(accountId, l); return l; }))
       .then((list) => { if (live) { setCatalogs({ loading: false, list: list || [], error: "" }); if (list?.length) setCatalogId(list[0].id); } })
       .catch((e) => live && setCatalogs({ loading: false, list: [], error: e.message }));
     return () => { live = false; };
@@ -109,7 +113,7 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
   };
 
   if (!accountId) return <section className={styles.card}>Pick an ad account to see product-level results.</section>;
-  if (catalogs.loading) return <section className={styles.card}>Looking up catalogs…</section>;
+  if (catalogs.loading) return <section className={styles.card}>Looking up this account's catalogs… this can take 10–15 seconds the first time.</section>;
   if (catalogs.error) return <div className={styles.error}>Error: {catalogs.error}</div>;
   if (!catalogs.list.length) return <section className={styles.card}>No catalogs found for {accountName || "this ad account"}. Product-level results need a catalog connected to the account.</section>;
 

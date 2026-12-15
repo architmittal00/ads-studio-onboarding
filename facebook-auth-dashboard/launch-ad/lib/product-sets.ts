@@ -74,7 +74,7 @@ export async function productPerformance(token: string, a: { account: string; ca
       for (const p of res.data || []) if (chunk.includes(String(p.retailer_id))) found.set(String(p.retailer_id), p);
     } catch (e) { notes.push(`retailer lookup: ${(e as Error).message}`.slice(0, 200)); }
   }));
-  const numeric = ids.filter((i) => !found.has(i) && /^\d{6,}$/.test(i));
+  const numeric = ids.filter((i) => !found.has(i) && /^\d{6,17}$/.test(i));
   for (let i = 0; i < numeric.length; i += 40) {
     const chunk = numeric.slice(i, i + 40);
     try {
