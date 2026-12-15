@@ -1,0 +1,120 @@
+// Product-level data and custom product sets for catalog ads: how each product did (Meta's product_id breakdown), a browsable product list,
+// ready-made recommendations (best sellers, highest converting, ...) and creating a product set from chosen products.
+import { graph, GraphError } from './graph';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+import { type ProductRow } from './product-presets';
+
+const PURCHASE = ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase'];
+const pick = (list?: { action_type: string; value: string }[]) => {
+  for (const t of PURCHASE) { const hit = list?.find((x) => x.action_type === t); if (hit) return Number(hit.value) || 0; }
+  return 0;
+};
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Meta rows (one per product_id, maybe several) -> one row per product id with summed numbers. Ids that are not product ids (dynamic-creative assets look like "hash, name") are left out. */
+export function mergeProductInsights(rows: any[]): Map<string, { spend: number; impressions: number; clicks: number; purchases: number; revenue: number }> {
+  const out = new Map<string, { spend: number; impressions: number; clicks: number; purchases: number; revenue: number }>();
+  for (const r of rows || []) {
+    const id = String(r?.product_id ?? '').trim();
+    if (!id || /,\s/.test(id) || id.length > 120) continue;
+    const cur = out.get(id) || { spend: 0, impressions: 0, clicks: 0, purchases: 0, revenue: 0 };
+    cur.spend += Number(r.spend) || 0;
+    cur.impressions += Number(r.impressions) || 0;
+    cur.clicks += Number(r.inline_link_clicks ?? r.clicks) || 0;
+    cur.purchases += pick(r.actions);
+    cur.revenue += pick(r.action_values);
+    out.set(id, cur);
+  }
+  return out;
+}
+
+export function withRatios(p: Omit<ProductRow, 'roas' | 'ctr' | 'cvr'>): ProductRow {
+  return {
+    ...p,
+    spend: round2(p.spend),
+    revenue: round2(p.revenue),
+    roas: p.spend > 0 ? round2(p.revenue / p.spend) : 0,
+    ctr: p.impressions > 0 ? round2((p.clicks / p.impressions) * 100) : 0,
+    cvr: p.clicks > 0 ? round2((p.purchases / p.clicks) * 100) : 0,
+  };
+}
+
+const FIELDS = 'id,retailer_id,name,image_url,price,sale_price,availability,url';
+const toInfo = (p: any) => ({
+  id: String(p.id),
+  retailerId: String(p.retailer_id || ''),
+  name: String(p.name || p.retailer_id || p.id),
+  image: String(p.image_url || ''),
+  price: String(p.sale_price && p.sale_price !== p.price ? p.sale_price : p.price || ''),
+  availability: String(p.availability || ''),
+  url: String(p.url || ''),
+});
+
+/** Per-product results for the catalog's ads in the date range. The breakdown's product ids are matched to the catalog's products (by retailer id, then by item id). */
+export async function productPerformance(token: string, a: { account: string; catalog: string; since: string; until: string }): Promise<{ rows: ProductRow[]; unmatched: number }> {
+  const rows = await graph.list<any>(`${a.account}/insights`, token, {
+    level: 'account',
+    breakdowns: 'product_id',
+    time_range: { since: a.since, until: a.until },
+    fields: 'spend,impressions,inline_link_clicks,clicks,actions,action_values',
+    limit: 500,
+  }, 10);
+  const merged = mergeProductInsights(rows);
+  const ids = [...merged.keys()];
+  const found = new Map<string, any>(); // breakdown id -> catalog product
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += 40) chunks.push(ids.slice(i, i + 40));
+  await Promise.all(chunks.map(async (chunk) => {
+    try {
+      const res = await graph.get<{ data: any[] }>(`${a.catalog}/products`, token, { fields: FIELDS, filter: { retailer_id: { is_any: chunk } }, limit: 100 });
+      for (const p of res.data || []) if (chunk.includes(String(p.retailer_id))) found.set(String(p.retailer_id), p);
+    } catch { /* ids that are not retailer ids are tried by item id below */ }
+  }));
+  const numeric = ids.filter((i) => !found.has(i) && /^\d{6,}$/.test(i));
+  for (let i = 0; i < numeric.length; i += 40) {
+    const chunk = numeric.slice(i, i + 40);
+    try {
+      const res = await graph.get<Record<string, any>>('', token, { ids: chunk.join(','), fields: `${FIELDS},product_catalog{id}` });
+      for (const [id, p] of Object.entries(res || {})) if (p && String(p.product_catalog?.id || a.catalog) === a.catalog) found.set(id, p);
+    } catch { /* not catalog items */ }
+  }
+  const out: ProductRow[] = [];
+  for (const [id, m] of merged) {
+    const p = found.get(id);
+    if (p) out.push(withRatios({ ...toInfo(p), ...m }));
+  }
+  out.sort((x, y) => y.spend - x.spend);
+  return { rows: out, unmatched: merged.size - out.length };
+}
+
+/** A page of the catalog's products for browsing / picking, optionally by words of the name. */
+export async function catalogProducts(token: string, a: { catalog: string; q?: string; after?: string }): Promise<{ products: ReturnType<typeof toInfo>[]; next: string | null; total: number | null }> {
+  const q = String(a.q || '').trim().slice(0, 80);
+  const res = await graph.get<{ data: any[]; paging?: { cursors?: { after?: string }; next?: string }; summary?: { total_count?: number } }>(`${a.catalog}/products`, token, {
+    fields: FIELDS,
+    limit: 50,
+    summary: true,
+    ...(q ? { filter: { name: { i_contains: q } } } : {}),
+    ...(a.after ? { after: a.after } : {}),
+  });
+  return { products: (res.data || []).map(toInfo), next: res.paging?.next ? res.paging?.cursors?.after || null : null, total: res.summary?.total_count ?? null };
+}
+
+/** Validates and builds the Meta request for a product set made of chosen products (by retailer id). */
+export function productSetRequest(a: { name?: string; retailerIds?: string[] }): { name: string; filter: { retailer_id: { is_any: string[] } } } {
+  const name = String(a.name || '').trim();
+  if (!name) throw new GraphError({ message: 'Give the product set a name.' });
+  if (name.length > 100) throw new GraphError({ message: 'The product set name can be at most 100 characters.' });
+  const ids = [...new Set((a.retailerIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
+  if (!ids.length) throw new GraphError({ message: 'Choose at least one product.' });
+  if (ids.length > 5000) throw new GraphError({ message: 'A product set made of chosen products can hold at most 5,000 products.' });
+  return { name, filter: { retailer_id: { is_any: ids } } };
+}
+
+export async function createProductSet(token: string, a: { catalog: string; name?: string; retailerIds?: string[] }): Promise<{ id: string; name: string; count: number }> {
+  const req = productSetRequest(a);
+  const res = await graph.post<{ id: string }>(`${a.catalog}/product_sets`, token, { name: req.name, filter: req.filter });
+  return { id: String(res.id), name: req.name, count: req.filter.retailer_id.is_any.length };
+}

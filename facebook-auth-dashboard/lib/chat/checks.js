@@ -27,6 +27,8 @@ import { cleanSlots, fixLookupMetric, fixLookupOrder } from "./engine/understand
 import { buildGist } from "./engine/gist";
 import { splitCells } from "./mdCells";
 import { dropUnansweredQuestions } from "./turns";
+import { recommend } from "../../launch-ad/lib/product-presets";
+import { mergeProductInsights, withRatios, productSetRequest } from "../../launch-ad/lib/product-sets";
 
 // Regression checks built from real answers that went wrong. They run in code only (no model, no Meta, no cost): GET /api/chat/eval?checks=1.
 // Every time an answer is reported as unsatisfactory, add a check here that fails if the same mistake can happen again.
@@ -226,6 +228,23 @@ export const CHECKS = [
   { name: "a plain list of active campaigns is not a split question", run: () => (SPLIT_Q.test("can you list the active campaigns?") || SPLIT_Q.test("show me my top 5 ads by purchases") ? bag("claimed") : null) },
   { name: "a question whose answer failed is not carried into the next turn", run: () => { const rows = [{ role: "user", content: "q1" }, { role: "assistant", content: "a1" }, { role: "user", content: "q2 (failed)" }, { role: "user", content: "q3" }]; const kept = dropUnansweredQuestions(rows).map((r) => r.content).join(); return kept === "q1,a1" ? null : bag(kept); } },
   { name: "long campaign names that share words get short labels that still differ", run: () => { const n = ["SR1503_Shesha_All Products_2026_Sales_AO_A+_India_28_April_Creative Testing ABO_9 NOV", "SR1503_Shesha_All Products_2026_A+_Sales_AO_India_CPP_Open_13_Dec_2026_Regional", "SR1503_Shesha_All Products_2026_A+_Sales_AO_India_CPP_Open_17_Dec_2025_Product Specific_CORE", "SR1503_Shesha_All Products_2026_A+_Sales_AO_India_CPP_Custom Data_26_Dec_2025_Retargeting_CORE", "SR1503_Shesha_All Products_2026_A+_Sales_AO_India_CPP_Open_22_Nov_2025_Partnership_CORE"]; const f = distinctLabels(n, 36); const l = n.map(f); return new Set(l).size === 5 && l.every((x) => x.length <= 38 && !/^SR1503|^A\+_Sales/.test(x)) && /Regional/.test(l[1]) && /Retargeting/.test(l[3]) && /Partnership/.test(l[4]) ? null : bag(l); } },
+  { name: "product sets: recommendations pick the right products and need enough evidence", run: () => {
+    const mk = (id, spend, impressions, clicks, purchases, revenue) => withRatios({ id, retailerId: id, name: id, image: "", price: "", availability: "", url: "", spend, impressions, clicks, purchases, revenue });
+    const rows = [mk("A", 5000, 100000, 900, 40, 20000), mk("B", 9000, 120000, 700, 25, 18000), mk("C", 300, 5000, 4, 2, 3000), mk("D", 4000, 90000, 800, 0, 0), mk("E", 6000, 80000, 500, 45, 30000)];
+    const ids = (k, n) => recommend(rows, k, n).map((r) => r.id).join();
+    const bad = [];
+    if (ids("best_sellers", 2) !== "E,A") bad.push("best_sellers " + ids("best_sellers", 2));
+    if (ids("most_spent", 2) !== "B,E") bad.push("most_spent " + ids("most_spent", 2));
+    if (ids("highest_converting", 3) !== "E,A,B") bad.push("highest_converting " + ids("highest_converting", 3) + " (C has too few clicks, D no purchases)");
+    if (ids("best_roas", 2) !== "E,A") bad.push("best_roas " + ids("best_roas", 2));
+    return bad.length ? bag(bad) : null; } },
+  { name: "product sets: breakdown rows are summed per product and non-product ids are left out", run: () => {
+    const m = mergeProductInsights([{ product_id: "SKU1", spend: "10", impressions: "100", clicks: "5", actions: [{ action_type: "omni_purchase", value: "2" }], action_values: [{ action_type: "omni_purchase", value: "400" }] }, { product_id: "SKU1", spend: "5", impressions: "50", clicks: "1" }, { product_id: "0096ef4d3699caffa9a8cf29c396e913, Ditch Chemical Dyes Today", spend: "99" }]);
+    const a = m.get("SKU1"); return m.size === 1 && a.spend === 15 && a.impressions === 150 && a.clicks === 6 && a.purchases === 2 && a.revenue === 400 ? null : bag(JSON.stringify([...m])); } },
+  { name: "product sets: a product set request is validated and built from retailer ids", run: () => {
+    const ok = productSetRequest({ name: " Best sellers ", retailerIds: ["A", "B", "A", ""] });
+    const fails = [{ name: "", retailerIds: ["A"] }, { name: "x", retailerIds: [] }, { name: "x".repeat(101), retailerIds: ["A"] }].filter((a) => { try { productSetRequest(a); return true; } catch { return false; } });
+    return ok.name === "Best sellers" && JSON.stringify(ok.filter) === JSON.stringify({ retailer_id: { is_any: ["A", "B"] } }) && !fails.length ? null : bag(JSON.stringify([ok, fails])); } },
   { name: "orchestrator: every skill says when it is for and how to do it; the orchestrator is told all of them", run: () => { const bad = ORCH_IDS.filter((id) => !ORCH_SKILLS[id].when || !ORCH_SKILLS[id].playbook || !ORCH_SKILLS[id].plan?.length); const d = describeSkills(); const missing = ORCH_IDS.filter((id) => !d.includes(`- ${id}:`)); return !bad.length && !missing.length && ORCH_IDS.length >= 14 ? null : bag({ bad, missing, n: ORCH_IDS.length }); } },
   { name: "orchestrator: every skill uses the same tool belt and no tool name is defined twice", run: () => { const names = [...ORCH_TOOL_DEFS, ...LOOKUP_DEFS].map((d) => d.function.name); const dup = names.filter((n, i) => names.indexOf(n) !== i); const need = ["get_audience_split", "get_format_breakdown", "get_entity_metrics", "find_campaigns", "find_adsets", "find_ads", "app_read", "list_audiences", "meta_api_read"].filter((n) => !names.includes(n)); return !dup.length && !need.length ? null : bag({ dup, need }); } },
   { name: "'What was my ROAS last week?' is a plain number for the account", run: () => { const f = accountScalarFrame("What was my ROAS last week?", "2026-12-08"); return f?.metrics[0] === "roas" && f.last_n_days === 7 ? null : bag(f); } },

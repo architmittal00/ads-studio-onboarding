@@ -20,15 +20,17 @@ import { statusLabel } from './Pickers';
 import ResultView from './ResultView';
 import { Loading, SearchSelect } from './ui';
 import { MobileAdList, MobileContext, MobileOverview, MobileSets, MobileTabs } from './CatalogAdsMobile';
+import ProductSetBuilder from './ProductSetBuilder';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const PartnershipEmptyStateC = PartnershipEmptyState as any;
 
-type Tab = 'overview' | 'ads' | 'sets' | 'create';
+type Tab = 'overview' | 'ads' | 'sets' | 'newset' | 'create';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'ads', label: 'My Catalog Ads' },
   { key: 'sets', label: 'Product Sets' },
+  { key: 'newset', label: 'Create Product Set' },
   { key: 'create', label: 'Create Ad' },
 ];
 
@@ -69,7 +71,7 @@ export default function CatalogAdsApp({ declined }: { declined: string[] }) {
   const sym = currencySymbol(account?.currency || 'INR');
   const money = (n: number) => `${sym}${n.toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
 
-  const wantPerf = !!account && tab !== 'create' && (tab !== 'overview' || checked);
+  const wantPerf = !!account && tab !== 'create' && tab !== 'newset' && (tab !== 'overview' || checked);
   useEffect(() => { if (tab === 'ads' || tab === 'sets') setChecked(true); }, [tab]);
   const perf = useAsync<Row[]>(wantPerf ? `catperf-${account!.id}-${range.since}-${range.until}-${tick}` : null, () => apiGet('catalog-performance', { account: account!.id, since: range.since, until: range.until }));
 
@@ -117,7 +119,7 @@ export default function CatalogAdsApp({ declined }: { declined: string[] }) {
           </div>
         ) : null}
         <MobileTabs
-          tabs={[{ key: 'overview', label: 'Overview' }, { key: 'ads', label: 'Ads' }, { key: 'sets', label: 'Sets' }, { key: 'create', label: 'Create ad' }]}
+          tabs={[{ key: 'overview', label: 'Overview' }, { key: 'ads', label: 'Ads' }, { key: 'sets', label: 'Sets' }, { key: 'newset', label: 'New set' }, { key: 'create', label: 'Create ad' }]}
           tab={tab}
           onTab={setTab}
         />
@@ -129,6 +131,8 @@ export default function CatalogAdsApp({ declined }: { declined: string[] }) {
           <MobileAdList perf={perf} sym={sym} />
         ) : tab === 'sets' ? (
           <MobileSets account={account} perf={perf} sym={sym} onCreate={(catalogId, productSetId) => startCreate({ catalogId, productSetId })} />
+        ) : tab === 'newset' ? (
+          <ProductSetBuilder account={account} range={range} money={money} onCreateAd={(catalogId, productSetId) => startCreate({ catalogId, productSetId })} />
         ) : result ? (
           <ResultView
             result={result}
@@ -189,6 +193,8 @@ export default function CatalogAdsApp({ declined }: { declined: string[] }) {
         <CatalogAdsTable perf={perf} money={money} />
       ) : tab === 'sets' ? (
         <ProductSets account={account} perf={perf} money={money} onCreate={(catalogId, productSetId) => startCreate({ catalogId, productSetId })} />
+      ) : tab === 'newset' ? (
+        <ProductSetBuilder account={account} range={range} money={money} onCreateAd={(catalogId, productSetId) => startCreate({ catalogId, productSetId })} />
       ) : result ? (
         <ResultView
           result={result}
