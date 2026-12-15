@@ -57,6 +57,7 @@ import BottomSheet from "@/components/BottomSheet";
 import ExploreMobileList from "@/components/ExploreMobileList";
 import styles from "@/styles/Home.module.css";
 import { track } from "@/lib/analytics";
+import ProductLevelPanel from "@/components/ProductLevelPanel";
 
 // The pinned right-hand actions cell of a child / date row (same look as the main rows' `stickyRight` column).
 const actionsCellStyle = { position: "sticky", right: 0, zIndex: 1, background: "var(--bg)", boxShadow: "-1px 0 0 var(--border2)", textAlign: "center", paddingLeft: 6, paddingRight: 6 };
@@ -1349,6 +1350,7 @@ export default function Explore() {
   }
 
   function runQueryForView(view, force) {
+    if (view.level === "product") return; // product results load in ProductLevelPanel, not through the insights query
     if (!isViewRunnable(view, effectiveCatalog, adAccounts)) return;
     const spec = buildQuerySpecFromView(view, customMetrics, adAccounts);
     track("explore_query_run", { level: view.level, metric_count: view.metricKeys?.length, account_count: view.accountIds?.length, forced: !!force });
@@ -2344,7 +2346,16 @@ export default function Explore() {
   // expanded, full-width under the collapsed-panel toolbar otherwise) — kept
   // as one value rather than duplicated JSX so there's exactly one copy of
   // this fairly large block to keep in sync.
-  const resultArea = (
+  const resultArea = activeView.level === "product" ? (
+    <ProductLevelPanel
+      accountId={activeView.accountIds[0] || ""}
+      accountName={adAccounts.find((a) => a.id === activeView.accountIds[0])?.name}
+      currency={currencyByAccountId.get(activeView.accountIds[0])}
+      since={range?.since || ""}
+      until={range?.until || ""}
+      canRun={rangeValid}
+    />
+  ) : (
     <>
       {activeView.error && <div className={styles.error}>Error: {activeView.error}</div>}
       {activeView.loading && !result && <Loader timer label={activeView.progressMessage || "Running your query…"} />}
@@ -3121,6 +3132,11 @@ export default function Explore() {
                         </button>
                       ))}
                     </div>
+                    {activeView.level === "product" && (
+                      <p className={styles.muted} style={{ marginTop: 8, fontSize: 12 }}>
+                        Product shows how each catalog product did for the first selected account and the date range above. Pick products in the table to make a product set. Breakdown, metrics and filters don't apply.
+                      </p>
+                    )}
                   </div>
 
                   <div>
