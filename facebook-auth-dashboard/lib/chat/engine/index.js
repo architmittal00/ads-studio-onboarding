@@ -122,7 +122,9 @@ export async function runChatTurn(params) {
       if (opState && (opState.ask || opState.open || opState.plan)) { const waiting = await operate(); stopCheck(); if (waiting) return waiting; }
       const orchestrated = await runOrchestrated({ ...params, message }, { operate });
       stopCheck();
-      return { ...orchestrated, account: orchestrated.account || meta.name };
+      // A question answered by the analysis agent in the middle of a launch must not end the launch: the operator's state (plan, open question) is carried to the next turn, for a few turns at most.
+      const carry = opState && (opState.plan || opState.open) && !orchestrated.pending && (opState.carriedSide || 0) < 4 ? { pending: { ...opState, carriedSide: (opState.carriedSide || 0) + 1 } } : {};
+      return { ...orchestrated, ...carry, account: orchestrated.account || meta.name };
     } catch (e) {
       if (e instanceof Cancelled || e?.name === "Cancelled" || shouldStop() || Date.now() - tOrch > 70000) throw e;
       console.error("orchestrator failed, using the rule-based flow:", String(e?.message || e).slice(0, 200));

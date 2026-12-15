@@ -473,7 +473,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
     }
   };
 
-  const recent = history.slice(-6).map((h) => ({ role: h.role === "assistant" ? "assistant" : "user", content: String(h.content || "").slice(0, h.role === "assistant" ? 1800 : 600) }));
+  const recent = history.slice(state && (state.plan || state.open || state.ask) ? -12 : -6).map((h) => ({ role: h.role === "assistant" ? "assistant" : "user", content: String(h.content || "").slice(0, h.role === "assistant" ? 1800 : 600) }));
   // A question of ours still open (options shown, nothing picked yet): said in the user turn itself so a side question is answered first, never replaced by the open question again.
   const openQ = typeof state?.open === "string" && state.open ? state.open : null;
   const userTurn = openQ ? `${message}\n\n[system note, not from the person: your previous message left this question open: "${openQ}". If this message answers it, carry on with the plan. If it asks or says something else, deal with THAT first (look things up, answer, or change the plan as asked) and mention the open question again in one short line only if you still need it.]` : message;
