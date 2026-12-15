@@ -24,41 +24,45 @@ async function launchAd(action, { method = "GET", params = {}, body } = {}) {
 
 /** The catalogs of the account and, for the chosen one, which product ids of the result are catalog products (`info`: product id -> catalog row with image and retailerId). */
 export function useProductCatalog({ enabled, accountId, since, until }) {
-  const [catalogs, setCatalogs] = useState({ loading: false, list: [], error: "" });
-  const [catalogId, setCatalogId] = useState("");
+  const [full, setFull] = useState({ loading: false, list: [], error: "" }); // the business's catalogs: slow (hundreds), only feeds the pop-up's dropdown
+  const [override, setOverride] = useState(""); // a catalog the person chose in the pop-up
+  const [auto, setAuto] = useState(null); // the catalog the account's ads use, found by the server together with the product check
   const [matched, setMatched] = useState({ loading: false, info: new Map(), done: false, error: "" });
   const on = enabled && !!accountId;
+
+  useEffect(() => { setOverride(""); setAuto(null); }, [accountId]);
 
   useEffect(() => {
     if (!on) return;
     let live = true;
-    setCatalogId("");
     const known = catalogMemo.get(accountId);
-    if (known) { setCatalogs({ loading: false, list: known, error: "" }); if (known.length) setCatalogId(known[0].id); return; }
-    setCatalogs({ loading: true, list: [], error: "" });
-    // The catalog the account's ads use is found in about a second and is enough to start (images, which rows are products). The business's full
-    // catalog list can take a dozen seconds (hundreds of catalogs): it loads behind and only fills the pop-up's dropdown.
-    let usedId = "";
-    launchAd("used-catalog", { params: { account: accountId } })
-      .then((c) => { if (live && c?.id) { usedId = c.id; setCatalogs({ loading: false, list: [{ ...c, relevance: "USED" }], error: "" }); setCatalogId(c.id); } })
-      .catch(() => {});
+    if (known) { setFull({ loading: false, list: known, error: "" }); return; }
+    setFull({ loading: true, list: [], error: "" });
     launchAd("catalogs", { params: { account: accountId } })
-      .then((list) => { catalogMemo.set(accountId, list || []); if (live) { setCatalogs({ loading: false, list: list || [], error: "" }); if (!usedId && list?.length) setCatalogId(list[0].id); } })
-      .catch((e) => live && setCatalogs((p) => (p.list.length ? p : { loading: false, list: [], error: e.message })));
+      .then((list) => { catalogMemo.set(accountId, list || []); if (live) setFull({ loading: false, list: list || [], error: "" }); })
+      .catch((e) => live && setFull({ loading: false, list: [], error: e.message }));
     return () => { live = false; };
   }, [on, accountId]);
 
+  // One call checks the products and (without a chosen catalog) also finds the catalog the account's ads use, in parallel.
   useEffect(() => {
-    if (!on || !catalogId || !since || !until) { setMatched({ loading: false, info: new Map(), done: false, error: "" }); return; }
+    if (!on || !since || !until) { setMatched({ loading: false, info: new Map(), done: false, error: "" }); return; }
     let live = true;
     setMatched((p) => ({ ...p, loading: true, done: false, error: "" }));
-    launchAd("product-performance", { params: { account: accountId, catalog: catalogId, all: "1", since, until } })
-      .then((d) => live && setMatched({ loading: false, info: new Map((d?.rows || []).map((r) => [r.key || r.id, r])), done: true, error: "" }))
+    launchAd("product-performance", { params: { account: accountId, all: "1", since, until, ...(override ? { catalog: override } : { auto: "1" }) } })
+      .then((d) => {
+        if (!live) return;
+        if (!override) setAuto(d?.catalog || null);
+        setMatched({ loading: false, info: new Map((d?.rows || []).map((r) => [r.key || r.id, r])), done: !!(override || d?.catalog), error: "" });
+        if (!override && !d?.catalog) setMatched((p) => ({ ...p, error: "No catalog is used by this account's ads" }));
+      })
       .catch((e) => live && setMatched({ loading: false, info: new Map(), done: false, error: e.message }));
     return () => { live = false; };
-  }, [on, accountId, catalogId, since, until]);
+  }, [on, accountId, override, since, until]);
 
-  return { catalogs, catalogId, setCatalogId, info: matched.info, matching: matched.loading, done: matched.done, error: matched.error };
+  const catalogId = override || auto?.id || "";
+  const list = full.list.length ? full.list : auto ? [{ id: auto.id, name: auto.name, relevance: "USED" }] : [];
+  return { catalogs: { loading: full.loading && !list.length, list, error: full.error }, catalogId, setCatalogId: setOverride, info: matched.info, matching: matched.loading, done: matched.done, error: matched.error };
 }
 
 /** Floating "Create product set" button (shown while products are ticked) and the pop-up with the catalog choice and the set name. */

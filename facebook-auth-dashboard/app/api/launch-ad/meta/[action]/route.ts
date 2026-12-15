@@ -265,7 +265,7 @@ async function handleGet(action: string, q: URLSearchParams, token: string): Pro
 
     case 'product-performance':
       // How each product did in the date range (Meta's product_id breakdown). Without a catalog the rows are exactly Meta's; with one they are matched to its products.
-      return productPerformance(token, { account: act(q.get('account')), catalog: q.get('catalog') || undefined, all: q.get('all') === '1', since: need(q.get('since'), 'since'), until: need(q.get('until'), 'until') });
+      return productPerformance(token, { account: act(q.get('account')), catalog: q.get('catalog') || undefined, auto: q.get('auto') === '1', all: q.get('all') === '1', since: need(q.get('since'), 'since'), until: need(q.get('until'), 'until') });
 
     case 'used-catalog':
       // The catalog the account's campaigns use: one quick call, so screens can start before the full catalog list (slow for a business with hundreds) is back.
