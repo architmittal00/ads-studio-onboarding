@@ -28,6 +28,7 @@ import { buildGist } from "./engine/gist";
 import { splitCells } from "./mdCells";
 import { dropUnansweredQuestions } from "./turns";
 import { recommend } from "../../launch-ad/lib/product-presets";
+import { sketchOf, leaf, and, or, not, estimateExpression, activeFilters } from "../audience/estimate";
 import { mergeProductInsights, withRatios, productSetRequest } from "../../launch-ad/lib/product-sets";
 
 // Regression checks built from real answers that went wrong. They run in code only (no model, no Meta, no cost): GET /api/chat/eval?checks=1.
@@ -238,6 +239,27 @@ export const CHECKS = [
     if (ids("highest_converting", 3) !== "E,A,B") bad.push("highest_converting " + ids("highest_converting", 3) + " (C has too few clicks, D no purchases)");
     if (ids("best_roas", 2) !== "E,A") bad.push("best_roas " + ids("best_roas", 2));
     return bad.length ? bag(bad) : null; } },
+  { name: "audience estimate: sketches give exact answers for small sets and close ones for big sets, with set maths (and / or / not)", run: () => {
+    // made-up people 0..N-1 spread over the 64-bit hash space with a fixed mixer, so the test needs no data
+    const mix = (i) => { let x = BigInt(i) * 0x9E3779B97F4A7C15n % (1n << 64n); x ^= x >> 29n; x = x * 0xBF58476D1CE4E5B9n % (1n << 64n); x ^= x >> 32n; return x % (1n << 64n); };
+    const N = 200000, K = 4096, bad = [];
+    const h = (i) => mix(i);
+    const A = [], B = [], C = []; // A = even people, B = multiples of 3, C = under 1,000 (small: held in full)
+    for (let i = 0; i < N; i++) { if (i % 2 === 0) A.push(h(i)); if (i % 3 === 0) B.push(h(i)); if (i < 1000) C.push(h(i)); }
+    const a = leaf(sketchOf(A, K)), b = leaf(sketchOf(B, K)), c = leaf(sketchOf(C, K));
+    const near = (got, want, tol, label) => { if (Math.abs(got - want) > want * tol) bad.push(`${label}: got ${got}, want ${want}`); };
+    near(estimateExpression(and(a, b)).estimate, Math.ceil(N / 6), 0.12, "A and B");         // multiples of 6
+    near(estimateExpression(or(a, b)).estimate, Math.ceil(N / 2) + Math.ceil(N / 3) - Math.ceil(N / 6), 0.08, "A or B");
+    near(estimateExpression(and(a, not(b))).estimate, Math.ceil(N / 2) - Math.ceil(N / 6), 0.1, "A not B");
+    const small = estimateExpression(and(c, leaf(sketchOf(A, K))));                           // a small set crossed with a big one leaves few sample points: noisy, so only the range has to hold the truth (500)
+    if (small.low > 500 || small.high < 500) bad.push(`small and A: range ${small.low}-${small.high} misses 500`);
+    if (!estimateExpression(c).exact || estimateExpression(c).estimate !== 1000) bad.push("a set smaller than K must be exact");
+    if (estimateExpression(and(a, b)).low > Math.ceil(N / 6) || estimateExpression(and(a, b)).high < Math.ceil(N / 6)) bad.push("the range must contain the truth here");
+    return bad.length ? bag(bad) : null; } },
+  { name: "audience estimate: filters that allow every value (or none) are not filters", run: () => {
+    const manifest = { filters: { gender: { values: { "0": "u", "1": "m", "2": "f" } }, high_value_shopper: { values: { "0": "n", "1": "y" } }, prepaid_affinity: { values: { "0": "n", "1": "y" } }, frequent_shoppers: { values: { "0": "n", "1": "y" } }, rto_risk: { values: { low: "l", med: "m", high: "h" } } } };
+    const got = activeFilters({ gender: ["1", "2", "0"], high_value_shopper: ["1"], rto_risk: [], prepaid_affinity: ["1", "9"] }, manifest);
+    return JSON.stringify(got) === JSON.stringify({ high_value_shopper: ["1"], prepaid_affinity: ["1"] }) ? null : bag(JSON.stringify(got)); } },
   { name: "product sets: breakdown rows are summed per product and non-product ids are left out", run: () => {
     const m = mergeProductInsights([{ product_id: "SKU1", spend: "10", impressions: "100", clicks: "5", actions: [{ action_type: "omni_purchase", value: "2" }], action_values: [{ action_type: "omni_purchase", value: "400" }] }, { product_id: "SKU1", spend: "5", impressions: "50", clicks: "1" }, { product_id: "7324425117684661, Face Pack", spend: "7" }, { product_id: "7324425117684661,", spend: "3" }]);
     const a = m.get("SKU1"); const b = m.get("7324425117684661"); return m.size === 2 && b && b.spend === 10 && b.name === "Face Pack" && a.spend === 15 && a.impressions === 150 && a.clicks === 6 && a.purchases === 2 && a.revenue === 400 ? null : bag(JSON.stringify([...m])); } },

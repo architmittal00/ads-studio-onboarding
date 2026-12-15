@@ -1,0 +1,3 @@
+# Customer-derived data stays on this machine: hashed-ID sketches, exact counts and the table profile are never committed.
+out/
+table-profile.json
