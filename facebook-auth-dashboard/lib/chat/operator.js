@@ -287,6 +287,19 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
   // A bare yes with nothing waiting and no open question agrees to nothing: say so plainly (the model must not guess what was meant, nor run a lookup for it).
   if (!waiting.length && !state?.open && !state?.plan && YES.test(message) && message.trim().split(/\s+/).length <= 3) return { text: "Yes to what? Nothing is waiting for your confirmation right now. Tell me what you would like to do, for example \"pause T1\" or \"add an ad set to today's campaign\".", pending: { intent: "operator" } };
   const st = { plan: state?.plan || null, steps: [], problems: [], questions: null, asks: null, rankRows: new Map(), list: null, handoff: false };
+  // "which of these was recently updated / the biggest / newest?" right after an audience list: the same list, re-ordered by the account's own data (never left to the model, which answered with something else or typed it from memory)
+  {
+    const lastA = [...(history || [])].reverse().find((h) => h.role === "assistant")?.content || "";
+    const m = String(message || "");
+    if (/custom audiences, showing|Sizes are Meta's estimate|audiences? (were|was) recently/i.test(lastA) && !waiting.length && m.length < 140) {
+      const sort = /\b(updated|refreshed|recent(ly)?)\b/i.test(m) ? "updated_desc" : /\b(created|newest|latest|new)\b/i.test(m) ? "created_desc" : /\b(biggest|largest|most people)\b/i.test(m) ? "size_desc" : /\b(smallest)\b/i.test(m) ? "size_asc" : null;
+      if (sort && /\b(which|what|show|list|sort|order|any)\b|\?/i.test(m) && !/\b(use|go with|pick|choose|select)\b/i.test(m)) {
+        const r = await listAudiencesTool(env, { sort, limit: 10 });
+        const word = sort === "updated_desc" ? "most recently updated" : sort === "created_desc" ? "newest" : sort === "size_desc" ? "biggest" : "smallest";
+        return { text: `The ${r.shown} ${word} of this account's ${r.total_in_account} custom audiences:\n\n${r.display}\n\nSizes are Meta's estimate. Tell me which to use.`, pending: { intent: "operator", ...(state?.plan ? { plan: state.plan } : {}), ...(state?.open ? { open: state.open } : {}) } };
+      }
+    }
+  }
   // Every change the model prepares in this turn is one more step; the same change twice is one, and a launch plan being refined replaces the earlier launch step.
   const add = (proposal, summary, title, doObj) => {
     const key = JSON.stringify(proposal);
