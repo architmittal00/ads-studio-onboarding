@@ -424,6 +424,12 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
           const have = new Set((Array.isArray(a.plan.ads) ? a.plan.ads : []).map((x) => String(x?.copy_from_ad_id || "")));
           a.plan.ads = [...(Array.isArray(a.plan.ads) ? a.plan.ads : []), ...pickedIds.filter((id) => !have.has(id)).map((id) => ({ copy_from_ad_id: id }))];
         }
+        // The person asked for ads in this campaign but the plan has none: the ads are found and offered first (a plan with "No ads yet" is not what they asked for). Once only: a second try is shown as it is.
+        const wantsAds = [...(history || []).slice(-12).filter((h) => h.role === "user").map((h) => h.content), String(message || "")].join("\n");
+        if (!(Array.isArray(a.plan?.ads) && a.plan.ads.length) && !st.adsGuard && /\b(choose|pick|select|add|use|include|launch|with|all)\b[^.\n]{0,90}\b(ads|ad(?!\s+sets?\b)|creatives?)\b|\b(ads|ad(?!\s+sets?\b)|creatives?)\b[^.\n]{0,60}\b(high|low|best|top|worst|ctr|roas|spend|performing)\b/i.test(wantsAds) && !/\b(no ads|without (any )?ads|empty|ads later|add ads later)\b/i.test(wantsAds)) {
+          st.adsGuard = true;
+          return { ok: false, problem: "The person asked for ads in this campaign and the plan has none. Do not propose it yet. Find the ads they described: top_performers with the filters they gave (level ad, days, min_spend, ctr_vs_account / roas_vs_account) or find_ads for a named one, then ask_user with ONLY those ads so they pick, and propose the launch with the picked ads (copy_from_ad_id) once they have." };
+        }
         const rv = await reviewPlan(a.plan, env);
         st.plan = cleanPlan(a.plan);
         if (!rv.ready) { st.questions = { questions: rv.questions, choices: rv.choices || [], notes: rv.notes, started: !!(rv.plan.campaign.objective || rv.plan.adsets.length) }; return { ready: false, questions: rv.questions, notes: rv.notes }; }
