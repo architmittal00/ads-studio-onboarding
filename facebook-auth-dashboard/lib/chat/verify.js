@@ -45,6 +45,21 @@ export async function addMissing({ question, answer, evidence = "", problems = [
   } catch { return { text: "", usage: null }; }
 }
 
+const REPAIR = `You correct an answer written by an ads analyst. A reviewer found the problems listed below. Rewrite the WHOLE answer with exactly those problems fixed, using ONLY figures and names that appear in the EVIDENCE: correct or remove a wrong claim, never add a new figure that is not in the evidence. Keep everything that was right: the structure, headings, tables, chart markers like [[v1]], and the fenced \`\`\`actions and \`\`\`followups blocks (change an action or follow-up only if it repeats a wrong claim). If a problem cannot be fixed from the evidence (the data it needs is not shown), reply with exactly NEED_DATA. Reply with the corrected answer only.`;
+
+/** The same answer with the reviewer's problems fixed from the evidence already gathered (one model call instead of a second full pass). "" when it needs more data or cannot be done. */
+export async function repairAnswer({ question, answer, evidence = "", problems = [], complete }) {
+  try {
+    const json = await complete([
+      { role: "system", content: REPAIR },
+      { role: "user", content: `QUESTION:\n${String(question).slice(0, 600)}\n\nPROBLEMS:\n${problems.map((p) => `- ${p.text || p}`).join("\n")}\n\nEVIDENCE (tool results):\n${String(evidence).slice(-30000) || "(none)"}\n\nANSWER TO CORRECT:\n${String(answer).slice(0, 7000)}` },
+    ], { maxTokens: 2200 });
+    const t = String(json.choices?.[0]?.message?.content || "").trim();
+    const ok = t && !/^NEED_DATA\b/.test(t) && !/<tool_call>/.test(t) && t.length >= String(answer).length * 0.5;
+    return { text: ok ? t : "", usage: json.usage || null };
+  } catch { return { text: "", usage: null }; }
+}
+
 /** Puts an addition at the end of the prose, before any fenced actions / follow-ups block. */
 export function insertAddition(answer, addition) {
   if (!addition) return answer;

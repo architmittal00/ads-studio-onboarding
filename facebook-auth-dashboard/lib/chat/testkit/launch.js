@@ -6,7 +6,7 @@ import { ON_TOPIC } from "../router";
 import { computeEdit } from "../adsetAudience";
 import { routeEntityQuestion } from "../engine/entityRoute";
 import { route as orchRoute } from "../router";
-import { judgeAnswer, insertAddition } from "../verify";
+import { judgeAnswer, insertAddition, repairAnswer } from "../verify";
 import { rankOverlaps } from "../tools";
 import { runLookup, metaApiRead } from "../lookupTools";
 import { SKILL_IDS as ORCH_IDS } from "../skills";
@@ -680,6 +680,15 @@ export async function runLaunchTests() {
     let sys = "";
     await judgeAnswer({ question: "why did roas drop", answer: "ROAS went 2.74 -> 2.50", evidence: "roas_a 2.50 roas_b 2.74", complete: async (m) => { sys = m[0].content; return { choices: [{ message: { content: "{\"pass\":true,\"problems\":[]}" } }] }; } });
     ok("the verifier is told how to read _a / _b period pairs", /_b is the comparison period BEFORE/.test(sys) && /before -> now/.test(sys), sys.slice(-300));
+  }
+  // the cheap fix: the answer corrected from the evidence in one call; "needs data" and a shrunken reply fall back to the full second pass
+  {
+    const answer = "ROAS fell from 2.74 to 2.50 because the Regional campaign dropped. [[v1]]\n\nNext step: check the Regional campaign.\n```followups\n[\"Why did Regional drop?\"]\n```";
+    const mk = (t) => async () => ({ choices: [{ message: { content: t } }] });
+    const good = await repairAnswer({ question: "why", answer, evidence: "roas_a 2.50 roas_b 2.74", problems: [{ text: "Regional did not drop" }], complete: mk(answer.replace("because the Regional campaign dropped", "mainly on the Retargeting campaign")) });
+    ok("a repaired answer keeps its chart marker and follow-ups", /Retargeting/.test(good.text) && /\[\[v1\]\]/.test(good.text) && /```followups/.test(good.text), good.text);
+    ok("NEED_DATA means no repair", (await repairAnswer({ question: "why", answer, evidence: "e", problems: [{ text: "x" }], complete: mk("NEED_DATA") })).text === "");
+    ok("a repair that shrinks the answer is rejected", (await repairAnswer({ question: "why", answer, evidence: "e", problems: [{ text: "x" }], complete: mk("ok") })).text === "");
   }
   // no cancels
   {
