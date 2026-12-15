@@ -13,12 +13,13 @@ const pick = (list?: { action_type: string; value: string }[]) => {
 };
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Meta rows (one per product_id, maybe several) -> one row per product id with summed numbers. Ids that are not product ids (dynamic-creative assets look like "hash, name") are left out. */
+/** Meta rows (one per product_id, maybe several) -> one row per product id with summed numbers. The value Meta returns is "<id>, <name>"; the id before the comma is used. */
 export function mergeProductInsights(rows: any[]): Map<string, { spend: number; impressions: number; clicks: number; purchases: number; revenue: number }> {
   const out = new Map<string, { spend: number; impressions: number; clicks: number; purchases: number; revenue: number }>();
   for (const r of rows || []) {
-    const id = String(r?.product_id ?? '').trim();
-    if (!id || /,\s/.test(id) || id.length > 120) continue;
+    // Meta writes the breakdown value as "<product id>, <product name>" (the name can be blank): the id is the part before the comma.
+    const id = String(r?.product_id ?? '').split(',')[0].trim();
+    if (!id || /\s/.test(id) || id.length > 120) continue;
     const cur = out.get(id) || { spend: 0, impressions: 0, clicks: 0, purchases: 0, revenue: 0 };
     cur.spend += Number(r.spend) || 0;
     cur.impressions += Number(r.impressions) || 0;

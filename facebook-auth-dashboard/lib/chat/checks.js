@@ -239,8 +239,8 @@ export const CHECKS = [
     if (ids("best_roas", 2) !== "E,A") bad.push("best_roas " + ids("best_roas", 2));
     return bad.length ? bag(bad) : null; } },
   { name: "product sets: breakdown rows are summed per product and non-product ids are left out", run: () => {
-    const m = mergeProductInsights([{ product_id: "SKU1", spend: "10", impressions: "100", clicks: "5", actions: [{ action_type: "omni_purchase", value: "2" }], action_values: [{ action_type: "omni_purchase", value: "400" }] }, { product_id: "SKU1", spend: "5", impressions: "50", clicks: "1" }, { product_id: "0096ef4d3699caffa9a8cf29c396e913, Ditch Chemical Dyes Today", spend: "99" }]);
-    const a = m.get("SKU1"); return m.size === 1 && a.spend === 15 && a.impressions === 150 && a.clicks === 6 && a.purchases === 2 && a.revenue === 400 ? null : bag(JSON.stringify([...m])); } },
+    const m = mergeProductInsights([{ product_id: "SKU1", spend: "10", impressions: "100", clicks: "5", actions: [{ action_type: "omni_purchase", value: "2" }], action_values: [{ action_type: "omni_purchase", value: "400" }] }, { product_id: "SKU1", spend: "5", impressions: "50", clicks: "1" }, { product_id: "7324425117684661, Face Pack", spend: "7" }, { product_id: "7324425117684661,", spend: "3" }]);
+    const a = m.get("SKU1"); const b = m.get("7324425117684661"); return m.size === 2 && b && b.spend === 10 && a.spend === 15 && a.impressions === 150 && a.clicks === 6 && a.purchases === 2 && a.revenue === 400 ? null : bag(JSON.stringify([...m])); } },
   { name: "product sets: a product set request is validated and built from retailer ids", run: () => {
     const ok = productSetRequest({ name: " Best sellers ", retailerIds: ["A", "B", "A", ""] });
     const fails = [{ name: "", retailerIds: ["A"] }, { name: "x", retailerIds: [] }, { name: "x".repeat(101), retailerIds: ["A"] }].filter((a) => { try { productSetRequest(a); return true; } catch { return false; } });
