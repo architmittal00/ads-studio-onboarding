@@ -53,7 +53,7 @@ const toInfo = (p: any) => ({
 });
 
 /** Per-product results for the catalog's ads in the date range. The breakdown's product ids are matched to the catalog's products (by retailer id, then by item id). */
-export async function productPerformance(token: string, a: { account: string; catalog: string; since: string; until: string }): Promise<{ rows: ProductRow[]; unmatched: number }> {
+export async function productPerformance(token: string, a: { account: string; catalog: string; since: string; until: string }): Promise<{ rows: ProductRow[]; unmatched: number; sample: string[]; notes: string[] }> {
   const rows = await graph.list<any>(`${a.account}/insights`, token, {
     level: 'account',
     breakdowns: 'product_id',
@@ -64,13 +64,14 @@ export async function productPerformance(token: string, a: { account: string; ca
   const merged = mergeProductInsights(rows);
   const ids = [...merged.keys()];
   const found = new Map<string, any>(); // breakdown id -> catalog product
+  const notes: string[] = []; // why ids could not be matched, shown to whoever is debugging an empty list
   const chunks: string[][] = [];
   for (let i = 0; i < ids.length; i += 40) chunks.push(ids.slice(i, i + 40));
   await Promise.all(chunks.map(async (chunk) => {
     try {
       const res = await graph.get<{ data: any[] }>(`${a.catalog}/products`, token, { fields: FIELDS, filter: { retailer_id: { is_any: chunk } }, limit: 100 });
       for (const p of res.data || []) if (chunk.includes(String(p.retailer_id))) found.set(String(p.retailer_id), p);
-    } catch { /* ids that are not retailer ids are tried by item id below */ }
+    } catch (e) { notes.push(`retailer lookup: ${(e as Error).message}`.slice(0, 200)); }
   }));
   const numeric = ids.filter((i) => !found.has(i) && /^\d{6,}$/.test(i));
   for (let i = 0; i < numeric.length; i += 40) {
@@ -78,7 +79,7 @@ export async function productPerformance(token: string, a: { account: string; ca
     try {
       const res = await graph.get<Record<string, any>>('', token, { ids: chunk.join(','), fields: `${FIELDS},product_catalog{id}` });
       for (const [id, p] of Object.entries(res || {})) if (p && String(p.product_catalog?.id || a.catalog) === a.catalog) found.set(id, p);
-    } catch { /* not catalog items */ }
+    } catch (e) { notes.push(`item lookup: ${(e as Error).message}`.slice(0, 200)); }
   }
   const out: ProductRow[] = [];
   for (const [id, m] of merged) {
@@ -86,7 +87,7 @@ export async function productPerformance(token: string, a: { account: string; ca
     if (p) out.push(withRatios({ ...toInfo(p), ...m }));
   }
   out.sort((x, y) => y.spend - x.spend);
-  return { rows: out, unmatched: merged.size - out.length };
+  return { rows: out, unmatched: merged.size - out.length, sample: ids.filter((i) => !found.has(i)).slice(0, 5), notes };
 }
 
 /** A page of the catalog's products for browsing / picking, optionally by words of the name. */
