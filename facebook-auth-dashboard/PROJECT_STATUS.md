@@ -2052,3 +2052,6 @@ New `app_read` action `product_report` (route `/api/launch-ad/meta/product-repor
 ### Product sets: fast start (2026-12-15)
 Measured on the test account: the `catalogs` lookup took 13.4 s (the business has 558 catalogs) while product results take 2.4 s, the product set list 0.8 s and `product-report` 3 s. Both the Create Product Set tab and the Explore Product level now start from `used-catalog` (the catalog the account's campaigns use, one call) and load the full catalog list in the background, where it only feeds the pop-up's catalog dropdown. The page only waits for the full list when no catalog is known to be in use.
 
+### Product sets: one call instead of a chain (2026-12-15)
+The Create Product Set tab and the Explore Product level used to go page -> used-catalog (1.3 s) -> product results (2.4 s). `product-performance` now takes `auto=1`: the server finds the account's used catalog while Meta computes the insights and returns the products together with `catalog` {id, name}, so the screen needs one call (about 3 s in total). The tab no longer waits for any catalog list: the full list (13 s for 558 catalogs) only fills the pop-up's dropdown, and the first catalog of that list is used only when no catalog is in use by the account's ads. Changing the catalog in Explore's pop-up re-checks the products against it.
+

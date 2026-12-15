@@ -58,7 +58,9 @@ const toInfo = (p: any) => ({
 /** Per-product results for the ad account in the date range, read straight from Meta's product_id breakdown (the value carries the product's name, so no catalog is needed).
  *  With a catalog the ids are also matched to its products (by retailer id, then by item id): matched rows get their image/price and `inCatalog: true`, the rest (ad post ids,
  *  dynamic-creative assets that Meta lists in the same breakdown) get `inCatalog: false`. `all` keeps those rows; without it only catalog products are returned. */
-export async function productPerformance(token: string, a: { account: string; catalog?: string; since: string; until: string; all?: boolean }): Promise<{ rows: ProductRow[]; unmatched: number; sample: string[]; notes: string[] }> {
+export async function productPerformance(token: string, a: { account: string; catalog?: string; since: string; until: string; all?: boolean; auto?: boolean }): Promise<{ rows: ProductRow[]; unmatched: number; sample: string[]; notes: string[]; catalog?: { id: string; name: string } | null }> {
+  // `auto`: no catalog given, find the one the account's ads use while the insights are loading (instead of the caller asking for it first and then for the results).
+  const usedP = a.auto && !a.catalog ? usedCatalog(token, a.account).catch(() => null) : null;
   const rows = await graph.list<any>(`${a.account}/insights`, token, {
     level: 'account',
     breakdowns: 'product_id',
@@ -68,10 +70,12 @@ export async function productPerformance(token: string, a: { account: string; ca
   }, 10);
   const merged = mergeProductInsights(rows);
   const ids = [...merged.keys()];
+  const chosen = a.catalog ? { id: a.catalog, name: a.catalog } : usedP ? await usedP : null;
+  const catalogId = chosen?.id;
   const found = new Map<string, any>(); // breakdown id -> catalog product
   const notes: string[] = []; // why ids could not be matched, shown to whoever is debugging an empty list
-  if (a.catalog) {
-    const catalog = a.catalog;
+  if (catalogId) {
+    const catalog = catalogId;
     const chunks: string[][] = [];
     for (let i = 0; i < ids.length; i += 40) chunks.push(ids.slice(i, i + 40));
     await Promise.all(chunks.map(async (chunk) => {
@@ -94,11 +98,11 @@ export async function productPerformance(token: string, a: { account: string; ca
     const p = found.get(id);
     const { name, ...nums } = m;
     if (p) out.push({ ...withRatios({ ...toInfo(p), ...nums }), inCatalog: true, key: id });
-    else if (!a.catalog) out.push(withRatios({ key: id, id, retailerId: id, name: name || id, image: '', price: '', availability: '', url: '', ...nums }));
+    else if (!catalogId) out.push(withRatios({ key: id, id, retailerId: id, name: name || id, image: '', price: '', availability: '', url: '', ...nums }));
     else if (a.all) out.push({ ...withRatios({ key: id, id, retailerId: '', name: name || id, image: '', price: '', availability: '', url: '', ...nums }), inCatalog: false });
   }
   out.sort((x, y) => y.spend - x.spend);
-  return { rows: out, unmatched: a.catalog ? merged.size - found.size : 0, sample: ids.filter((i) => !found.has(i)).slice(0, 5), notes };
+  return { rows: out, unmatched: catalogId ? merged.size - found.size : 0, sample: ids.filter((i) => !found.has(i)).slice(0, 5), notes, catalog: chosen ? { id: chosen.id, name: chosen.name } : null };
 }
 
 /** A page of the catalog's products for browsing / picking, optionally by words of the name. */

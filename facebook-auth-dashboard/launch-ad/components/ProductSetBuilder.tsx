@@ -19,15 +19,10 @@ const COUNTS = [10, 20, 30, 50];
 
 /** Create Product Set: pick products (by a recommendation, from how they performed, or from the whole catalog) and save them as a product set to use in catalog ads. */
 export default function ProductSetBuilder({ account, range, money, onCreateAd }: { account: AdAccount; range: Range; money: (n: number) => string; onCreateAd: (catalogId: string, productSetId: string) => void }) {
-  // The catalog the account's ads use is found in about a second and is enough to start; the full list of the business's catalogs (a dozen seconds when it has hundreds) only feeds the pop-up's dropdown and loads in the background.
-  const used = useAsync<Catalog | null>(`usedcat-${account.id}`, () => apiGet('used-catalog', { account: account.id }));
+  // One call returns the products AND the catalog the account's ads use (the server looks it up while Meta computes the results). The full list of the business's
+  // catalogs (a dozen seconds when it has hundreds) only feeds the pop-up's dropdown and loads in the background.
   const full = useAsync<Catalog[]>(`catalogs-${account.id}`, () => apiGet('catalogs', { account: account.id }));
-  const catalogs = {
-    data: full.data || (used.data ? [{ ...used.data, relevance: 'USED' }] : undefined),
-    // wait for the full list only when no catalog is known to be in use
-    loading: !full.data && (used.loading || (!used.data && full.loading)),
-    error: !full.data && !used.data ? full.error : '',
-  };
+  const [fallback, setFallback] = useState(''); // the first catalog of the full list, only when no catalog is in use by the account's ads
   const [catalogId, setCatalogId] = useState('');
   const [source, setSource] = useState<Source>('performance');
   const [picked, setPicked] = useState<Map<string, Picked>>(new Map());
@@ -43,11 +38,16 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
   // The catalog the set is created in: the one the products were read from, unless changed in the pop-up.
   const [targetCatalog, setTargetCatalog] = useState('');
 
-  useEffect(() => { setCatalogId(''); setPicked(new Map()); setPreset(''); setMade(null); }, [account.id]);
-  useEffect(() => { if (!catalogId && catalogs.data?.length) setCatalogId(catalogs.data[0].id); }, [catalogs.data, catalogId]);
+  useEffect(() => { setCatalogId(''); setFallback(''); setPicked(new Map()); setPreset(''); setMade(null); }, [account.id]);
   useEffect(() => { setPicked(new Map()); setPreset(''); setMade(null); setError(''); setTargetCatalog(catalogId); }, [catalogId]);
 
-  const perf = useAsync<{ rows: ProductRow[]; unmatched: number }>(catalogId ? `prodperf-${account.id}-${catalogId}-${range.since}-${range.until}` : null, () => apiGet('product-performance', { account: account.id, catalog: catalogId, since: range.since, until: range.until }));
+  const perf = useAsync<{ rows: ProductRow[]; unmatched: number; catalog?: { id: string; name: string } | null }>(`prodperf-${account.id}-${range.since}-${range.until}-${fallback}`, () => apiGet('product-performance', { account: account.id, since: range.since, until: range.until, ...(fallback ? { catalog: fallback } : { auto: '1' }) }));
+  const known = perf.data?.catalog?.id || fallback;
+  const catalogs = {
+    data: full.data || (perf.data?.catalog ? [{ id: perf.data.catalog.id, name: perf.data.catalog.name, relevance: 'USED' } as Catalog] : undefined),
+  };
+  useEffect(() => { if (known && !catalogId) setCatalogId(known); }, [known, catalogId]);
+  useEffect(() => { if (perf.data && !perf.data.catalog && !fallback && full.data?.length) setFallback(full.data[0].id); }, [perf.data, fallback, full.data]);
 
   const rows = perf.data?.rows || [];
   const applyPreset = (key: PresetKey, n = count) => {
@@ -83,9 +83,12 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
     } finally { setSaving(false); }
   };
 
-  if (catalogs.loading) return <div className="card"><Loader timer label="Looking up this account's catalogs… this can take 10–15 seconds the first time." /></div>;
-  if (catalogs.error) return <div className="notice bad">{catalogs.error}</div>;
-  if (!catalogs.data?.length) return <div className="notice warn">No catalogs found for this ad account. Create one in Commerce Manager, or connect your store through the Facebook &amp; Instagram app.</div>;
+  if (perf.loading && !perf.data) return <div className="card"><Loader timer label="Loading your products…" /></div>;
+  if (perf.error) return <div className="notice bad">{perf.error}</div>;
+  if (perf.data && !perf.data.catalog && !fallback) {
+    if (full.loading) return <div className="card"><Loader timer label="Looking up this account's catalogs… this can take 10–15 seconds." /></div>;
+    if (!full.data?.length) return <div className="notice warn">No catalogs found for this ad account. Create one in Commerce Manager, or connect your store through the Facebook &amp; Instagram app.</div>;
+  }
 
   const filtered = rows.filter((r) => !q.trim() || `${r.name} ${r.retailerId}`.toLowerCase().includes(q.trim().toLowerCase()));
 
