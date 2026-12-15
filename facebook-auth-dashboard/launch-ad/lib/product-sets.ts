@@ -93,9 +93,9 @@ export async function productPerformance(token: string, a: { account: string; ca
   for (const [id, m] of merged) {
     const p = found.get(id);
     const { name, ...nums } = m;
-    if (p) out.push({ ...withRatios({ ...toInfo(p), ...nums }), inCatalog: true });
-    else if (!a.catalog) out.push(withRatios({ id, retailerId: id, name: name || id, image: '', price: '', availability: '', url: '', ...nums }));
-    else if (a.all) out.push({ ...withRatios({ id, retailerId: '', name: name || id, image: '', price: '', availability: '', url: '', ...nums }), inCatalog: false });
+    if (p) out.push({ ...withRatios({ ...toInfo(p), ...nums }), inCatalog: true, key: id });
+    else if (!a.catalog) out.push(withRatios({ key: id, id, retailerId: id, name: name || id, image: '', price: '', availability: '', url: '', ...nums }));
+    else if (a.all) out.push({ ...withRatios({ key: id, id, retailerId: '', name: name || id, image: '', price: '', availability: '', url: '', ...nums }), inCatalog: false });
   }
   out.sort((x, y) => y.spend - x.spend);
   return { rows: out, unmatched: a.catalog ? merged.size - found.size : 0, sample: ids.filter((i) => !found.has(i)).slice(0, 5), notes };
