@@ -2,6 +2,7 @@ import { neon } from "@neondatabase/serverless";
 import { randomUUID } from "crypto";
 import { LIMITS } from "./models";
 import { FACT_KEYS, MAX_FACTS, authorTag } from "./accountContext";
+import { dropUnansweredQuestions } from "./turns";
 
 // Chat storage: conversations, their messages, and a spend ledger. Everything is keyed by the Google email of the signed-in
 // session (never by anything the browser sends). The ledger is what the 5-hour and 7-day allowances are counted from.
@@ -204,7 +205,7 @@ export async function recentTurns(threadId, limit = 8) {
   const sql = await ready();
   if (!sql) return { turns: [], pending: null };
   const rows = await sql`select role, content, meta->>'memo' as memo, meta->'pending' as pending, meta->'entities' as entities, meta->'frame' as frame, meta->'provenance' as provenance, meta->'memory' as memory from chat_messages where thread_id = ${threadId} and coalesce(meta->>'failed', '') <> 'true' and coalesce(meta->>'refused', '') <> 'true' and coalesce(meta->>'cancelled', '') <> 'true' and content not like 'I only %' order by id desc limit ${limit}`;
-  const ordered = rows.reverse();
+  const ordered = dropUnansweredQuestions(rows.reverse());
   // A question we asked is still open only while our answer is the last thing in the conversation.
   const last = ordered[ordered.length - 1];
   const pending = last?.role === "assistant" && last.pending && typeof last.pending === "object" ? last.pending : null;

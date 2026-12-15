@@ -44,6 +44,17 @@ export function rankOverlaps(singles, unions) {
   return out.sort((x, y) => (y.overlap_pct_of_smaller || 0) - (x.overlap_pct_of_smaller || 0));
 }
 
+/** Short, still distinguishable labels for long names that share a prefix / suffix ("SR1503_Shesha_All Products_2026_..."): the shared words are dropped, each name is cut to `max` characters. */
+export function distinctLabels(names, max = 36) {
+  const uniq = [...new Set(names.map((n) => String(n || "")))];
+  const toks = uniq.map((n) => n.split(/(?<=[_\s])/));
+  const common = (arrs, fromEnd) => { let k = 0; const min = Math.min(...arrs.map((t) => t.length)); while (k < min - 1 && arrs.every((t) => (fromEnd ? t[t.length - 1 - k] === arrs[0][arrs[0].length - 1 - k] : t[k] === arrs[0][k]))) k++; return k; };
+  const lead = uniq.length > 1 ? common(toks, false) : 0; const tail = uniq.length > 1 ? common(toks.map((t) => t.slice(lead)), true) : 0;
+  const out = new Map();
+  uniq.forEach((n, i) => { const t = toks[i].slice(lead, toks[i].length - tail).join("").trim() || n; out.set(n, t.length > max ? `${t.slice(0, max - 1).trim()}…` : t); });
+  return (n) => out.get(String(n || "")) || String(n || "").slice(0, max);
+}
+
 /** Today in the ad account's own time zone (Meta's "yesterday" is the account's), as YYYY-MM-DD. */
 export function todayIn(timeZone) {
   try { return new Intl.DateTimeFormat("en-CA", { timeZone: timeZone || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()); }
@@ -1071,7 +1082,8 @@ async function runToolInner(name, args, ctx) {
       await Promise.all(pairs.slice(i, i + 5).map(async ([x, y]) => { try { const r = await reachOf([x, y]); unions.push({ a: x, b: y, reach: r.reach }); } catch { skipped += 1; } }));
     }
     const ranked = rankOverlaps(singles, unions);
-    const id = ranked.length ? addVisual(ctx, barList(`Audience overlap between campaign pairs (share of the smaller one's reach), ${period.since} to ${period.until}`, ranked.slice(0, 8).map((p) => ({ label: `${p.a} + ${p.b}`.slice(0, 90), value: p.overlap_pct_of_smaller || 0, text: `${p.overlap_pct_of_smaller}%` })), { unit: "%", note: "Measured: reach together vs reach separately" }), "Measured overlap between campaign pairs") : null;
+    const short = distinctLabels(ranked.slice(0, 8).flatMap((p) => [p.a, p.b]));
+    const id = ranked.length ? addVisual(ctx, barList(`Audience overlap between campaign pairs (share of the smaller one's reach), ${period.since} to ${period.until}`, ranked.slice(0, 8).map((p) => ({ label: `${short(p.a)} + ${short(p.b)}`, value: p.overlap_pct_of_smaller || 0, text: `${p.overlap_pct_of_smaller}%` })), { unit: "%", note: "Measured: reach together vs reach separately" }), "Measured overlap between campaign pairs") : null;
     return { period, campaigns: ids.map((x) => ({ id: x, name: singles[x].name, reach: singles[x].reach, spend: round(singles[x].spend) })), pairs: ranked.slice(0, 10), coverage: { campaigns_compared: ids.length, pairs_measured: unions.length, pairs_skipped_for_time: skipped }, note: "Overlap is measured from unique reach over the whole period (the same people counted once), not inferred from targeting. A high share on a pair means the two campaigns are reaching many of the same people.", visuals: [], visual_ids: id ? [id] : [] };
   }
   if (name === "get_format_breakdown") {

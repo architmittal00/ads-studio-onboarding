@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Failed turns and overlap chart labels (2026-12-15)
+A question whose answer failed / was stopped / killed left its user message in the history, so the next question was read as a continuation and got the failed one's answer: `dropUnansweredQuestions` (lib/chat/turns.js) now removes user messages that no answer follows when the history is loaded (chatDb.recentTurns). The overlap chart's labels cut two long campaign names at 90 characters, so rows looked identical: `distinctLabels` (tools.js) drops the words all names share and cuts each name to 36 characters.
+
 ### Launch replay, verified live (2026-12-15)
 Your thread replayed on production (new thread, nothing confirmed): request -> picker of 6 ads with CTR/ROAS/spend/ids (all above-average CTR, below-average ROAS) -> 3 picked -> audience list -> "recently updated" answered in 4 s with dates -> audiences picked -> full proposal with the 3 ads, 3 audiences, custom conversion "Combos Collection Purchase", CBO Rs 1,000, campaign name dated today. PRs 865, 867-871. Still open: the full question-bank timing run, deleting the legacy flow, test-campaign leftovers, admin limit reset.
 
