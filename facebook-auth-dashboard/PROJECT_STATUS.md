@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Launch survives side questions (2026-12-15)
+Live replay of the launch thread showed: a side question answered by the analysis agent dropped the operator's state, so the next turn forgot the campaign (objective, CBO, audiences). The operator state (plan / open question) is now carried through up to 4 agent-answered turns (engine/index.js `carriedSide`), the operator reads 12 history messages while a launch is in progress, "which of these was recently updated" after an audience list is answered by code from the account's update times (PR 869), long ad names in the picker keep ids and stats and show CTR (PR 868), `top_performers` filters (PR 865).
+
 ### Generic read-only Meta call for the agent (2026-12-14)
 New lookup `meta_api_read` (lib/chat/lookupTools.js) with an endpoint/field reference (lib/chat/metaApiRef.js) in its description: when no fixed tool covers a question the model reads Meta's Marketing API itself. GET only; the connected account or an id a tool already returned; known edges only; token params stripped; limit <= 100; output capped; Meta's error is returned so the model can correct the call once. Writes still go only through the operator's confirm path. Not yet verified live against real questions.
 
