@@ -191,9 +191,9 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
                   noun="catalogs"
                   placeholder="Select a catalog..."
                   searchPlaceholder="Search catalogs by name or ID"
-                  options={catalogs.data.map((c) => ({ key: c.id, label: c.name, meta: [c.product_count != null ? `${c.product_count.toLocaleString('en-IN')} products` : '', c.relevance === 'USED' ? 'Used in this ad account' : ''].filter(Boolean).join(' · ') }))}
+                  options={(catalogs.data || []).map((c) => ({ key: c.id, label: c.name, meta: [c.product_count != null ? `${c.product_count.toLocaleString('en-IN')} products` : '', c.relevance === 'USED' ? 'Used in this ad account' : ''].filter(Boolean).join(' · ') }))}
                 />
-                {targetCatalog && targetCatalog !== catalogId ? <div className="hint" style={{ marginTop: 6 }}>These products were picked from {catalogs.data.find((c) => c.id === catalogId)?.name || 'another catalog'}; only the ones that also exist in this catalog end up in the set.</div> : null}
+                {targetCatalog && targetCatalog !== catalogId ? <div className="hint" style={{ marginTop: 6 }}>These products were picked from {(catalogs.data || []).find((c) => c.id === catalogId)?.name || 'another catalog'}; only the ones that also exist in this catalog end up in the set.</div> : null}
                 <div style={{ marginTop: 12 }}>
                   <span className="label">Product set name</span>
                   <input className="input" value={shownName} maxLength={100} placeholder="e.g. Best sellers · December" onChange={(e) => { setName(e.target.value); setNameTouched(true); }} />
