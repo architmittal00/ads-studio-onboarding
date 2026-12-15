@@ -465,6 +465,19 @@ export async function runLaunchTests() {
       ok("delete and bulk activate are refused with a reason", !r1.ok && /delete|archive/i.test(r1.problem) && !r2.ok && /only pause/.test(r2.problem), JSON.stringify([r1, r2]).slice(0, 300));
     } finally { teardown(); }
   }
+  // product sets: the chat can rank products and prepare a product set, with the usual refusals
+  {
+    const { account } = setup([say("x")]);
+    try {
+      const rp = buildRequest(appAction("product_report"), { account: "act_999", since: "2026-11-15", until: "2026-12-14", preset: "best_sellers" }, account);
+      const noName = await prepareWrite({ actionId: "create_product_set", params: { catalog: "382982256646881", name: " ", retailerIds: ["43878451839162"] }, token: "t", accountId: account });
+      const noIds = await prepareWrite({ actionId: "create_product_set", params: { catalog: "382982256646881", name: "Best sellers", retailerIds: [] }, token: "t", accountId: account });
+      const noCatalog = await prepareWrite({ actionId: "create_product_set", params: { name: "Best sellers", retailerIds: ["43878451839162"] }, token: "t", accountId: account });
+      const good = await prepareWrite({ actionId: "create_product_set", params: { catalog: "382982256646881", name: "Best sellers Dec", retailerIds: ["43878451839162", "43417119916218"] }, token: "t", accountId: account });
+      ok("product sets: report is read for this account, bad requests are refused, a good one shows what will be created",
+        rp.account === account && !noName.ok && !noIds.ok && !noCatalog.ok && good.ok && /Best sellers Dec/.test(good.summary) && /Products: 2/.test(good.summary) && /no ad is made/.test(good.summary), JSON.stringify([rp, noName, noIds, noCatalog, good]).slice(0, 500));
+    } finally { teardown(); }
+  }
   // asking for something the model can look up is sent back to look it up first
   {
     const a1 = { id: "120252508588880425", name: "T2", effective_status: "PAUSED", campaign_id: "7770001", targeting: {} };

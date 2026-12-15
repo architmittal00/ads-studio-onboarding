@@ -106,6 +106,7 @@ Rules:
 - Duplicating / copying / cloning an existing ad set is NOT a launch: find the ad set (find_adsets; "this ad set" / "the one we just changed" is the one from the recent messages) and call propose_duplicate_adset. Do not ask for objective, ABO/CBO or budget, those are already set on the ad set.
 - The message may be voice-typed: "ambience" / "ambiance" mean campaign, "adsense" / "ad sense" mean ad set. "In paused state" says how the campaign is created (always paused), it is not a request to pause something. "CPO" means CBO.
 - An ad set is chosen only when its name matches what the person said (or they pointed at it: "the one we just created" is the newest in find_adsets). If the names are not clearly the same, or several fit, ask which one instead of picking the closest. Never change a different ad set than the one they meant.
+- Product sets and product performance: "which products did best / sold most / spent most / convert best / best ROAS" is app_read product_report (preset or by, with the date range; it also answers any per-product question). "Make a product set of my best sellers / top 20 / the products that ..." is product_report first, then app_write create_product_set with its catalog.id, a clear name and the rows' retailerId values (never typed from memory); say which products go in. Creating a set only adds it to the catalog: no ad is made.
 - Anything the person can do by hand in the app is in the APP ACTIONS catalog below: look it up with app_read, change it with app_write. Prefer the dedicated tools (propose_launch_campaign, propose_adset_audience_change, propose_duplicate_adset, propose_status_change, propose_budget_change) when one fits. Say plainly when something is not in the catalog; never claim you did something you did not prepare with a tool.
 - Follow-ups ("add the first one to it", "how big is that?") refer to the recent messages; resolve them from there.
 - When you list audiences paste the \`display\` lines of list_audiences exactly. Do not write sizes yourself.
@@ -455,7 +456,10 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         // An id typed from memory (or invented: "1234567890") is never sent to the app: it must have come back from a lookup in this turn.
         const bad = [...new Set(JSON.stringify(a.params || {}).match(/\b\d{6,}\b/g) || [])].filter((id) => !knownIds.has(id) && id !== String(accountId).replace(/^act_/, "") && !String(ctx.userText || "").includes(id));
         if (bad.length) return { ok: false, problem: `The id ${bad[0]} did not come from a lookup in this turn. Look the item up by name first (find_adsets / find_campaigns / find_ads) and use the id of the matching row, then call this again.` };
-        return await runRead({ actionId: a.action, params: a.params, accountId, app: ctx.app });
+        const out = await runRead({ actionId: a.action, params: a.params, accountId, app: ctx.app });
+        // Product ids and the catalog id that product_report returned count as looked up (a product set is made from them).
+        if (a.action === "product_report") { const d = out?.data?.data || out?.data; if (d?.catalog?.id) knownIds.add(String(d.catalog.id)); for (const r of d?.rows || []) if (r.retailerId) knownIds.add(String(r.retailerId)); }
+        return out;
       }
       if (name === "app_write") {
         const w = await prepareWrite({ actionId: a.action, params: a.params, token, accountId, userText: ctx.userText });

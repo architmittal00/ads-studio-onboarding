@@ -4,7 +4,7 @@ import { graph, GraphError } from './graph';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { type ProductRow } from './product-presets';
+import { recommend, type PresetKey, type ProductRow } from './product-presets';
 
 const PURCHASE = ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase'];
 const pick = (list?: { action_type: string; value: string }[]) => {
@@ -129,4 +129,40 @@ export async function createProductSet(token: string, a: { catalog: string; name
   const req = productSetRequest(a);
   const res = await graph.post<{ id: string }>(`${a.catalog}/product_sets`, token, { name: req.name, filter: req.filter });
   return { id: String(res.id), name: req.name, count: req.filter.retailer_id.is_any.length };
+}
+
+/** The catalog the ad account's campaigns use most (promoted_object.product_catalog_id), found with one call: the catalog a "which products did best" answer reads, without walking the business's catalogs. */
+export async function usedCatalog(token: string, account: string): Promise<{ id: string; name: string; product_count: number | null } | null> {
+  const camps = await graph.list<any>(`${account}/campaigns`, token, { fields: 'promoted_object', limit: 200 }, 3);
+  const count = new Map<string, number>();
+  for (const c of camps) { const id = c.promoted_object?.product_catalog_id; if (id) count.set(String(id), (count.get(String(id)) || 0) + 1); }
+  const best = [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!best) return null;
+  const info = await graph.get<any>(best, token, { fields: 'id,name,product_count' });
+  return { id: String(info.id || best), name: String(info.name || best), product_count: info.product_count ?? null };
+}
+
+const REPORT_SORTS = new Set(['spend', 'purchases', 'revenue', 'roas', 'ctr', 'cvr', 'clicks', 'impressions']);
+
+/** What the chat reads: the account's catalog products ranked (by a recommendation preset or a metric), compact, with their retailer ids so a product set can be made from them. */
+export async function productReport(token: string, a: { account: string; catalog?: string; since: string; until: string; preset?: string; by?: string; limit?: number }) {
+  const catalog = a.catalog ? { id: a.catalog, name: a.catalog, product_count: null } : await usedCatalog(token, a.account);
+  if (!catalog) return { catalog: null, rows: [], note: 'No catalog is used by this ad account\'s campaigns, so there are no catalog products to rank. Product-level data only exists for catalog (dynamic product) ads.' };
+  const { rows, unmatched } = await productPerformance(token, { account: a.account, catalog: catalog.id, since: a.since, until: a.until });
+  const limit = Math.max(1, Math.min(50, Math.floor(Number(a.limit)) || 20));
+  const preset = ['best_sellers', 'most_spent', 'highest_converting', 'best_roas'].includes(String(a.preset)) ? (a.preset as PresetKey) : null;
+  const by = REPORT_SORTS.has(String(a.by)) ? String(a.by) : 'spend';
+  const picked = preset ? recommend(rows, preset, limit) : [...rows].sort((x, y) => (y as any)[by] - (x as any)[by]).slice(0, limit);
+  const slim = picked.map((r) => ({ retailerId: r.retailerId, name: r.name, spend: r.spend, purchases: r.purchases, revenue: r.revenue, roas: r.roas, ctr_pct: r.ctr, conv_rate_pct: r.cvr, clicks: r.clicks }));
+  const total = rows.reduce((s, r) => ({ spend: s.spend + r.spend, purchases: s.purchases + r.purchases, revenue: s.revenue + r.revenue }), { spend: 0, purchases: 0, revenue: 0 });
+  return {
+    catalog: { id: catalog.id, name: catalog.name },
+    since: a.since, until: a.until,
+    ranked_by: preset ? `${preset} (the same rule as the Create Product Set tab)` : by,
+    products_with_results: rows.length,
+    other_rows_in_meta_results: unmatched,
+    totals_all_products: { spend: Math.round(total.spend * 100) / 100, purchases: total.purchases, revenue: Math.round(total.revenue * 100) / 100, roas: total.spend > 0 ? Math.round((total.revenue / total.spend) * 100) / 100 : 0 },
+    rows: slim,
+    note: preset && slim.length < limit ? `Only ${slim.length} products had enough results for this recommendation.` : undefined,
+  };
 }
