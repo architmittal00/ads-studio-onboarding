@@ -21,7 +21,7 @@ import {
 
 const MAX_RANGE_DAYS = 365;
 const MAX_ACCOUNTS = 10;
-const VALID_LEVELS = LEVEL_OPTIONS.map((l) => l.value);
+const VALID_LEVELS = LEVEL_OPTIONS.map((l) => l.value).filter((v) => v !== "product");
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // "Filter rows by name" (exclude, or include-only) is deliberately

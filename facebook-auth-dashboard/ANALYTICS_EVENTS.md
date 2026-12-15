@@ -143,6 +143,7 @@ The endpoint lists come from a grep of the code and are a guide, not a guarantee
 
 ## Changelog
 
+- **2026-12-15** — Added `product_set_preset` (`preset`, `count`, `source` = `explore` when picked from the Explore Product level) and `product_set_created` (`count`, `preset` or `manual`, `source`); `catalog_tab_opened` can now report tab `newset` (Create Product Set tab / Explore Product level).
 - **2026-12-04** — Added `duplicate_ads_new_creative_confirmed` (Duplicate ads: new creative after a campaign-objective refusal).
 - **2026-12-04** — Added `bulk_ads_launch_opened`; `bulk_ads_files_added` gained `ads`; `bulk_ads_launch_finished` no longer sends `ok` / `failed` (Bulk Launch Ads pop-up).
 - **2026-12-03** — Added `bulk_ads_apply_to_all` (Bulk Launch Ads: fill the same details in every ad).

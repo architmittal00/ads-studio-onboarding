@@ -5,6 +5,8 @@ export const LEVEL_OPTIONS = [
   { value: "campaign", label: "Campaign" },
   { value: "adset", label: "Ad Set" },
   { value: "ad", label: "Ad" },
+  // Catalog products: fetched by its own path (components/ProductLevelPanel.js), never by the insights pipeline.
+  { value: "product", label: "Product" },
 ];
 
 // Fields always pulled in for a given level so a result row is labelable
@@ -15,7 +17,7 @@ export const LEVEL_OPTIONS = [
 // returns — included here so pages/api/fb/explore-insights.js's "only show
 // these IDs" filter can match on them at any level, the same way it already
 // could for parent names.
-export const LEVEL_ID_FIELD = { account: null, campaign: "campaign_id", adset: "adset_id", ad: "ad_id" };
+export const LEVEL_ID_FIELD = { account: null, campaign: "campaign_id", adset: "adset_id", ad: "ad_id", product: null };
 const LEVEL_NAME_FIELD = { account: null, campaign: "campaign_name", adset: "adset_name", ad: "ad_name" };
 const LEVEL_EXTRA_FIELDS = {
   account: [],
