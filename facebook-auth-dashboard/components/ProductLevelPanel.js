@@ -36,7 +36,11 @@ async function call(action, { method = "GET", params = {}, body } = {}) {
 export default function ProductLevelPanel({ accountId, accountName, currency, since, until, canRun }) {
   const [catalogs, setCatalogs] = useState({ loading: true, list: [], error: "" });
   const [catalogId, setCatalogId] = useState("");
-  const [perf, setPerf] = useState({ loading: false, rows: [], unmatched: 0, error: "" });
+  // The table loads straight from Meta's product breakdown (names included). The catalog is found in the background to tell real products
+  // from other rows Meta lists (ad post ids, dynamic-creative assets), to add images, and to know where a product set is created.
+  const [base, setBase] = useState({ loading: false, rows: [], error: "" });
+  const [matched, setMatched] = useState({ loading: false, rows: [], unmatched: 0, error: "" });
+  const [showOther, setShowOther] = useState(false);
   const [picked, setPicked] = useState(() => new Set());
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState({ key: "spend", dir: "desc" });
@@ -68,14 +72,33 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
 
   useEffect(() => {
     setPicked(new Set()); setPreset(""); setMade(null); setSaveError("");
-    if (!catalogId || !canRun) { setPerf({ loading: false, rows: [], unmatched: 0, error: "" }); return; }
+    setMatched({ loading: false, rows: [], unmatched: 0, error: "" });
+    if (!accountId || !canRun) { setBase({ loading: false, rows: [], error: "" }); return; }
     let live = true;
-    setPerf((p) => ({ ...p, loading: true, error: "" }));
-    call("product-performance", { params: { account: accountId, catalog: catalogId, since, until } })
-      .then((d) => live && setPerf({ loading: false, rows: d?.rows || [], unmatched: d?.unmatched || 0, error: "" }))
-      .catch((e) => live && setPerf({ loading: false, rows: [], unmatched: 0, error: e.message }));
+    setBase((p) => ({ ...p, loading: true, error: "" }));
+    call("product-performance", { params: { account: accountId, since, until } })
+      .then((d) => live && setBase({ loading: false, rows: d?.rows || [], error: "" }))
+      .catch((e) => live && setBase({ loading: false, rows: [], error: e.message }));
+    return () => { live = false; };
+  }, [accountId, since, until, canRun]);
+
+  useEffect(() => {
+    setPicked(new Set()); setPreset(""); setMade(null);
+    if (!accountId || !catalogId || !canRun) { setMatched({ loading: false, rows: [], unmatched: 0, error: "" }); return; }
+    let live = true;
+    setMatched((p) => ({ ...p, loading: true, error: "" }));
+    call("product-performance", { params: { account: accountId, catalog: catalogId, all: "1", since, until } })
+      .then((d) => live && setMatched({ loading: false, rows: d?.rows || [], unmatched: d?.unmatched || 0, error: "" }))
+      .catch((e) => live && setMatched({ loading: false, rows: [], unmatched: 0, error: e.message }));
     return () => { live = false; };
   }, [accountId, catalogId, since, until, canRun]);
+
+  const isMatched = !matched.loading && !matched.error && matched.rows.length > 0;
+  const allRows = isMatched ? matched.rows : base.rows;
+  const productRows = useMemo(() => (isMatched ? matched.rows.filter((r) => r.inCatalog) : []), [isMatched, matched.rows]);
+  const otherCount = isMatched ? matched.rows.length - productRows.length : 0;
+  const rows = isMatched && !showOther ? productRows : allRows;
+  const perf = { loading: base.loading, error: base.error, rows, unmatched: matched.unmatched };
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -90,10 +113,11 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
   }, [perf.rows]);
 
   const toggle = (id) => { if (!id) return; setPreset(""); setMade(null); setPicked((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; }); };
-  const allShownPicked = shown.length > 0 && shown.every((r) => picked.has(r.retailerId));
-  const toggleAll = () => { setPreset(""); setMade(null); setPicked((s) => { const n = new Set(s); shown.forEach((r) => (allShownPicked ? n.delete(r.retailerId) : n.add(r.retailerId))); return n; }); };
+  const selectable = shown.filter((r) => r.inCatalog);
+  const allShownPicked = selectable.length > 0 && selectable.every((r) => picked.has(r.retailerId));
+  const toggleAll = () => { setPreset(""); setMade(null); setPicked((s) => { const n = new Set(s); selectable.forEach((r) => (allShownPicked ? n.delete(r.retailerId) : n.add(r.retailerId))); return n; }); };
   const applyPreset = (key, n = count) => {
-    const top = recommend(perf.rows, key, n);
+    const top = recommend(productRows, key, n);
     setPreset(key); setMade(null); setSaveError("");
     setPicked(new Set(top.map((r) => r.retailerId).filter(Boolean)));
     track("product_set_preset", { preset: key, count: top.length, source: "explore" });
@@ -113,18 +137,12 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
   };
 
   if (!accountId) return <section className={styles.card}>Pick an ad account to see product-level results.</section>;
-  if (catalogs.loading) return <section className={styles.card}>Looking up this account's catalogs… this can take 10–15 seconds the first time.</section>;
-  if (catalogs.error) return <div className={styles.error}>Error: {catalogs.error}</div>;
-  if (!catalogs.list.length) return <section className={styles.card}>No catalogs found for {accountName || "this ad account"}. Product-level results need a catalog connected to the account.</section>;
 
   const cell = { padding: "8px 10px", textAlign: "right", whiteSpace: "nowrap" };
   return (
     <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
         <strong>Products</strong>
-        <select className={styles.select} value={catalogId} onChange={(e) => setCatalogId(e.target.value)} aria-label="Catalog">
-          {catalogs.list.map((c) => <option key={c.id} value={c.id}>{c.name}{c.product_count != null ? ` (${c.product_count.toLocaleString("en-IN")} products)` : ""}</option>)}
-        </select>
         <input className={styles.select} placeholder="Search products" value={search} onChange={(e) => setSearch(e.target.value)} style={{ minWidth: 200 }} />
         <span className={styles.muted}>{since} to {until}</span>
       </div>
@@ -134,15 +152,16 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
       {perf.error && <div className={styles.error}>Error: {perf.error}</div>}
 
       {!perf.loading && !perf.error && canRun && perf.rows.length === 0 && (
-        <div className={styles.muted}>No catalog product has results in this date range. Product-level data only exists for catalog (dynamic product) ads. Try a longer range.</div>
+        <div className={styles.muted}>No product has results in this date range. Product-level data only exists for catalog (dynamic product) ads. Try a longer range.</div>
       )}
 
       {perf.rows.length > 0 && (
         <>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <span className={styles.muted}>Pick for me</span>
+            {matched.loading && <span className={styles.muted} style={{ fontSize: 12 }}>Checking which rows are catalog products…</span>}
             {PRESETS.map((p) => (
-              <button key={p.key} type="button" title={p.about} className={preset === p.key ? styles.btnPrimary : styles.btnSecondary} onClick={() => applyPreset(p.key)}>{p.label}</button>
+              <button key={p.key} type="button" title={p.about} className={preset === p.key ? styles.btnPrimary : styles.btnSecondary} disabled={!isMatched} onClick={() => applyPreset(p.key)}>{p.label}</button>
             ))}
             <select className={styles.select} value={count} onChange={(e) => { const n = Number(e.target.value); setCount(n); if (preset) applyPreset(preset, n); }} aria-label="How many products">
               {COUNTS.map((n) => <option key={n} value={n}>Top {n}</option>)}
@@ -153,7 +172,7 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={{ textAlign: "right", borderBottom: "1px solid var(--border)" }}>
-                  <th style={{ ...cell, textAlign: "left", width: 28 }}><input type="checkbox" checked={allShownPicked} onChange={toggleAll} aria-label="Select all shown" /></th>
+                  <th style={{ ...cell, textAlign: "left", width: 28 }}><input type="checkbox" checked={allShownPicked} disabled={!selectable.length} onChange={toggleAll} aria-label="Select all shown" /></th>
                   <th style={{ ...cell, textAlign: "left", cursor: "pointer" }} onClick={() => sortBy("name")}>Product{sort.key === "name" ? (sort.dir === "desc" ? " ↓" : " ↑") : ""}</th>
                   {COLUMNS.map((c) => (
                     <th key={c.key} style={{ ...cell, cursor: "pointer" }} onClick={() => sortBy(c.key)}>{c.label}{sort.key === c.key ? (sort.dir === "desc" ? " ↓" : " ↑") : ""}</th>
@@ -162,8 +181,8 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
               </thead>
               <tbody>
                 {shown.map((r) => (
-                  <tr key={r.id} style={{ borderBottom: "1px solid var(--border)", background: picked.has(r.retailerId) ? "var(--purple-soft, rgba(124,58,237,0.08))" : undefined }}>
-                    <td style={{ ...cell, textAlign: "left" }}><input type="checkbox" checked={picked.has(r.retailerId)} onChange={() => toggle(r.retailerId)} aria-label={`Select ${r.name}`} /></td>
+                  <tr key={r.id} style={{ borderBottom: "1px solid var(--border)", opacity: r.inCatalog === false ? 0.55 : 1, background: picked.has(r.retailerId) ? "var(--purple-soft, rgba(124,58,237,0.08))" : undefined }}>
+                    <td style={{ ...cell, textAlign: "left" }}><input type="checkbox" checked={picked.has(r.retailerId)} disabled={!r.inCatalog} title={r.inCatalog ? undefined : matched.loading ? "Checking the catalog…" : "Not a product of the chosen catalog"} onChange={() => toggle(r.retailerId)} aria-label={`Select ${r.name}`} /></td>
                     <td style={{ ...cell, textAlign: "left", whiteSpace: "normal" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                         {r.image ? <img src={r.image} alt="" width={36} height={36} style={{ borderRadius: 6, objectFit: "cover", flexShrink: 0 }} /> : <span style={{ width: 36, height: 36, flexShrink: 0 }} />}
@@ -189,12 +208,24 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
               </tfoot>
             </table>
           </div>
-          {perf.unmatched > 0 && <div className={styles.muted} style={{ fontSize: 12 }}>{perf.unmatched} product ids in Meta's results are not in this catalog and are left out.</div>}
+          {otherCount > 0 && (
+            <label className={styles.muted} style={{ fontSize: 12, display: "flex", gap: 6, alignItems: "center" }}>
+              <input type="checkbox" checked={showOther} onChange={(e) => setShowOther(e.target.checked)} />
+              Also show {otherCount} other rows Meta lists (ad posts and creative assets that are not products in this catalog; they can't go in a product set)
+            </label>
+          )}
+          {matched.error && <div className={styles.muted} style={{ fontSize: 12 }}>Couldn't check the catalog: {matched.error}</div>}
 
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: 12 }}>
             <strong>{picked.size} selected</strong>
+            {catalogs.list.length > 0 && (
+              <select className={styles.select} value={catalogId} onChange={(e) => setCatalogId(e.target.value)} aria-label="Catalog for the product set" title="The catalog the product set is created in">
+                {catalogs.list.map((c) => <option key={c.id} value={c.id}>In {c.name}{c.product_count != null ? ` (${c.product_count.toLocaleString("en-IN")})` : ""}</option>)}
+              </select>
+            )}
+            {!catalogs.loading && !catalogs.list.length && <span className={styles.muted} style={{ fontSize: 12 }}>No catalog found for {accountName || "this account"}, so a product set can't be created.</span>}
             <input className={styles.select} style={{ minWidth: 260, flex: "1 1 260px" }} placeholder="Product set name" value={shownName} onChange={(e) => { setName(e.target.value); setNameTouched(true); }} disabled={!picked.size} />
-            <button type="button" className={styles.btnPrimary} disabled={!picked.size || !shownName.trim() || saving} onClick={create}>{saving ? "Creating…" : "Create product set"}</button>
+            <button type="button" className={styles.btnPrimary} disabled={!picked.size || !catalogId || !shownName.trim() || saving} onClick={create}>{saving ? "Creating…" : "Create product set"}</button>
             {picked.size > 0 && <button type="button" className={styles.btnSecondary} onClick={() => { setPicked(new Set()); setPreset(""); }}>Clear</button>}
           </div>
           {saveError && <div className={styles.error}>Error: {saveError}</div>}

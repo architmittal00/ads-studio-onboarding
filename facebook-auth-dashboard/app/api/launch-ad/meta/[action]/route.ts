@@ -264,8 +264,8 @@ async function handleGet(action: string, q: URLSearchParams, token: string): Pro
     }
 
     case 'product-performance':
-      // How each product of the catalog did in the date range (Meta's product_id breakdown).
-      return productPerformance(token, { account: act(q.get('account')), catalog: need(q.get('catalog'), 'catalog'), since: need(q.get('since'), 'since'), until: need(q.get('until'), 'until') });
+      // How each product did in the date range (Meta's product_id breakdown). Without a catalog the rows are exactly Meta's; with one they are matched to its products.
+      return productPerformance(token, { account: act(q.get('account')), catalog: q.get('catalog') || undefined, all: q.get('all') === '1', since: need(q.get('since'), 'since'), until: need(q.get('until'), 'until') });
 
     case 'catalog-products':
       // A page of the catalog's products to browse and pick from, optionally searched by name.
