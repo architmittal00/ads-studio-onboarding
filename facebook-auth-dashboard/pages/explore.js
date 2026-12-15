@@ -1595,8 +1595,10 @@ export default function Explore() {
   // instead — a brand-new (or still-loading-for-the-first-time) view has
   // nothing else on screen, so the form it needs to run a query stays open
   // regardless of the stored preference.
-  const queryPanelExpanded = !result || (isMobile ? mobileQueryOpen : !queryPanelCollapsed);
-  const queryPanelIsSheet = isMobile && !!result;
+  // The Product level has no `result` (its table loads in ProductLevelPanel) but still has something to show beside the panel.
+  const hasResultArea = !!result || activeView.level === "product";
+  const queryPanelExpanded = !hasResultArea || (isMobile ? mobileQueryOpen : !queryPanelCollapsed);
+  const queryPanelIsSheet = isMobile && hasResultArea;
 
   // `.exploreQueryPanel`'s CSS caps it at `calc(100vh - 40px)` assuming its
   // own top edge sits at the `top: 20px` it's pinned to once sticky engages
@@ -1889,7 +1891,7 @@ export default function Explore() {
         </button>
         <div className={styles.mvControlRow}>
           <div>{renderDateRangeBar({ fullWidth: true })}</div>
-          {result && (
+          {hasResultArea && (
             <button type="button" className={styles.mvChip} onClick={toggleQueryPanel}>
               <SettingsIcon size={14} />
               Edit
@@ -3031,11 +3033,11 @@ export default function Explore() {
                   <div className={styles.exploreQueryHeader}>
                     <span style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 13 }}>
                       <SettingsIcon size={15} />
-                      {isMobile && !result ? "Build your view" : "Query & Filters"}
+                      {isMobile && !hasResultArea ? "Build your view" : "Query & Filters"}
                     </span>
                     {/* No collapse control until there's a result to fall back to showing instead —
                         collapsing here would leave the page with nothing on it at all. */}
-                    {!!result && (
+                    {hasResultArea && (
                       <button
                         type="button"
                         className={styles.appSidebarIconBtn}
@@ -3048,7 +3050,7 @@ export default function Explore() {
                   </div>
 
                   <div className={isMobile && !queryPanelIsSheet ? `${styles.exploreQueryBody} ${styles.exploreQueryBodyDock}` : styles.exploreQueryBody}>
-                  {isMobile && !result && (
+                  {isMobile && !hasResultArea && (
                     <p className={styles.sub} style={{ margin: 0 }}>
                       Choose what to look at, then tap <strong>Show results</strong> below.
                     </p>
