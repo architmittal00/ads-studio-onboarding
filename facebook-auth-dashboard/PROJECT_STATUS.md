@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Slow answers: result of the third measurement (2026-12-15)
+Production, one run each: why 32 s (no retry), funnel 17 s (no retry), fatigue 67 s (repair 8 s judged still wrong -> full retry), rules 72 s (repair 9 s -> full retry; first pass 38 s over 4-5 rounds). Earlier runs: why 56 / fatigue 60 / rules 52-102 / funnel 24. Open: fatigue and rules first answers contain real mistakes (the fast model on dense evidence), so they still need the second pass; options are a stronger model for the final write of rca/creative/audit skills, and a single rules-overview tool to cut the rules rounds.
+
 ### Slow answers: repair instead of a second pass (2026-12-15)
 After the period-pair fix, re-measure (one run each): why 55 s, fatigue 53 s, rules 102 s, funnel 14 s (no retry). Retries now came from real flaws in the first answer, so a "wrong" verdict first tries `repairAnswer` (verify.js): the same answer corrected from the evidence already gathered (one call + a re-check, ~10 s, `timings.repair_ms`, `orchestrated.repaired`); only when it needs data the evidence lacks (NEED_DATA) or the re-check still says wrong does the agent run a second full pass.
 
