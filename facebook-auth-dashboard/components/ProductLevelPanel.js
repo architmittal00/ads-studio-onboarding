@@ -51,6 +51,7 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [made, setMade] = useState(null);
+  const [modalOpen, setModalOpen] = useState(false);
 
   const money = useMemo(() => {
     let f;
@@ -83,7 +84,7 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
   }, [accountId, since, until, canRun, refreshKey]);
 
   useEffect(() => {
-    setPicked(new Set()); setPreset(""); setMade(null);
+    setMade(null); // the selection survives a catalog change; what is created is the part of it that this catalog has
     if (!accountId || !catalogId || !canRun) { setMatched({ loading: false, rows: [], unmatched: 0, error: "" }); return; }
     let live = true;
     setMatched((p) => ({ ...p, loading: true, error: "" }));
@@ -122,6 +123,7 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
     setPicked(new Set(top.map((r) => r.retailerId).filter(Boolean)));
     track("product_set_preset", { preset: key, count: top.length, source: "explore" });
   };
+  const usableIds = useMemo(() => productRows.filter((r) => picked.has(r.retailerId)).map((r) => r.retailerId), [productRows, picked]);
   const sortBy = (key) => setSort((s) => (s.key === key ? { key, dir: s.dir === "desc" ? "asc" : "desc" } : { key, dir: "desc" }));
 
   const suggested = preset ? `${PRESETS.find((p) => p.key === preset)?.label} · ${since} to ${until} · ${picked.size} products` : picked.size ? `Custom set · ${picked.size} products` : "";
@@ -130,7 +132,7 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
   const create = async () => {
     setSaving(true); setSaveError("");
     try {
-      const r = await call("create-product-set", { method: "POST", body: { catalog: catalogId, name: shownName, retailerIds: [...picked] } });
+      const r = await call("create-product-set", { method: "POST", body: { catalog: catalogId, name: shownName, retailerIds: usableIds } });
       setMade(r);
       track("product_set_created", { count: r.count, preset: preset || "manual", source: "explore" });
     } catch (e) { setSaveError(e.message); } finally { setSaving(false); }
@@ -139,6 +141,9 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
   if (!accountId) return <section className={styles.card}>Pick an ad account to see product-level results.</section>;
 
   const cell = { padding: "8px 10px", textAlign: "right", whiteSpace: "nowrap" };
+  // The header and the totals row stay in view while the rows scroll (opaque, so rows don't show through).
+  const headCell = { position: "sticky", top: 0, zIndex: 2, background: "var(--bg)", boxShadow: "inset 0 -1px 0 var(--border)" };
+  const footCell = { position: "sticky", bottom: 0, zIndex: 2, background: "var(--bg)", boxShadow: "inset 0 1px 0 var(--border)" };
   return (
     <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
@@ -168,14 +173,14 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
             </select>
           </div>
 
-          <div style={{ overflowX: "auto" }}>
+          <div style={{ overflow: "auto", maxHeight: "65vh" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
-                <tr style={{ textAlign: "right", borderBottom: "1px solid var(--border)" }}>
-                  <th style={{ ...cell, textAlign: "left", width: 28 }}><input type="checkbox" checked={allShownPicked} disabled={!selectable.length} onChange={toggleAll} aria-label="Select all shown" /></th>
-                  <th style={{ ...cell, textAlign: "left", cursor: "pointer" }} onClick={() => sortBy("name")}>Product{sort.key === "name" ? (sort.dir === "desc" ? " ↓" : " ↑") : ""}</th>
+                <tr style={{ textAlign: "right" }}>
+                  <th style={{ ...cell, ...headCell, textAlign: "left", width: 28 }}><input type="checkbox" checked={allShownPicked} disabled={!selectable.length} onChange={toggleAll} aria-label="Select all shown" /></th>
+                  <th style={{ ...cell, ...headCell, textAlign: "left", cursor: "pointer" }} onClick={() => sortBy("name")}>Product{sort.key === "name" ? (sort.dir === "desc" ? " ↓" : " ↑") : ""}</th>
                   {COLUMNS.map((c) => (
-                    <th key={c.key} style={{ ...cell, cursor: "pointer" }} onClick={() => sortBy(c.key)}>{c.label}{sort.key === c.key ? (sort.dir === "desc" ? " ↓" : " ↑") : ""}</th>
+                    <th key={c.key} style={{ ...cell, ...headCell, cursor: "pointer" }} onClick={() => sortBy(c.key)}>{c.label}{sort.key === c.key ? (sort.dir === "desc" ? " ↓" : " ↑") : ""}</th>
                   ))}
                 </tr>
               </thead>
@@ -197,13 +202,13 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
               </tbody>
               <tfoot>
                 <tr style={{ fontWeight: 700 }}>
-                  <td style={cell} />
-                  <td style={{ ...cell, textAlign: "left" }}>Total ({perf.rows.length} products)</td>
-                  <td style={cell}>{money(totals.spend)}</td>
-                  <td style={cell}>{totals.purchases.toLocaleString("en-IN")}</td>
-                  <td style={cell}>{money(totals.revenue)}</td>
-                  <td style={cell}>{totals.roas}x</td>
-                  <td style={cell} /><td style={cell} />
+                  <td style={{ ...cell, ...footCell }} />
+                  <td style={{ ...cell, ...footCell, textAlign: "left" }}>Total ({perf.rows.length} products)</td>
+                  <td style={{ ...cell, ...footCell }}>{money(totals.spend)}</td>
+                  <td style={{ ...cell, ...footCell }}>{totals.purchases.toLocaleString("en-IN")}</td>
+                  <td style={{ ...cell, ...footCell }}>{money(totals.revenue)}</td>
+                  <td style={{ ...cell, ...footCell }}>{totals.roas}x</td>
+                  <td style={{ ...cell, ...footCell }} /><td style={{ ...cell, ...footCell }} />
                 </tr>
               </tfoot>
             </table>
@@ -216,25 +221,69 @@ export default function ProductLevelPanel({ accountId, accountName, currency, si
           )}
           {matched.error && <div className={styles.muted} style={{ fontSize: 12 }}>Couldn't check the catalog: {matched.error}</div>}
 
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-            <strong>{picked.size} selected</strong>
-            {catalogs.list.length > 0 && (
-              <select className={styles.select} value={catalogId} onChange={(e) => setCatalogId(e.target.value)} aria-label="Catalog for the product set" title="The catalog the product set is created in">
-                {catalogs.list.map((c) => <option key={c.id} value={c.id}>In {c.name}{c.product_count != null ? ` (${c.product_count.toLocaleString("en-IN")})` : ""}</option>)}
-              </select>
-            )}
-            {!catalogs.loading && !catalogs.list.length && <span className={styles.muted} style={{ fontSize: 12 }}>No catalog found for {accountName || "this account"}, so a product set can't be created.</span>}
-            <input className={styles.select} style={{ minWidth: 260, flex: "1 1 260px" }} placeholder="Product set name" value={shownName} onChange={(e) => { setName(e.target.value); setNameTouched(true); }} disabled={!picked.size} />
-            <button type="button" className={styles.btnPrimary} disabled={!picked.size || !catalogId || !shownName.trim() || saving} onClick={create}>{saving ? "Creating…" : "Create product set"}</button>
-            {picked.size > 0 && <button type="button" className={styles.btnSecondary} onClick={() => { setPicked(new Set()); setPreset(""); }}>Clear</button>}
-          </div>
-          {saveError && <div className={styles.error}>Error: {saveError}</div>}
-          {made && (
-            <div style={{ fontSize: 13 }}>
-              Created “{made.name}” with {made.count} products. Use it from <a href="/catalog-ads" style={{ color: "var(--purple)", fontWeight: 700 }}>Catalog Ads</a> when you add a catalog ad.
+          {picked.size > 0 && (
+            <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+              <strong>{picked.size} selected</strong>
+              <button type="button" className={styles.btnSecondary} onClick={() => { setPicked(new Set()); setPreset(""); }}>Clear</button>
             </div>
           )}
         </>
+      )}
+
+      {picked.size > 0 && !modalOpen && (
+        <button
+          type="button"
+          className={styles.btnPrimary}
+          onClick={() => { setMade(null); setSaveError(""); setModalOpen(true); }}
+          style={{ position: "fixed", right: 28, bottom: 28, zIndex: 700, borderRadius: 999, padding: "14px 22px", boxShadow: "0 8px 24px rgba(0,0,0,.28)", fontWeight: 700 }}
+        >
+          Create product set · {picked.size}
+        </button>
+      )}
+
+      {modalOpen && (
+        <div onClick={saving ? undefined : () => setModalOpen(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 900, padding: 16 }}>
+          <div role="dialog" aria-label="Create product set" onClick={(e) => e.stopPropagation()} style={{ background: "var(--card, var(--bg))", color: "var(--t1)", border: "1px solid var(--border)", borderRadius: 14, padding: 22, width: "min(480px, 100%)", display: "flex", flexDirection: "column", gap: 14, maxHeight: "90vh", overflow: "auto" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ fontSize: 16 }}>Create product set</strong>
+              <button type="button" className={styles.btnSecondary} disabled={saving} onClick={() => setModalOpen(false)} aria-label="Close">✕</button>
+            </div>
+            {made ? (
+              <>
+                <div style={{ fontSize: 13 }}>
+                  Created “{made.name}” with {made.count} products. Use it from <a href="/catalog-ads" style={{ color: "var(--purple)", fontWeight: 700 }}>Catalog Ads</a> when you add a catalog ad.
+                </div>
+                <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                  <button type="button" className={styles.btnPrimary} onClick={() => { setModalOpen(false); setPicked(new Set()); setPreset(""); setNameTouched(false); }}>Done</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className={styles.muted} style={{ fontSize: 13 }}>{picked.size} products selected{preset ? ` · ${PRESETS.find((p) => p.key === preset)?.label}` : ""}{isMatched && usableIds.length !== picked.size ? ` · ${usableIds.length} of them are in this catalog` : ""}</div>
+                <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13, fontWeight: 600 }}>
+                  Catalog
+                  {catalogs.list.length > 0 ? (
+                    <select className={styles.select} value={catalogId} onChange={(e) => setCatalogId(e.target.value)} disabled={saving}>
+                      {catalogs.list.map((c) => <option key={c.id} value={c.id}>{c.name}{c.product_count != null ? ` (${c.product_count.toLocaleString("en-IN")} products)` : ""}</option>)}
+                    </select>
+                  ) : (
+                    <span className={styles.muted} style={{ fontWeight: 400 }}>{catalogs.loading ? "Looking up catalogs…" : `No catalog found for ${accountName || "this account"}, so a product set can't be created.`}</span>
+                  )}
+                </label>
+                {catalogId && !isMatched && <span className={styles.muted} style={{ fontSize: 12 }}>Checking the products against this catalog…</span>}
+                <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13, fontWeight: 600 }}>
+                  Product set name
+                  <input className={styles.select} value={shownName} onChange={(e) => { setName(e.target.value); setNameTouched(true); }} disabled={saving} placeholder="e.g. Best sellers · Dec 2026" />
+                </label>
+                {saveError && <div className={styles.error}>Error: {saveError}</div>}
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+                  <button type="button" className={styles.btnSecondary} disabled={saving} onClick={() => setModalOpen(false)}>Cancel</button>
+                  <button type="button" className={styles.btnPrimary} disabled={!usableIds.length || !catalogId || !isMatched || !shownName.trim() || saving} onClick={create}>{saving ? "Creating…" : "Create product set"}</button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       )}
     </section>
   );
