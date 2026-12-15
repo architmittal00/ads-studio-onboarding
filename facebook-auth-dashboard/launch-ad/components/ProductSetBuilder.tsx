@@ -8,6 +8,7 @@ import type { Catalog } from '@/launch-ad/lib/catalog-perf';
 import type { AdAccount } from '@/launch-ad/lib/types';
 import { track } from '@/lib/analytics';
 import type { Range } from './PageHeader';
+import Loader from '@/components/Loader';
 import { Loading, SearchSelect } from './ui';
 
 interface BrowseProduct { id: string; retailerId: string; name: string; image: string; price: string; availability: string }
@@ -30,10 +31,13 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [made, setMade] = useState<{ id: string; name: string; count: number } | null>(null);
+  const [modal, setModal] = useState(false);
+  // The catalog the set is created in: the one the products were read from, unless changed in the pop-up.
+  const [targetCatalog, setTargetCatalog] = useState('');
 
   useEffect(() => { setCatalogId(''); setPicked(new Map()); setPreset(''); setMade(null); }, [account.id]);
   useEffect(() => { if (!catalogId && catalogs.data?.length) setCatalogId(catalogs.data[0].id); }, [catalogs.data, catalogId]);
-  useEffect(() => { setPicked(new Map()); setPreset(''); setMade(null); setError(''); }, [catalogId]);
+  useEffect(() => { setPicked(new Map()); setPreset(''); setMade(null); setError(''); setTargetCatalog(catalogId); }, [catalogId]);
 
   const perf = useAsync<{ rows: ProductRow[]; unmatched: number }>(catalogId ? `prodperf-${account.id}-${catalogId}-${range.since}-${range.until}` : null, () => apiGet('product-performance', { account: account.id, catalog: catalogId, since: range.since, until: range.until }));
 
@@ -59,7 +63,7 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
   const create = async () => {
     setSaving(true); setError('');
     try {
-      const r = await apiPost<{ id: string; name: string; count: number }>('create-product-set', { catalog: catalogId, name: shownName, retailerIds: [...picked.keys()] });
+      const r = await apiPost<{ id: string; name: string; count: number }>('create-product-set', { catalog: targetCatalog || catalogId, name: shownName, retailerIds: [...picked.keys()] });
       setMade(r);
       track('product_set_created', { count: r.count, preset: preset || 'manual' });
     } catch (e) {
@@ -67,7 +71,7 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
     } finally { setSaving(false); }
   };
 
-  if (catalogs.loading) return <div className="card"><Loading /></div>;
+  if (catalogs.loading) return <div className="card"><Loader timer label="Looking up this account's catalogs… this can take 10–15 seconds the first time." /></div>;
   if (catalogs.error) return <div className="notice bad">{catalogs.error}</div>;
   if (!catalogs.data?.length) return <div className="notice warn">No catalogs found for this ad account. Create one in Commerce Manager, or connect your store through the Facebook &amp; Instagram app.</div>;
 
@@ -75,21 +79,7 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
 
   return (
     <>
-      <div className="cat-sets-head">
-        <div style={{ width: 'min(460px, 100%)' }}>
-          <span className="label">Catalog</span>
-          <SearchSelect
-            value={catalogId}
-            onChange={setCatalogId}
-            ariaLabel="Catalog"
-            noun="catalogs"
-            placeholder="Select a catalog..."
-            searchPlaceholder="Search catalogs by name or ID"
-            options={catalogs.data.map((c) => ({ key: c.id, label: c.name, meta: [c.product_count != null ? `${c.product_count.toLocaleString('en-IN')} products` : '', c.relevance === 'USED' ? 'Used in this ad account' : ''].filter(Boolean).join(' · ') }))}
-          />
-        </div>
-      </div>
-      <p className="note">Build a product set from the products that did best, or pick products yourself. Results are for the date range above; the set is saved to the catalog and can be used in any catalog ad.</p>
+      <p className="note">Build a product set from the products that did best, or pick products yourself. Results are for the date range above; the set is saved to the catalog you choose when you create it, and can be used in any catalog ad.</p>
 
       <h3 style={{ margin: '18px 0 8px' }}>Our recommendations</h3>
       <div className="ps-presets" style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
@@ -117,6 +107,13 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
         <div className="cat-search" style={{ margin: 0, flex: 1, minWidth: 200, maxWidth: 360 }}><Search size={14} /><input className="input" placeholder="Search products…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       </div>
 
+      {picked.size > 0 ? (
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', margin: '0 0 8px' }}>
+          <b>{picked.size.toLocaleString('en-IN')}</b> {picked.size === 1 ? 'product' : 'products'} selected
+          <button type="button" className="btn-link" onClick={() => { setPicked(new Map()); setPreset(''); }}>Clear</button>
+        </div>
+      ) : null}
+
       {source === 'performance' ? (
         <div className="cat-table-wrap">
           <table className="cat-table">
@@ -125,7 +122,7 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
               {filtered.map((r) => (
                 <tr key={r.id}>
                   <td><input type="checkbox" aria-label={`Select ${r.name}`} checked={picked.has(r.retailerId)} disabled={!r.retailerId} onChange={() => toggle(r.retailerId, { name: r.name, image: r.image })} /></td>
-                  <td className="ad"><div className="ad-cell"><span className="set-product"><span className="img" style={{ backgroundImage: r.image ? `url("${r.image}")` : undefined, width: 40, height: 40, display: 'inline-block' }} /></span><div style={{ minWidth: 0 }}><div className="nm">{r.name}</div><div className="sub">{r.retailerId}{r.price ? ` · ${r.price}` : ''}{/out of stock/i.test(r.availability) ? ' · Out of stock' : ''}</div></div></div></td>
+                  <td className="ad"><div className="ad-cell"><Thumb src={r.image} /><div style={{ minWidth: 0 }}><div className="nm">{r.name}</div><div className="sub">{r.retailerId}{r.price ? ` · ${r.price}` : ''}{/out of stock/i.test(r.availability) ? ' · Out of stock' : ''}</div></div></div></td>
                   <td className="num">{money(r.spend)}</td>
                   <td className="num">{r.purchases.toLocaleString('en-IN')}</td>
                   <td className="num">{r.roas.toFixed(2)}</td>
@@ -142,29 +139,58 @@ export default function ProductSetBuilder({ account, range, money, onCreateAd }:
         <CatalogBrowser catalogId={catalogId} q={q} picked={picked} onToggle={toggle} />
       )}
 
-      <div className="card" style={{ marginTop: 16, position: 'sticky', bottom: 8, display: 'grid', gap: 10 }}>
-        {made ? (
-          <>
-            <div className="notice good"><b>{made.name}</b> was created with {made.count.toLocaleString('en-IN')} products (ID {made.id}). It is ready to use in a catalog ad.</div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn-primary" onClick={() => onCreateAd(catalogId, made.id)}>Create a catalog ad with this set</button>
-              <button type="button" className="btn-link" onClick={() => { setMade(null); setPicked(new Map()); setPreset(''); setNameTouched(false); setName(''); }}>Make another</button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div><b>{picked.size.toLocaleString('en-IN')}</b> {picked.size === 1 ? 'product' : 'products'} selected{picked.size ? <button type="button" className="btn-link" style={{ marginLeft: 10 }} onClick={() => { setPicked(new Map()); setPreset(''); }}>Clear</button> : null}</div>
-            <div>
-              <span className="label">Product set name</span>
-              <input className="input" value={shownName} maxLength={100} placeholder="e.g. Best sellers · December" onChange={(e) => { setName(e.target.value); setNameTouched(true); }} />
-            </div>
-            {error ? <div className="notice bad">{error}</div> : null}
-            <div><button type="button" className="btn-primary" disabled={saving || !picked.size || !shownName.trim() || !catalogId} onClick={create}>{saving ? 'Creating…' : 'Create product set'}</button></div>
-          </>
-        )}
-      </div>
+      {picked.size > 0 && !modal ? (
+        <button type="button" className="btn-primary" onClick={() => { setMade(null); setError(''); setModal(true); }} style={{ position: 'fixed', left: '50%', transform: 'translateX(-50%)', bottom: 28, zIndex: 40, borderRadius: 999, padding: '14px 22px', boxShadow: '0 8px 24px rgba(0,0,0,.28)', fontWeight: 700 }}>
+          Create product set · {picked.size.toLocaleString('en-IN')}
+        </button>
+      ) : null}
+
+      {modal ? (
+        <div className="overlay" onClick={saving ? undefined : () => setModal(false)}>
+          <div className="modal bp-modal" role="dialog" aria-label="Create product set" onClick={(e) => e.stopPropagation()}>
+            <div className="bulk-modal-head"><h3 style={{ margin: 0 }}>Create product set</h3></div>
+            {made ? (
+              <>
+                <div className="notice good"><b>{made.name}</b> was created with {made.count.toLocaleString('en-IN')} products (ID {made.id}). It is ready to use in a catalog ad.</div>
+                <div className="modal-actions">
+                  <button type="button" className="btn-link" onClick={() => { setModal(false); setMade(null); setPicked(new Map()); setPreset(''); setNameTouched(false); setName(''); }}>Done</button>
+                  <button type="button" className="btn-primary" onClick={() => onCreateAd(targetCatalog || catalogId, made.id)}>Create a catalog ad with this set</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="hint" style={{ margin: '0 0 10px' }}>{picked.size.toLocaleString('en-IN')} {picked.size === 1 ? 'product' : 'products'} selected</div>
+                <span className="label">Catalog</span>
+                <SearchSelect
+                  value={targetCatalog || catalogId}
+                  onChange={setTargetCatalog}
+                  ariaLabel="Catalog"
+                  noun="catalogs"
+                  placeholder="Select a catalog..."
+                  searchPlaceholder="Search catalogs by name or ID"
+                  options={catalogs.data.map((c) => ({ key: c.id, label: c.name, meta: [c.product_count != null ? `${c.product_count.toLocaleString('en-IN')} products` : '', c.relevance === 'USED' ? 'Used in this ad account' : ''].filter(Boolean).join(' · ') }))}
+                />
+                {targetCatalog && targetCatalog !== catalogId ? <div className="hint" style={{ marginTop: 6 }}>These products were picked from {catalogs.data.find((c) => c.id === catalogId)?.name || 'another catalog'}; only the ones that also exist in this catalog end up in the set.</div> : null}
+                <div style={{ marginTop: 12 }}>
+                  <span className="label">Product set name</span>
+                  <input className="input" value={shownName} maxLength={100} placeholder="e.g. Best sellers · December" onChange={(e) => { setName(e.target.value); setNameTouched(true); }} />
+                </div>
+                {error ? <div className="notice bad" style={{ marginTop: 10 }}>{error}</div> : null}
+                <div className="modal-actions">
+                  <button type="button" className="btn-link" disabled={saving} onClick={() => setModal(false)}>Cancel</button>
+                  <button type="button" className="btn-primary" disabled={saving || !picked.size || !shownName.trim() || !(targetCatalog || catalogId)} onClick={create}>{saving ? 'Creating…' : 'Create product set'}</button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
     </>
   );
+}
+
+function Thumb({ src }: { src?: string }) {
+  return <span style={{ width: 36, height: 36, flexShrink: 0, borderRadius: 6, border: '1px solid var(--la-card-line)', background: '#fff center / contain no-repeat', backgroundImage: src ? `url("${src}")` : undefined }} />;
 }
 
 /** The whole catalog, 50 products at a time, searched by name (the catalog may hold a million products). */
@@ -194,7 +220,7 @@ function CatalogBrowser({ catalogId, q, picked, onToggle }: { catalogId: string;
           {list.map((p) => (
             <tr key={p.id}>
               <td><input type="checkbox" aria-label={`Select ${p.name}`} checked={picked.has(p.retailerId)} disabled={!p.retailerId} onChange={() => onToggle(p.retailerId, { name: p.name, image: p.image })} /></td>
-              <td className="ad"><div className="ad-cell"><span className="set-product"><span className="img" style={{ backgroundImage: p.image ? `url("${p.image}")` : undefined, width: 40, height: 40, display: 'inline-block' }} /></span><div style={{ minWidth: 0 }}><div className="nm">{p.name}</div><div className="sub">{p.retailerId}</div></div></div></td>
+              <td className="ad"><div className="ad-cell"><Thumb src={p.image} /><div style={{ minWidth: 0 }}><div className="nm">{p.name}</div><div className="sub">{p.retailerId}</div></div></div></td>
               <td className="num">{p.price || '–'}</td>
               <td>{p.availability || '–'}</td>
             </tr>
