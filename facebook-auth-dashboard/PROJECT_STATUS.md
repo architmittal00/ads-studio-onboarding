@@ -85,6 +85,9 @@ No open PRs. Everything described below is merged and live.
 
 ## 5. Most recent work
 
+### Slow answers: verifier false positives (2026-12-15)
+Timings of why / fatigue / rules / funnel (one run each, orchestrator, fast model): 56 s / 60 s / 52 s / 24 s; every one was retried by the verifier (a second agent pass, +20-25 s) and several "wrong" findings were false: it read `_a` (recent) / `_b` (before) pairs backwards ("went 2.74 -> 2.50" flagged as reversed). The judge prompt now states how period pairs read. Next: re-measure; if retries stay frequent, repair from the existing evidence instead of a full second pass.
+
 ### Failed turns and overlap chart labels (2026-12-15)
 A question whose answer failed / was stopped / killed left its user message in the history, so the next question was read as a continuation and got the failed one's answer: `dropUnansweredQuestions` (lib/chat/turns.js) now removes user messages that no answer follows when the history is loaded (chatDb.recentTurns). The overlap chart's labels cut two long campaign names at 90 characters, so rows looked identical: `distinctLabels` (tools.js) drops the words all names share and cuts each name to 36 characters.
 

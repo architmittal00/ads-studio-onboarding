@@ -675,6 +675,12 @@ export async function runLaunchTests() {
       ok("a launch with no ads asked for is proposed", /Reply \*\*yes\*\*/.test(t.text), t.text);
     } finally { teardown(); }
   }
+  // the verifier reads _a / _b period pairs the way the tools write them (a = recent, b = before), so a correct "2.74 -> 2.50" is not flagged as reversed
+  {
+    let sys = "";
+    await judgeAnswer({ question: "why did roas drop", answer: "ROAS went 2.74 -> 2.50", evidence: "roas_a 2.50 roas_b 2.74", complete: async (m) => { sys = m[0].content; return { choices: [{ message: { content: "{\"pass\":true,\"problems\":[]}" } }] }; } });
+    ok("the verifier is told how to read _a / _b period pairs", /_b is the comparison period BEFORE/.test(sys) && /before -> now/.test(sys), sys.slice(-300));
+  }
   // no cancels
   {
     const { writes, account } = setup([say("x")]);
