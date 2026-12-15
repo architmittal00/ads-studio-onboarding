@@ -19,7 +19,15 @@ const COUNTS = [10, 20, 30, 50];
 
 /** Create Product Set: pick products (by a recommendation, from how they performed, or from the whole catalog) and save them as a product set to use in catalog ads. */
 export default function ProductSetBuilder({ account, range, money, onCreateAd }: { account: AdAccount; range: Range; money: (n: number) => string; onCreateAd: (catalogId: string, productSetId: string) => void }) {
-  const catalogs = useAsync<Catalog[]>(`catalogs-${account.id}`, () => apiGet('catalogs', { account: account.id }));
+  // The catalog the account's ads use is found in about a second and is enough to start; the full list of the business's catalogs (a dozen seconds when it has hundreds) only feeds the pop-up's dropdown and loads in the background.
+  const used = useAsync<Catalog | null>(`usedcat-${account.id}`, () => apiGet('used-catalog', { account: account.id }));
+  const full = useAsync<Catalog[]>(`catalogs-${account.id}`, () => apiGet('catalogs', { account: account.id }));
+  const catalogs = {
+    data: full.data || (used.data ? [{ ...used.data, relevance: 'USED' }] : undefined),
+    // wait for the full list only when no catalog is known to be in use
+    loading: !full.data && (used.loading || (!used.data && full.loading)),
+    error: !full.data && !used.data ? full.error : '',
+  };
   const [catalogId, setCatalogId] = useState('');
   const [source, setSource] = useState<Source>('performance');
   const [picked, setPicked] = useState<Map<string, Picked>>(new Map());

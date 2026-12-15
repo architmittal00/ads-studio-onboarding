@@ -36,9 +36,15 @@ export function useProductCatalog({ enabled, accountId, since, until }) {
     const known = catalogMemo.get(accountId);
     if (known) { setCatalogs({ loading: false, list: known, error: "" }); if (known.length) setCatalogId(known[0].id); return; }
     setCatalogs({ loading: true, list: [], error: "" });
+    // The catalog the account's ads use is found in about a second and is enough to start (images, which rows are products). The business's full
+    // catalog list can take a dozen seconds (hundreds of catalogs): it loads behind and only fills the pop-up's dropdown.
+    let usedId = "";
+    launchAd("used-catalog", { params: { account: accountId } })
+      .then((c) => { if (live && c?.id) { usedId = c.id; setCatalogs({ loading: false, list: [{ ...c, relevance: "USED" }], error: "" }); setCatalogId(c.id); } })
+      .catch(() => {});
     launchAd("catalogs", { params: { account: accountId } })
-      .then((list) => { catalogMemo.set(accountId, list || []); if (live) { setCatalogs({ loading: false, list: list || [], error: "" }); if (list?.length) setCatalogId(list[0].id); } })
-      .catch((e) => live && setCatalogs({ loading: false, list: [], error: e.message }));
+      .then((list) => { catalogMemo.set(accountId, list || []); if (live) { setCatalogs({ loading: false, list: list || [], error: "" }); if (!usedId && list?.length) setCatalogId(list[0].id); } })
+      .catch((e) => live && setCatalogs((p) => (p.list.length ? p : { loading: false, list: [], error: e.message })));
     return () => { live = false; };
   }, [on, accountId]);
 
