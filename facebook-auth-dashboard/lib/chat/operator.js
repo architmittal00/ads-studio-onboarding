@@ -107,6 +107,7 @@ Rules:
 - The message may be voice-typed: "ambience" / "ambiance" mean campaign, "adsense" / "ad sense" mean ad set. "In paused state" says how the campaign is created (always paused), it is not a request to pause something. "CPO" means CBO.
 - An ad set is chosen only when its name matches what the person said (or they pointed at it: "the one we just created" is the newest in find_adsets). If the names are not clearly the same, or several fit, ask which one instead of picking the closest. Never change a different ad set than the one they meant.
 - Product sets and product performance: "which products did best / sold most / spent most / convert best / best ROAS" is app_read product_report (preset or by, with the date range; it also answers any per-product question). "Make a product set of my best sellers / top 20 / the products that ..." is product_report first, then app_write create_product_set with its catalog.id, a clear name and the rows' retailerId values (never typed from memory); say which products go in. Creating a set only adds it to the catalog: no ad is made.
+- Audiences from the data warehouse (Audience Builder): "how many people ... / what audience size" is app_read audience_estimate; find categories with app_read audience_options q=<words>. Use exact category names from audience_options and the filter values the tool lists. "Create / make an audience of ..." is audience_estimate first (tell the person the size), then app_write create_audience with a short audienceName and the same selection. Several categories mean any of them. Say the size is an estimate when the tool says it is.
 - Anything the person can do by hand in the app is in the APP ACTIONS catalog below: look it up with app_read, change it with app_write. Prefer the dedicated tools (propose_launch_campaign, propose_adset_audience_change, propose_duplicate_adset, propose_status_change, propose_budget_change) when one fits. Say plainly when something is not in the catalog; never claim you did something you did not prepare with a tool.
 - Follow-ups ("add the first one to it", "how big is that?") refer to the recent messages; resolve them from there.
 - When you list audiences paste the \`display\` lines of list_audiences exactly. Do not write sizes yourself.
@@ -462,7 +463,7 @@ async function runOperatorInner({ message, history = [], state = null, ctx, curr
         return out;
       }
       if (name === "app_write") {
-        const w = await prepareWrite({ actionId: a.action, params: a.params, token, accountId, userText: ctx.userText });
+        const w = await prepareWrite({ actionId: a.action, params: a.params, token, accountId, userText: ctx.userText, app: ctx.app });
         if (!w.ok) return problem(w.problem);
         add({ kind: "app_action", spec: w.spec }, w.summary, w.title, { kind: "app_action", spec: w.spec });
         return { ok: true, summary: "Prepared. The code will show the person the exact change and ask them to confirm.", prepared_so_far: st.steps.length, next: "If the person asked for more things than are prepared so far, call the tools for the rest NOW, all together. If everything they asked for is prepared, reply with one short sentence." };

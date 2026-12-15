@@ -36,6 +36,8 @@ export const APP_ACTIONS = [
   A("rules_check", "read", "GET", "/api/fb/rules/check", "Check an ad account against the account health rules.", "accountId"),
   A("custom_rules", "read", "GET", "/api/fb/custom-rules", "The person's saved custom alert rules.", ""),
   A("product_report", "read", "GET", "/api/launch-ad/meta/product-report", "Catalog products ranked for a date range: the products that sold most (best_sellers), got the most spend (most_spent), convert best (highest_converting) or return most (best_roas), or any metric. Rows carry retailerId, name, spend, purchases, revenue, roas, ctr_pct, conv_rate_pct. Reads the catalog the account's ads use. The same rules as the Create Product Set tab.", "since, until (YYYY-MM-DD), preset? (best_sellers|most_spent|highest_converting|best_roas), by? (spend|purchases|revenue|roas|ctr|cvr|clicks|impressions), limit? (1-50, default 20), catalog?", { account: "account" }),
+  A("audience_options", "read", "GET", "/api/audience/options", "The Audience Builder's filters and categories: gender, high value shopper, prepaid affinity, frequent shopper, RTO risk, and the category tree (level 1, 2, 3) with how many people are in each. q narrows the categories by words in their name (use it to find the categories for what the person describes, e.g. q=healthy food).", "q?"),
+  A("audience_estimate", "read", "GET", "/api/audience/estimate", "How many people an audience would have, from the Audience Builder's data: exact for filters only or one category, an estimate with a range for several categories. Also returns the condition it would be created with.", "selection (JSON object: gender? [\"1\" male, \"2\" female, \"0\" undefined], high_value_shopper? / prepaid_affinity? / frequent_shoppers? [\"1\" yes, \"0\" no], rto_risk? [\"low\",\"med\",\"high\"], categories? [{lvl: l1|l2|l3, cat: exact name from audience_options}]; several values of one filter mean any of them; filters together mean all of them)"),
   A("partnership_mine", "read", "GET", "/api/fb/partnership/mine", "The account's partnership ads.", "accountId, igUserId?, since?, until?"),
   A("partnership_overview", "read", "GET", "/api/fb/partnership/overview", "Partnership ads against normal ads: spend, ROAS and more.", "accountId, since, until (YYYY-MM-DD)"),
   A("partnership_permissions", "read", "GET", "/api/fb/partnership/permissions", "Partnership permission requests and their state.", "igUserId"),
@@ -52,6 +54,7 @@ export const APP_ACTIONS = [
   A("copy_adset", "write", "POST", "/api/fb/copy-ads/copy-adset", "Copy ad sets (with their ads) into another ad account or campaign.", "sourceAccountId, destAccountId, adsets [from the copy_* reads], destinationMode, destCampaignId?, campaignFields?, campaignBudget?", { force: { finalStatus: "PAUSED" } }),
   A("copy_campaign", "write", "POST", "/api/fb/copy-ads/copy-campaign", "Copy a campaign (ad sets and ads) into another ad account.", "sourceAccountId, destAccountId, sourceCampaignId, campaignFields?, campaignBudget?, adsets [from the copy_* reads]", { force: { finalStatus: "PAUSED" } }),
   A("create_product_set", "write", "POST", "/api/launch-ad/meta/create-product-set", "Create a product set (a named group of catalog products to use in catalog ads) from chosen products. Take the catalog id and the retailerIds from product_report (for 'make a product set of my best sellers': product_report with preset, then this with its catalog.id and the rows' retailerId). It only creates the set in the catalog; no ad is made.", "catalog, name, retailerIds (array of retailerId from product_report, up to 5000)"),
+  A("create_audience", "write", "POST", "/api/audience/create", "Create an audience in this ad account from the Audience Builder (customers from the data warehouse sent to Meta through the audience pipeline; it is built in the background and takes a few minutes). Use audience_estimate first so the person sees the size.", "audienceName (short, e.g. 'Healthy food, high value'; the code adds the 'SR - <account> - ' prefix), selection (same as audience_estimate)", { account: "accountId", force: { confirm: true } }),
   A("custom_rule_toggle", "write", "PATCH", "/api/fb/custom-rules", "Turn one of the person's custom alert rules on or off, or rename it.", "id (from custom_rules), enabled?, name?"),
   A("custom_rule_delete", "write", "DELETE", "/api/fb/custom-rules", "Delete one of the person's custom alert rules.", "id (from custom_rules)"),
   A("partnership_request_permission", "write", "POST", "/api/fb/partnership/request-permission", "Ask a creator for permission to run their Instagram content as a partnership ad.", "igUserId, creatorIgId | creatorUsername"),
@@ -140,7 +143,7 @@ export function describeRequest(action, request, names) {
 }
 
 /** Prepares (never runs) a write. -> { ok:false, problem } | { ok:true, spec:{action, params}, summary } */
-export async function prepareWrite({ actionId, params, token, accountId, userText }) {
+export async function prepareWrite({ actionId, params, token, accountId, userText, app }) {
   const action = appAction(actionId);
   if (!actionId) return { ok: false, problem: "A change needs an action name from the list; none was given." };
   if (!action || action.kind !== "write") return { ok: false, problem: `"${actionId}" is not a change I can make. Check the list.` };
@@ -154,6 +157,15 @@ export async function prepareWrite({ actionId, params, token, accountId, userTex
   if (action.id === "entity_action_batch" && String(request.action || "").toLowerCase() !== "pause") return { ok: false, problem: "In bulk I can only pause. To turn items on, ask for one item at a time so I can show exactly what will change." };
   const c = await checkIds(action, request, { token, accountId });
   if (c.error) return { ok: false, problem: c.error };
+  if (action.id === "create_audience") {
+    // the app's own route says exactly what would be sent (and refuses a bad selection or an empty audience): shown to the person before they say yes
+    const r = await callApp(app, action, { ...request, confirm: false });
+    if (!r.ok) return { ok: false, problem: String(r.data?.error || `The audience could not be prepared (error ${r.status}).`).slice(0, 300) };
+    const p = r.data?.preview || {};
+    const size = p.exact ? `${Number(p.estimate).toLocaleString("en-IN")} people (exact)` : `about ${Number(p.estimate).toLocaleString("en-IN")} people (likely ${Number(p.low).toLocaleString("en-IN")} to ${Number(p.high).toLocaleString("en-IN")})`;
+    const summary = `**Create audience "${p.audienceName}"**\n- Ad account: ${p.accountName} (${p.accountId})\n- Size: ${size}\n- Who: ${p.conditions}\n- Sends your customers' hashed phone numbers and emails to this ad account through the audience pipeline; it is built in the background and takes a few minutes${(p.warnings || []).map((w) => `\n- Note: ${w}`).join("")}`;
+    return { ok: true, action, spec: { action: action.id, params: request }, summary, title: "Create an audience" };
+  }
   if (action.id === "create_product_set") {
     const ids = idList(request.retailerIds);
     if (!/^\d{5,}$/.test(String(request.catalog || ""))) return { ok: false, problem: "The catalog id is missing: take it from product_report (catalog.id)." };
@@ -185,6 +197,7 @@ export async function runWrite({ spec, token, accountId, app }) {
   if (c.error) return { ok: false, text: c.error };
   const r = await callApp(app, action, request);
   if (!r.ok) return { ok: false, text: `The app did not accept it: ${String(r.data?.error || r.data?.message || `error ${r.status}`).slice(0, 300)}. Nothing was changed.` };
+  if (action.id === "create_audience" && r.data?.sent) return { ok: true, text: `Done: audience creation started in the ad account${r.data.fileId ? ` (reference ${r.data.fileId})` : ""}. It is built in the background and takes a few minutes to appear under Audiences; the Audience Builder page shows when it does.`, memo: "create_audience done at the person's confirmation", data: r.data };
   const made = r.data?.data;
   const extra = made?.id ? ` New product set id: ${made.id} (${made.count} products).` : r.data?.id ? ` New id: ${r.data.id}.` : r.data?.copied_adset_id ? ` New id: ${r.data.copied_adset_id}.` : "";
   const warn = r.data?.renameError ? ` (renaming failed: ${r.data.renameError})` : "";
