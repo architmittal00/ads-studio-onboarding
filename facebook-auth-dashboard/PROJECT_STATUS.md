@@ -2031,3 +2031,7 @@ Deploy of #883 did not start (GitHub merge hiccup), redeployed via a status-only
 
 ### Explore Product level: floating button + pop-up, sticky totals (2026-12-15)
 Selecting products now shows a floating "Create product set · N" button; it opens a pop-up with the catalog choice and the set name (success message and a link to Catalog Ads appear in the same pop-up). The catalog is no longer a footer control. Changing the catalog keeps the selection and creates only the selected products that exist in that catalog (the pop-up says how many). The table scrolls inside a 65vh box with a sticky header and a sticky totals row.
+
+### Explore Product level: the view's metrics, loader, no presets (2026-12-15)
+The Product table now shows the metrics chosen in the view (any metric in the catalog, custom ratios and custom conversions included) instead of a fixed set: new `pages/api/fb/product-insights.js` fetches Meta's product_id breakdown with the view's fields and derives each metric with the same code as the other levels (`resolveGraphFields` / `deriveRowMetrics`); the totals row is re-aggregated from the rows shown. The "Pick for me" recommendations were removed from Explore (they stay in Catalog Ads > Create Product Set). Proper loader (`Loader` with timer) while results load, inline loaders while refreshing and while the catalog is checked. The floating "Create product set" button is centred at the bottom. `product-performance` rows now carry `key` (the breakdown's id) so the catalog check can be joined to the metrics rows.
+

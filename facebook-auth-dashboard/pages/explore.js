@@ -2348,6 +2348,7 @@ export default function Explore() {
   // expanded, full-width under the collapsed-panel toolbar otherwise) — kept
   // as one value rather than duplicated JSX so there's exactly one copy of
   // this fairly large block to keep in sync.
+  const productSpec = activeView.level === "product" ? buildQuerySpecFromView(activeView, customMetrics, adAccounts) : {};
   const resultArea = activeView.level === "product" ? (
     <ProductLevelPanel
       accountId={activeView.accountIds[0] || ""}
@@ -2357,6 +2358,10 @@ export default function Explore() {
       until={range?.until || ""}
       canRun={rangeValid}
       refreshKey={productRefresh}
+      metricKeys={activeView.metricKeys}
+      customMetrics={productSpec.customMetrics}
+      customEvents={productSpec.customEvents}
+      effectiveCatalog={effectiveCatalog}
     />
   ) : (
     <>

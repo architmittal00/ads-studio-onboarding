@@ -2,6 +2,8 @@
 
 export interface ProductRow {
   id: string;
+  /** the id Meta's product breakdown used for this row (a catalog row's `id` is its item id, which can differ) */
+  key?: string;
   retailerId: string;
   name: string;
   image: string;
