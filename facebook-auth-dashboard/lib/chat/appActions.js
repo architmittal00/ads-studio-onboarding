@@ -35,6 +35,7 @@ export const APP_ACTIONS = [
   A("copy_adset_ads", "read", "GET", "/api/fb/copy-ads/adset-ads", "Ads of one ad set, ready to copy.", "adsetId"),
   A("rules_check", "read", "GET", "/api/fb/rules/check", "Check an ad account against the account health rules.", "accountId"),
   A("custom_rules", "read", "GET", "/api/fb/custom-rules", "The person's saved custom alert rules.", ""),
+  A("product_report", "read", "GET", "/api/launch-ad/meta/product-report", "Catalog products ranked for a date range: the products that sold most (best_sellers), got the most spend (most_spent), convert best (highest_converting) or return most (best_roas), or any metric. Rows carry retailerId, name, spend, purchases, revenue, roas, ctr_pct, conv_rate_pct. Reads the catalog the account's ads use. The same rules as the Create Product Set tab.", "since, until (YYYY-MM-DD), preset? (best_sellers|most_spent|highest_converting|best_roas), by? (spend|purchases|revenue|roas|ctr|cvr|clicks|impressions), limit? (1-50, default 20), catalog?", { account: "account" }),
   A("partnership_mine", "read", "GET", "/api/fb/partnership/mine", "The account's partnership ads.", "accountId, igUserId?, since?, until?"),
   A("partnership_overview", "read", "GET", "/api/fb/partnership/overview", "Partnership ads against normal ads: spend, ROAS and more.", "accountId, since, until (YYYY-MM-DD)"),
   A("partnership_permissions", "read", "GET", "/api/fb/partnership/permissions", "Partnership permission requests and their state.", "igUserId"),
@@ -50,6 +51,7 @@ export const APP_ACTIONS = [
   A("copy_ads", "write", "POST", "/api/fb/copy-ads/copy", "Copy ads (even across ad accounts) into existing ad set(s). Take items from copy_source_ads / copy_adset_ads.", "sourceAccountId, destAccountId, destAdsetId | destAdsetIds, items [from the copy_* reads]", { force: { finalStatus: "PAUSED" } }),
   A("copy_adset", "write", "POST", "/api/fb/copy-ads/copy-adset", "Copy ad sets (with their ads) into another ad account or campaign.", "sourceAccountId, destAccountId, adsets [from the copy_* reads], destinationMode, destCampaignId?, campaignFields?, campaignBudget?", { force: { finalStatus: "PAUSED" } }),
   A("copy_campaign", "write", "POST", "/api/fb/copy-ads/copy-campaign", "Copy a campaign (ad sets and ads) into another ad account.", "sourceAccountId, destAccountId, sourceCampaignId, campaignFields?, campaignBudget?, adsets [from the copy_* reads]", { force: { finalStatus: "PAUSED" } }),
+  A("create_product_set", "write", "POST", "/api/launch-ad/meta/create-product-set", "Create a product set (a named group of catalog products to use in catalog ads) from chosen products. Take the catalog id and the retailerIds from product_report (for 'make a product set of my best sellers': product_report with preset, then this with its catalog.id and the rows' retailerId). It only creates the set in the catalog; no ad is made.", "catalog, name, retailerIds (array of retailerId from product_report, up to 5000)"),
   A("custom_rule_toggle", "write", "PATCH", "/api/fb/custom-rules", "Turn one of the person's custom alert rules on or off, or rename it.", "id (from custom_rules), enabled?, name?"),
   A("custom_rule_delete", "write", "DELETE", "/api/fb/custom-rules", "Delete one of the person's custom alert rules.", "id (from custom_rules)"),
   A("partnership_request_permission", "write", "POST", "/api/fb/partnership/request-permission", "Ask a creator for permission to run their Instagram content as a partnership ad.", "igUserId, creatorIgId | creatorUsername"),
@@ -125,6 +127,10 @@ function plainEdits(e) {
   return out;
 }
 export function describeRequest(action, request, names) {
+  if (action.id === "create_product_set") {
+    const ids = idList(request.retailerIds);
+    return `**Create product set "${request.name}"**\n- Catalog: ${names[String(request.catalog)] ? `${names[String(request.catalog)]} (${request.catalog})` : request.catalog}\n- Products: ${ids.length} (${ids.slice(0, 5).join(", ")}${ids.length > 5 ? ", …" : ""})\n- Only creates the set in the catalog: no ad is made and nothing spends`;
+  }
   if (action.id === "adset_update" && request.edits) {
     const who = show(request.adsetId, names);
     return `**Change ad set "${who}"**\n${plainEdits(request.edits).map((x) => `- ${x}`).join("\n")}\n- Nothing else about it changes`;
@@ -148,6 +154,13 @@ export async function prepareWrite({ actionId, params, token, accountId, userTex
   if (action.id === "entity_action_batch" && String(request.action || "").toLowerCase() !== "pause") return { ok: false, problem: "In bulk I can only pause. To turn items on, ask for one item at a time so I can show exactly what will change." };
   const c = await checkIds(action, request, { token, accountId });
   if (c.error) return { ok: false, problem: c.error };
+  if (action.id === "create_product_set") {
+    const ids = idList(request.retailerIds);
+    if (!/^\d{5,}$/.test(String(request.catalog || ""))) return { ok: false, problem: "The catalog id is missing: take it from product_report (catalog.id)." };
+    if (!String(request.name || "").trim()) return { ok: false, problem: "Give the product set a name." };
+    if (!ids.length) return { ok: false, problem: "Choose at least one product: take the retailerIds from product_report." };
+    try { const d = await graphGet(`/${request.catalog}`, token, { fields: "name" }); c.names[String(request.catalog)] = d.name || request.catalog; } catch { return { ok: false, problem: `I could not open catalog ${request.catalog}. Use the catalog id product_report returned.` }; }
+  }
   // An ad built from an existing post (partnership ads, boosted posts), a catalog or a carousel cannot have its text changed: say so now, not after the person said yes.
   if (action.id === "ad_update" && request.copy && Object.values(request.copy).some(Boolean)) {
     try {
@@ -172,7 +185,8 @@ export async function runWrite({ spec, token, accountId, app }) {
   if (c.error) return { ok: false, text: c.error };
   const r = await callApp(app, action, request);
   if (!r.ok) return { ok: false, text: `The app did not accept it: ${String(r.data?.error || r.data?.message || `error ${r.status}`).slice(0, 300)}. Nothing was changed.` };
-  const extra = r.data?.id ? ` New id: ${r.data.id}.` : r.data?.copied_adset_id ? ` New id: ${r.data.copied_adset_id}.` : "";
+  const made = r.data?.data;
+  const extra = made?.id ? ` New product set id: ${made.id} (${made.count} products).` : r.data?.id ? ` New id: ${r.data.id}.` : r.data?.copied_adset_id ? ` New id: ${r.data.copied_adset_id}.` : "";
   const warn = r.data?.renameError ? ` (renaming failed: ${r.data.renameError})` : "";
   const adBits = action.id === "ad_update" ? [request.name ? `renamed to ${request.name}` : "", request.status ? `status ${String(request.status).toLowerCase()}` : "", request.copy ? `copy updated (${Object.entries(request.copy).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("; ")})` : "", request.creativeId ? "creative swapped" : ""].filter(Boolean) : [];
   const did = action.id === "ad_update" && adBits.length ? `changed the ad (${adBits.join("; ")})` : action.id === "adset_update" && request.edits ? `changed the ad set (${plainEdits(request.edits).join("; ")})` : action.about.split(/[.:]/)[0].toLowerCase();

@@ -4,7 +4,7 @@ import { aiStatus, generateCopy } from '@/launch-ad/lib/ai-copy';
 import { translateCopy } from '@/launch-ad/lib/ai-translate';
 import { searchDetailedTargeting } from '@/lib/metaInterestSearch';
 import { graph, graphLog, GraphError } from '@/launch-ad/lib/graph';
-import { catalogProducts, createProductSet, productPerformance } from '@/launch-ad/lib/product-sets';
+import { catalogProducts, createProductSet, productPerformance, productReport } from '@/launch-ad/lib/product-sets';
 import { buildTargeting, launch, previewCreative } from '@/launch-ad/lib/launch';
 import { PREVIEW_FORMATS, type PreviewFrame } from '@/launch-ad/lib/previews';
 import { getSession } from '@/launch-ad/lib/session';
@@ -266,6 +266,10 @@ async function handleGet(action: string, q: URLSearchParams, token: string): Pro
     case 'product-performance':
       // How each product did in the date range (Meta's product_id breakdown). Without a catalog the rows are exactly Meta's; with one they are matched to its products.
       return productPerformance(token, { account: act(q.get('account')), catalog: q.get('catalog') || undefined, all: q.get('all') === '1', since: need(q.get('since'), 'since'), until: need(q.get('until'), 'until') });
+
+    case 'product-report':
+      // Compact ranked products for the chat (a preset or a metric, with retailer ids).
+      return productReport(token, { account: act(q.get('account')), catalog: q.get('catalog') || undefined, since: need(q.get('since'), 'since'), until: need(q.get('until'), 'until'), preset: q.get('preset') || undefined, by: q.get('by') || undefined, limit: Number(q.get('limit')) || undefined });
 
     case 'catalog-products':
       // A page of the catalog's products to browse and pick from, optionally searched by name.

@@ -4,6 +4,8 @@
 >
 > Last updated: **2026-10-26**, by Claude, right after merging PR #331 — the sixth round of a brand-new **Catalog Ads** section (PR #325–#331), porting a standalone sibling app (`sr-ads-launch`) into this dashboard. **This feature's full design/reasoning is saved at `/Users/architmittal/.claude/plans/optimized-pondering-avalanche.md`** — read it before touching this feature further; it has detail (the phasing, the reuse map, several deliberate scope cuts) that doesn't all fit in this file.
 
+> **Feature checklist (every new screen feature): does Ask Sentinel (the chat) need it too?** Anything a person can read or do by hand in the app must also be reachable from the chat, in the same PR: a **read** goes into `APP_ACTIONS` in `lib/chat/appActions.js` as an `app_read` entry (one line pointing at the route, plus a compact route if the screen's one is too big for the model); a **write** goes in as an `app_write` entry (always shown and confirmed first; add a `describeRequest` text and refusals in `prepareWrite`). Then mention it in the right skill playbook (`lib/chat/skills.js`) and the operator prompt (`lib/chat/operator.js`) when the model must know *when* to use it, add a test in `lib/chat/testkit/launch.js`, and note "chat: yes / not needed because ..." in the PR description. A feature that skips this leaves the chat unable to answer or do what the screen can.
+
 ---
 
 ## 1. What this is
@@ -2043,4 +2045,7 @@ Same flow as the Explore Product level: the catalog is picked automatically (the
 
 ### Create Product Set: select all and a smoother recommendation flow (2026-12-15)
 Header checkbox in both product tables (selects / unselects every row shown; in the catalog browser, the rows loaded so far). Recommendations now read top to bottom: pick "Top 10/20/30/50", then a recommendation card (click it again to unselect); the choice shows a summary line right under the cards ("Best sellers · top 20: 20 products selected", with Create product set and Clear), so there is no need to scroll to the table to continue. Changing the number re-applies the chosen recommendation.
+
+### Ask Sentinel can rank products and create product sets (2026-12-15)
+New `app_read` action `product_report` (route `/api/launch-ad/meta/product-report`, `productReport` in launch-ad/lib/product-sets.ts): catalog products ranked for a date range by a recommendation preset (best_sellers / most_spent / highest_converting / best_roas, the same rules as the Create Product Set tab) or any metric, compact rows with retailerId; reads the catalog the account's campaigns use (`usedCatalog`, one call, no 14 s catalog walk). New `app_write` action `create_product_set` (confirmed first; shows catalog name, set name and product count; refuses a missing name / catalog / products; "no ad is made"). The operator prompt and the Setup / General playbooks tell the model when to use them. Test in lib/chat/testkit/launch.js. Also added the **feature checklist** at the top of this file: every new screen feature gets its chat counterpart in the same PR.
 
