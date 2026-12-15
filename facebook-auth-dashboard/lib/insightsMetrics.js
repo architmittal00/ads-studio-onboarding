@@ -17,13 +17,15 @@ export const LEVEL_OPTIONS = [
 // returns — included here so pages/api/fb/explore-insights.js's "only show
 // these IDs" filter can match on them at any level, the same way it already
 // could for parent names.
-export const LEVEL_ID_FIELD = { account: null, campaign: "campaign_id", adset: "adset_id", ad: "ad_id", product: null };
-const LEVEL_NAME_FIELD = { account: null, campaign: "campaign_name", adset: "adset_name", ad: "ad_name" };
+// `product_id` / `product_name` are not Meta fields: the server splits the product_id breakdown value ("<id>, <name>") into them.
+export const LEVEL_ID_FIELD = { account: null, campaign: "campaign_id", adset: "adset_id", ad: "ad_id", product: "product_id" };
+const LEVEL_NAME_FIELD = { account: null, campaign: "campaign_name", adset: "adset_name", ad: "ad_name", product: "product_name" };
 const LEVEL_EXTRA_FIELDS = {
   account: [],
   campaign: ["campaign_id", "campaign_name"],
   adset: ["adset_id", "adset_name", "campaign_id", "campaign_name"],
   ad: ["ad_id", "ad_name", "adset_id", "adset_name", "campaign_id", "campaign_name"],
+  product: [],
 };
 
 // Curated, known-good single-select breakdown combinations — not a free
