@@ -1,0 +1,57 @@
+// "Open in Google Sheets" for the report: runs in the browser, like the Launch Ad "Choose from Google Drive" button (launch-ad/lib/google-drive.ts) and with the
+// same Google keys. Google's sign-in pop-up asks the person for access to only the files this app creates for them (drive.file); the report's Excel file is
+// then uploaded to THEIR Drive and Google converts it into a Google Sheet (tabs, number formats, merged cells come along). Nothing goes through our server and
+// the token is never stored. Needs NEXT_PUBLIC_GOOGLE_CLIENT_ID (the Drive API is already on for the project because the picker uses it).
+
+const CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
+const SCOPE = "https://www.googleapis.com/auth/drive.file";
+export const sheetDriveConfigured = () => !!CLIENT_ID;
+
+let gis = null;
+/** Loads Google's sign-in script (call early, e.g. when the report appears, so the click that follows can open the pop-up at once). */
+export function loadGoogleSignIn() {
+  gis ||= new Promise((resolve, reject) => {
+    if (typeof window === "undefined") return reject(new Error("no window"));
+    if (window.google?.accounts?.oauth2) return resolve();
+    const s = document.createElement("script");
+    s.src = "https://accounts.google.com/gsi/client"; s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => { gis = null; reject(new Error("Could not load Google sign-in. Check your connection or ad blocker.")); };
+    document.head.appendChild(s);
+  });
+  return gis;
+}
+
+function accessToken() {
+  return new Promise((resolve, reject) => {
+    const client = window.google.accounts.oauth2.initTokenClient({
+      client_id: CLIENT_ID, scope: SCOPE,
+      callback: (r) => (r?.access_token ? resolve(r.access_token) : reject(new Error(r?.error === "access_denied" ? "Google Drive access was not allowed." : "Could not sign in to Google."))),
+      error_callback: (e) => reject(new Error(e?.type === "popup_closed" ? "cancelled" : "Could not sign in to Google.")),
+    });
+    client.requestAccessToken({ prompt: "" });
+  });
+}
+
+/** The multipart body Drive wants: the file's details, then the .xlsx bytes (a Blob). Exported for the tests. */
+export function driveUploadBody(metadata, bytes, boundary) {
+  return new Blob([
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n`,
+    bytes,
+    `\r\n--${boundary}--`,
+  ]);
+}
+
+/** Uploads the Excel bytes to the person's own Drive as a Google Sheet. -> { id, url } ; throws Error("cancelled") when they close the pop-up. */
+export async function createSheetInMyDrive({ name, bytes }) {
+  await loadGoogleSignIn();
+  const token = await accessToken();
+  const boundary = `sentinel${Math.random().toString(36).slice(2)}${Date.now()}`;
+  const res = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink", {
+    method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}` },
+    body: driveUploadBody({ name, mimeType: "application/vnd.google-apps.spreadsheet" }, bytes, boundary),
+  });
+  const file = await res.json().catch(() => ({}));
+  if (!res.ok || !file.id) throw new Error(res.status === 403 ? "Google Drive would not let this app create the sheet. Check that the Drive API is on for the project." : `Google Drive did not create the sheet (${String(file.error?.message || res.status).slice(0, 140)}).`);
+  return { id: file.id, url: file.webViewLink || `https://docs.google.com/spreadsheets/d/${file.id}/edit` };
+}
