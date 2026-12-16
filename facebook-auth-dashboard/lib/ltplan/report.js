@@ -1,0 +1,65 @@
+import { METRICS, METRIC_BY_KEY } from "./metrics";
+import { totalPlan } from "../mediaPlan";
+
+// The "Meta reporting for LT" report: what the saved media plan promised for a month next to what Meta delivered so far. Pure functions.
+// A plan line holds the 19 plan values (METRICS); delivered numbers come as raw totals { spend, impressions, linkClicks, lpv, atc, ic, purchases, revenue }.
+
+const div = (a, b) => (b > 0 && Number.isFinite(a) && Number.isFinite(b) ? a / b : null);
+
+/** The same 19 columns as the plan, worked out from delivered totals. */
+export function deliveredMetrics(t) {
+  if (!t) return null;
+  return {
+    cost: t.spend, impressions: t.impressions, clicks: t.linkClicks, ctr: div(t.linkClicks, t.impressions), cpc: div(t.spend, t.linkClicks),
+    cpm: div(t.spend, t.impressions) != null ? (t.spend / t.impressions) * 1000 : null,
+    lpv: t.lpv, clickToLpv: div(t.lpv, t.linkClicks), atc: t.atc, clickToAtc: div(t.atc, t.linkClicks), ic: t.ic, atcToIc: div(t.ic, t.atc),
+    icToPur: div(t.purchases, t.ic), purchases: t.purchases, revenue: t.revenue, roas: div(t.revenue, t.spend), cpp: div(t.spend, t.purchases),
+    aov: div(t.revenue, t.purchases), cvr: div(t.purchases, t.linkClicks),
+  };
+}
+
+const iso = (d) => d.toISOString().slice(0, 10);
+/** Today's date in India (where the team works), as YYYY-MM-DD. */
+export const todayIST = (now = new Date()) => iso(new Date(now.getTime() + 5.5 * 3600 * 1000));
+
+/** The days a report covers for a plan month ("2026-11"): from the 1st to today, or to the month's end once it is over; none before it starts. */
+export function reportRange(month, now = new Date()) {
+  const since = `${month}-01`;
+  const [y, m] = month.split("-").map(Number);
+  const end = iso(new Date(Date.UTC(y, m, 0)));
+  const today = todayIST(now);
+  if (today < since) return { since, until: end, through: null, state: "not_started", days: 0, monthDays: Number(end.slice(8)) };
+  const through = today < end ? today : end;
+  return { since, until: end, through, state: today <= end ? "running" : "complete", days: Number(through.slice(8)), monthDays: Number(end.slice(8)) };
+}
+
+/**
+ * The report: plan lines, the plan total, delivered (the whole account for the days covered) and the summary figures.
+ * One plan line: delivered sits beside it. Several lines: Meta cannot tell which line a campaign belongs to, so delivered is compared on the total only.
+ */
+export function buildMetaLtReport({ plan, delivered, range, accountName }) {
+  const lines = plan.lines.map((l) => ({ labels: l.labels || {}, planned: l.values }));
+  const plannedTotal = lines.length === 1 ? lines[0].planned : totalPlan(lines.map((l) => l.planned));
+  const dm = delivered ? deliveredMetrics(delivered) : null;
+  if (dm && lines.length === 1) lines[0].delivered = dm;
+  const pct = (a, b) => (a != null && b > 0 ? a / b : null);
+  return {
+    type: "meta_lt", title: "Meta reporting for LT", accountName, month: plan.month, fileName: plan.fileName || null, uploadedBy: plan.uploadedBy || null, uploadedAt: plan.uploadedAt || null,
+    range, lines, perLineDelivered: lines.length === 1,
+    total: { planned: plannedTotal, delivered: dm },
+    summary: {
+      plannedBudget: plannedTotal.cost, plannedOrders: plannedTotal.purchases, plannedCpo: plannedTotal.cpp,
+      deliveredOrders: dm?.purchases ?? null, deliveredCpo: dm?.cpp ?? null,
+      budgetConsumed: dm ? pct(dm.cost, plannedTotal.cost) : null, revenueAchieved: dm ? pct(dm.revenue, plannedTotal.revenue) : null,
+      // where the month ends if spend keeps this pace (a hint, not a promise)
+      projectedSpend: dm && range.days > 0 && range.state === "running" ? (dm.cost / range.days) * range.monthDays : null,
+    },
+  };
+}
+
+/** The report types a person can choose. One today; each says which plan it reads and builds its own report and workbook. */
+export const REPORT_TYPES = [
+  { id: "meta_lt", label: "Meta reporting for LT", platform: "meta", description: "Planned vs delivered for a month: Summary, Media Plan and Meta Report sheets." },
+];
+export const reportType = (id) => REPORT_TYPES.find((t) => t.id === id) || null;
+export { METRICS, METRIC_BY_KEY };

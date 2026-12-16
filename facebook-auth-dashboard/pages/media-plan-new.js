@@ -1,0 +1,351 @@
+import Head from "next/head";
+import { getServerSession } from "next-auth/next";
+import { useEffect, useMemo, useState } from "react";
+import { authOptions } from "./api/auth/[...nextauth]";
+import { publicSession } from "@/lib/publicSession";
+import Layout from "@/components/Layout";
+import Loader from "@/components/Loader";
+import LabeledPill from "@/components/LabeledPill";
+import AccountSelect from "@/components/AccountSelect";
+import { useAccounts } from "@/components/AccountProvider";
+import { track } from "@/lib/analytics";
+import { readSheets } from "@/lib/ltplan/xlsxReader";
+import { interpretWorkbook, reinterpretLine } from "@/lib/ltplan/interpret";
+import { METRICS, formatValue } from "@/lib/ltplan/metrics";
+import { REPORT_TYPES } from "@/lib/ltplan/report";
+import { reportWorkbookBytes, reportFileName } from "@/lib/ltplan/reportWorkbook";
+import { downloadXlsx } from "@/lib/xlsxWriter";
+import styles from "@/styles/Home.module.css";
+
+// Media Plan (new): upload a Meta media plan (Excel or CSV) for an ad account and a month, check that every number was understood (type
+// the ones that could not be read), save it, and later make the "Meta reporting for LT" report: the plan next to what Meta delivered so far.
+// Separate from the older Media Plan page (budget -> plan builder), which stays as it is for now.
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const monthLabel = (key) => { const [y, m] = key.split("-").map(Number); return `${MONTHS[m - 1]} ${y}`; };
+function monthOptions(now = new Date()) {
+  const out = [];
+  for (let i = -3; i <= 6; i++) { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + i, 1)); out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`); }
+  return out;
+}
+const monthFromName = (name) => { const i = MONTHS.findIndex((m) => String(name || "").toLowerCase().startsWith(m.toLowerCase().slice(0, 3))); return i < 0 ? null : i + 1; };
+
+async function api(path, { method = "GET", body } = {}) {
+  let res;
+  try { res = await fetch(path, { method, signal: AbortSignal.timeout(58000), ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) }); }
+  catch { throw new Error("That took too long. Try again."); }
+  const text = await res.text();
+  let json; try { json = JSON.parse(text); } catch { json = { error: `Request failed (${res.status})` }; }
+  if (!res.ok) { const e = new Error(json.error || `Request failed (${res.status})`); e.json = json; e.status = res.status; throw e; }
+  return json;
+}
+
+// what the input box shows and reads: a rate as a percent number (5.35), anything else as a plain number
+const toDisplay = (v, kind) => (v == null ? "" : String(+(kind === "rate" ? v * 100 : v).toFixed(4)));
+function fromDisplay(str, kind) {
+  const s = String(str).replace(/[₹,%\s]|rs\.?/gi, "");
+  if (s === "" || !Number.isFinite(Number(s))) return null;
+  return kind === "rate" ? Number(s) / 100 : Number(s);
+}
+
+const CHIP = {
+  read: { bg: "rgba(34,197,94,.16)", label: (f) => `Read from sheet${f.source ? ` (${f.source})` : ""}` },
+  calculated: { bg: "rgba(59,130,246,.16)", label: () => "Calculated" },
+  entered: { bg: "rgba(245,158,11,.2)", label: () => "You entered" },
+  missing: { bg: "rgba(239,68,68,.18)", label: () => "Needs your input" },
+};
+
+function ReviewLine({ line, index, entered, onEdit, many }) {
+  const labels = Object.entries(line.labels || {}).map(([k, v]) => `${k[0].toUpperCase()}${k.slice(1)}: ${v}`).join("  ·  ");
+  return (
+    <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div>
+        <strong>{many ? `Plan line ${index + 1}` : "Plan"}</strong>
+        <div className={styles.muted} style={{ fontSize: 12 }}>{labels || "No objective / targeting columns found"}{line.row ? `  ·  sheet row ${line.row}` : ""}</div>
+      </div>
+      {line.warnings.map((w) => <div key={w} className={styles.error} style={{ fontSize: 12 }}>{w}</div>)}
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+          <thead>
+            <tr style={{ textAlign: "left" }}>
+              <th style={{ padding: "6px 8px" }}>Metric</th><th style={{ padding: "6px 8px" }}>We understood</th><th style={{ padding: "6px 8px" }}>Status</th><th style={{ padding: "6px 8px" }}>How</th>
+            </tr>
+          </thead>
+          <tbody>
+            {line.fields.map((f) => {
+              const chip = CHIP[f.status];
+              return (
+                <tr key={f.key} style={{ borderTop: "1px solid var(--border)", background: f.status === "missing" ? "rgba(239,68,68,.06)" : "transparent" }}>
+                  <td style={{ padding: "6px 8px", fontWeight: 600, whiteSpace: "nowrap" }}>{f.label}{f.input ? "" : ""}</td>
+                  <td style={{ padding: "6px 8px", whiteSpace: "nowrap" }}>
+                    <input className={styles.select} style={{ width: 130, padding: "4px 8px" }} inputMode="decimal" aria-label={`${f.label} value`}
+                      value={entered[f.key] ?? toDisplay(f.value, f.kind)} placeholder={f.kind === "rate" ? "e.g. 5.35 (%)" : "type a number"}
+                      onChange={(e) => onEdit(index, f.key, e.target.value, f.kind)} />
+                    <span className={styles.muted} style={{ marginLeft: 8, fontSize: 12 }}>{f.value != null ? `= ${formatValue(f.value, f.kind)}` : ""}</span>
+                  </td>
+                  <td style={{ padding: "6px 8px" }}><span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: chip.bg, whiteSpace: "nowrap" }}>{chip.label(f)}</span></td>
+                  <td className={styles.muted} style={{ padding: "6px 8px", fontSize: 12 }}>{f.status === "calculated" ? f.how : f.status === "missing" ? "Could not be read or worked out." : f.how}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function UploadTab({ account, accountId, onSaved }) {
+  const [parsed, setParsed] = useState(null);     // interpretWorkbook output
+  const [fileName, setFileName] = useState("");
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState("");
+  const [typed, setTyped] = useState({});         // { lineIndex: { key: "display string" } }
+  const [month, setMonth] = useState(monthOptions()[3]);
+  const [ok, setOk] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [replace, setReplace] = useState(null);   // { uploadedBy, uploadedAt, fileName } | null
+  const [saved, setSaved] = useState(null);
+
+  async function onFile(file) {
+    if (!file) return;
+    setError(""); setParsed(null); setTyped({}); setOk(false); setSaved(null); setReading(true); setFileName(file.name);
+    try {
+      const out = interpretWorkbook(await readSheets(file));
+      if (out.error) setError(out.error);
+      else {
+        setParsed(out);
+        // the month the sheet names, when it names one
+        const mn = monthFromName(out.lines[0]?.labels?.month);
+        if (mn) { const opt = monthOptions().find((k) => Number(k.slice(5)) === mn); if (opt) setMonth(opt); }
+        track("lt_plan_read", { lines: out.lines.length, missing: out.lines.reduce((t, l) => t + l.missing.length, 0) });
+      }
+    } catch (e) { setError(e.message || "This file could not be read."); }
+    setReading(false);
+  }
+
+  // every line again with what the person typed over it
+  const lines = useMemo(() => (parsed ? parsed.lines.map((l, i) => {
+    const entered = {};
+    for (const [k, str] of Object.entries(typed[i] || {})) { const m = METRICS.find((x) => x.key === k); const v = fromDisplay(str, m.kind); if (v != null) entered[k] = v; }
+    return reinterpretLine(l, entered);
+  }) : []), [parsed, typed]);
+
+  const onEdit = (i, key, str) => { setOk(false); setTyped((t) => ({ ...t, [i]: { ...(t[i] || {}), [key]: str } })); };
+  const missing = lines.reduce((t, l) => t + l.fields.filter((f) => f.value == null).length, 0);
+  const monthName = parsed?.lines[0]?.labels?.month;
+  const monthMismatch = monthName && monthFromName(monthName) && monthFromName(monthName) !== Number(month.slice(5));
+  const canSave = !!parsed && !!accountId && missing === 0 && ok && !saving;
+
+  async function save(overwrite) {
+    setSaving(true); setError("");
+    try {
+      const payload = lines.map((l) => ({ labels: l.labels, values: Object.fromEntries(l.fields.map((f) => [f.key, f.value])) }));
+      const j = await api("/api/lt-plan/save", { method: "POST", body: { accountId, month, fileName, lines: payload, overwrite } });
+      setSaved({ ...j, month }); setReplace(null); track("lt_plan_saved", { replaced: !!j.replaced, lines: payload.length });
+      onSaved?.(month);
+    } catch (e) {
+      if (e.status === 409 && e.json?.exists) setReplace(e.json.exists); else setError(e.message);
+    }
+    setSaving(false);
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div>
+          <strong>1. Upload the Meta media plan</strong>
+          <div className={styles.muted} style={{ fontSize: 13, marginTop: 2 }}>An Excel file with a sheet named like “Media Plan” (the Meta plan is picked out of it; the Google plan is ignored for now), or a CSV of the Meta plan.</div>
+        </div>
+        <input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => onFile(e.target.files?.[0])} />
+        <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Month of the plan
+            <select className={styles.select} value={month} onChange={(e) => { setMonth(e.target.value); setOk(false); }}>{monthOptions().map((k) => <option key={k} value={k}>{monthLabel(k)}</option>)}</select>
+          </label>
+          <div style={{ fontSize: 13 }}>Ad account: <b>{account?.name || "select one at the top"}</b></div>
+        </div>
+        {reading && <Loader inline label="Reading the file…" />}
+        {error && <div className={styles.error}>{error}</div>}
+      </section>
+
+      {parsed && (
+        <>
+          <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <strong>2. Check that we understood it</strong>
+            <div className={styles.muted} style={{ fontSize: 13 }}>Read the “{parsed.sheetName}” sheet{parsed.title ? `, block “${parsed.title}”` : ""}. Each value below is what we took from your file. Change any that is wrong; type the ones we could not read.</div>
+            {parsed.note && <div className={styles.muted} style={{ fontSize: 12 }}>{parsed.note}</div>}
+            {parsed.unknownHeaders?.length > 0 && <div className={styles.muted} style={{ fontSize: 12 }}>Columns I did not use: {parsed.unknownHeaders.join(", ")}.</div>}
+            {monthMismatch && <div className={styles.error} style={{ fontSize: 12 }}>The sheet says “{monthName}” but you chose {monthLabel(month)}. Check the month above.</div>}
+            {missing > 0 && <div className={styles.error} style={{ fontSize: 12 }}>{missing} value{missing > 1 ? "s" : ""} could not be read or worked out. Fill the red rows.</div>}
+          </section>
+          {lines.map((l, i) => <ReviewLine key={i} line={l} index={i} entered={typed[i] || {}} onEdit={onEdit} many={lines.length > 1} />)}
+          <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <strong>3. Save</strong>
+            <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
+              <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} disabled={missing > 0} />
+              These numbers are right for {account?.name || "this account"} — {monthLabel(month)}.
+            </label>
+            <div><button type="button" className={styles.btnPrimary} disabled={!canSave} onClick={() => save(false)}>{saving ? "Saving…" : "Save the media plan"}</button></div>
+            {saved && <div style={{ fontSize: 13 }}>✓ Saved the {monthLabel(saved.month)} plan{saved.replaced ? " (it replaced the earlier one)" : ""}. You can now make a report from the Reports tab.</div>}
+          </section>
+        </>
+      )}
+
+      {replace && (
+        <div onClick={saving ? undefined : () => setReplace(null)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 900, padding: 16 }}>
+          <div role="dialog" aria-label="Replace the media plan" onClick={(e) => e.stopPropagation()} style={{ background: "var(--bg)", color: "var(--t1)", border: "1px solid var(--border)", borderRadius: 14, padding: 22, width: "min(520px, 100%)", display: "flex", flexDirection: "column", gap: 12 }}>
+            <strong style={{ fontSize: 16 }}>Replace the existing media plan?</strong>
+            <span style={{ fontSize: 13 }}>{account?.name} already has a plan for {monthLabel(month)}, uploaded by {replace.uploadedBy}{replace.uploadedAt ? ` on ${new Date(replace.uploadedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}` : ""}{replace.fileName ? ` (${replace.fileName})` : ""}.</span>
+            <span style={{ fontSize: 13 }}>Saving this one <b>overrides it</b>: reports will use the new numbers from now on. The old plan is kept in the history.</span>
+            {error && <div className={styles.error}>{error}</div>}
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button type="button" className={styles.btnSecondary} disabled={saving} onClick={() => setReplace(null)}>Cancel</button>
+              <button type="button" className={styles.btnPrimary} disabled={saving} onClick={() => save(true)}>{saving ? "Replacing…" : "Replace it"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const pctText = (v) => (v == null ? "—" : `${(v * 100).toLocaleString("en-IN", { maximumFractionDigits: 1 })}%`);
+const dayText = (iso) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }) : "");
+
+function ReportTab({ account, accountId, refreshKey }) {
+  const [months, setMonths] = useState({ loading: false, list: [], error: "" });
+  const [month, setMonth] = useState("");
+  const [type, setType] = useState(REPORT_TYPES[0].id);
+  const [rep, setRep] = useState({ loading: false, data: null, error: "" });
+
+  useEffect(() => {
+    setRep({ loading: false, data: null, error: "" });
+    if (!accountId) { setMonths({ loading: false, list: [], error: "" }); return; }
+    setMonths((m) => ({ ...m, loading: true, error: "" }));
+    api(`/api/lt-plan/months?accountId=${accountId}`).then((j) => { setMonths({ loading: false, list: j.months || [], error: "" }); setMonth((cur) => (j.months || []).some((x) => x.month === cur) ? cur : j.months?.[0]?.month || ""); })
+      .catch((e) => setMonths({ loading: false, list: [], error: e.message }));
+  }, [accountId, refreshKey]);
+
+  async function generate() {
+    setRep({ loading: true, data: null, error: "" });
+    try { const d = await api(`/api/lt-plan/report?accountId=${accountId}&month=${month}&type=${type}`); setRep({ loading: false, data: d, error: "" }); track("lt_report_made", { type }); }
+    catch (e) { setRep({ loading: false, data: null, error: e.message }); }
+  }
+  const d = rep.data;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <strong>Make a report</strong>
+        {!accountId && <span className={styles.muted} style={{ fontSize: 13 }}>Select an ad account at the top.</span>}
+        {months.loading && <Loader inline label="Looking for saved plans…" />}
+        {months.error && <div className={styles.error}>{months.error}</div>}
+        {accountId && !months.loading && !months.list.length && !months.error && <span className={styles.muted} style={{ fontSize: 13 }}>{account?.name} has no saved media plan yet. Upload one first.</span>}
+        {months.list.length > 0 && (
+          <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Type of report
+              <select className={styles.select} value={type} onChange={(e) => setType(e.target.value)}>{REPORT_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Month
+              <select className={styles.select} value={month} onChange={(e) => { setMonth(e.target.value); setRep({ loading: false, data: null, error: "" }); }}>{months.list.map((m) => <option key={m.month} value={m.month}>{monthLabel(m.month)}</option>)}</select>
+            </label>
+            <button type="button" className={styles.btnPrimary} disabled={!month || rep.loading} onClick={generate}>{rep.loading ? "Making the report…" : "Make the report"}</button>
+          </div>
+        )}
+        {rep.error && <div className={styles.error}>{rep.error}</div>}
+      </section>
+
+      {d && (
+        <>
+          <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "flex-start" }}>
+              <div>
+                <strong>{d.title} — {d.accountName}</strong>
+                <div className={styles.muted} style={{ fontSize: 12 }}>
+                  {monthLabel(d.month)} · {d.range.state === "not_started" ? "the month has not started, so there is nothing delivered yet" : `delivered ${dayText(d.range.since)} to ${dayText(d.range.through)} (${d.range.days} of ${d.range.monthDays} days${d.range.state === "complete" ? ", month over" : ""})`}
+                  {d.uploadedBy ? ` · plan saved by ${d.uploadedBy}` : ""}
+                </div>
+              </div>
+              <button type="button" className={styles.btnSecondary} onClick={() => { downloadXlsx(reportFileName(d), reportWorkbookBytes(d)); track("lt_report_downloaded", { type: d.type }); }}>Download Excel</button>
+            </div>
+            <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+              {[
+                ["Planned budget", formatValue(d.summary.plannedBudget, "money")],
+                ["Spent so far", d.total.delivered ? formatValue(d.total.delivered.cost, "money") : "—"],
+                ["% budget consumed", pctText(d.summary.budgetConsumed)],
+                ["% revenue achieved", pctText(d.summary.revenueAchieved)],
+                ["Orders: planned → delivered", `${formatValue(d.summary.plannedOrders, "count")} → ${d.summary.deliveredOrders != null ? formatValue(d.summary.deliveredOrders, "count") : "—"}`],
+                ["CPO: planned → delivered", `${formatValue(d.summary.plannedCpo, "money")} → ${d.summary.deliveredCpo != null ? formatValue(d.summary.deliveredCpo, "money") : "—"}`],
+              ].map(([k, v]) => (
+                <div key={k} style={{ border: "1px solid var(--border)", borderRadius: 12, padding: 12 }}>
+                  <div className={styles.muted} style={{ fontSize: 12 }}>{k}</div>
+                  <div style={{ fontSize: 18, fontWeight: 800 }}>{v}</div>
+                </div>
+              ))}
+            </div>
+            {d.summary.projectedSpend != null && <div className={styles.muted} style={{ fontSize: 12 }}>At this pace the month ends near {formatValue(d.summary.projectedSpend, "money")} of spend (budget {formatValue(d.summary.plannedBudget, "money")}).</div>}
+          </section>
+
+          <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <strong>Planned vs delivered{d.lines.length > 1 ? " (total of all plan lines)" : ""}</strong>
+            {d.lines.length > 1 && <span className={styles.muted} style={{ fontSize: 12 }}>This plan has {d.lines.length} lines. Meta does not say which line a campaign belongs to, so delivered is compared on the total. The Excel file lists each line’s plan.</span>}
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead><tr style={{ textAlign: "left" }}><th style={{ padding: "6px 8px" }}>Metric</th><th style={{ padding: "6px 8px", textAlign: "right" }}>Planned</th><th style={{ padding: "6px 8px", textAlign: "right" }}>Delivered</th></tr></thead>
+                <tbody>
+                  {METRICS.map((m) => (
+                    <tr key={m.key} style={{ borderTop: "1px solid var(--border)" }}>
+                      <td style={{ padding: "6px 8px", fontWeight: 600 }}>{m.key === "cost" ? "Spend" : m.label}</td>
+                      <td style={{ padding: "6px 8px", textAlign: "right" }}>{formatValue(d.total.planned[m.key], m.kind)}</td>
+                      <td style={{ padding: "6px 8px", textAlign: "right" }}>{d.total.delivered ? formatValue(d.total.delivered[m.key], m.kind) : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <span className={styles.muted} style={{ fontSize: 11 }}>Delivered is the whole ad account (all campaigns) for the days above, from Meta: link clicks, landing page views, add to cart, checkouts initiated and purchases as the account's pixel records them.</span>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function MediaPlanNewPage() {
+  const { adAccounts, accountsLoading, selectedAccountId, setSelectedAccountId } = useAccounts();
+  const [tab, setTab] = useState("upload");
+  const [refresh, setRefresh] = useState(0);
+  const account = adAccounts.find((a) => a.id === selectedAccountId);
+  return (
+    <Layout>
+      <Head><title>Media Plan (new) · Facebook Auth Dashboard</title></Head>
+      <div className={styles.page}>
+        <main className={styles.main} style={{ maxWidth: 1100, margin: "0 auto", display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 16, flexWrap: "wrap" }}>
+            <div>
+              <h1 className={styles.h1} style={{ margin: 0 }}>Media Plan</h1>
+              <p className={styles.sub} style={{ marginTop: 6 }}>Upload the agreed Meta media plan for a month, then report planned vs delivered whenever you need.</p>
+            </div>
+            <div className={styles.headerPillRow} style={{ alignItems: "flex-end" }}>
+              <LabeledPill label="Ad Account">
+                <AccountSelect accounts={adAccounts} value={selectedAccountId} onChange={setSelectedAccountId} placeholder="Select an ad account…" inputClassName={styles.headerPillSelect} inputStyle={{ width: 190 }} loading={accountsLoading} />
+              </LabeledPill>
+            </div>
+          </div>
+          <div role="tablist" style={{ display: "flex", gap: 8 }}>
+            {[["upload", "Upload a plan"], ["reports", "Reports"]].map(([k, label]) => (
+              <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={tab === k ? `${styles.tab} ${styles.tabActive}` : styles.tab} style={{ margin: 0, padding: "8px 16px", fontWeight: 700 }}>{label}</button>
+            ))}
+          </div>
+          <div hidden={tab !== "upload"}><UploadTab account={account} accountId={selectedAccountId} onSaved={() => setRefresh((n) => n + 1)} /></div>
+          {tab === "reports" && <ReportTab account={account} accountId={selectedAccountId} refreshKey={refresh} />}
+        </main>
+      </div>
+    </Layout>
+  );
+}
+
+export async function getServerSideProps(context) {
+  const session = await getServerSession(context.req, context.res, authOptions);
+  if (!session) return { redirect: { destination: "/", permanent: false } };
+  return { props: { session: publicSession(session) } };
+}

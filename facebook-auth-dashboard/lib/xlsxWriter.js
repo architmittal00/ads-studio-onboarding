@@ -106,8 +106,10 @@ function zipStored(files) {
 }
 
 // ── workbook ──
-export function buildXlsx({ sheetName = "Sheet1", widths = [], rows = [] }) {
-  // Every distinct (number format, fill, bold) combination is one cell style.
+// buildWorkbook({ sheets: [{ name, widths, rows, merges, freeze }] }) → Uint8Array: any number of sheets in one file.
+//   merges: ["B2:C2", ...]   freeze: { rows, cols } (rows above / columns left of the frozen corner; none when omitted)
+export function buildWorkbook({ sheets = [] }) {
+  // Every distinct (number format, fill, bold) combination is one cell style (shared by all sheets).
   const numFmts = []; // format codes, ids from 164
   const fills = []; // "RRGGBB"
   const styles = [{ fmt: 0, fill: 0, bold: 0 }]; // index 0 = plain
@@ -121,30 +123,37 @@ export function buildXlsx({ sheetName = "Sheet1", widths = [], rows = [] }) {
     return styleIndex.get(key);
   }
 
-  const rowXml = rows
-    .map((row, r) => {
-      const cells = row
-        .map((raw, c) => {
-          const cell = raw !== null && typeof raw === "object" ? raw : { v: raw };
-          const ref = `${columnName(c)}${r + 1}`;
-          const s = cell.fmt || cell.fill || cell.bold ? styleFor(cell) : 0;
-          const attr = s ? ` s="${s}"` : "";
-          const v = cell.v;
-          if (typeof v === "number" && Number.isFinite(v)) return `<c r="${ref}"${attr}><v>${v}</v></c>`;
-          if (v === null || v === undefined || v === "" || typeof v === "number") return s ? `<c r="${ref}"${attr}/>` : "";
-          return `<c r="${ref}"${attr} t="inlineStr"><is><t xml:space="preserve">${xmlEscape(v)}</t></is></c>`;
-        })
-        .join("");
-      return `<row r="${r + 1}">${cells}</row>`;
-    })
-    .join("");
-
-  const colsXml = widths.length
-    ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.max(6, Math.min(60, w))}" customWidth="1"/>`).join("")}</cols>`
-    : "";
-
   const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
-  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet ${NS}><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>${colsXml}<sheetData>${rowXml}</sheetData></worksheet>`;
+  const sheetXmls = sheets.map(({ widths = [], rows = [], merges = [], freeze = null }) => {
+    const rowXml = rows
+      .map((row, r) => {
+        const cells = row
+          .map((raw, c) => {
+            const cell = raw !== null && typeof raw === "object" ? raw : { v: raw };
+            const ref = `${columnName(c)}${r + 1}`;
+            const s = cell.fmt || cell.fill || cell.bold ? styleFor(cell) : 0;
+            const attr = s ? ` s="${s}"` : "";
+            const v = cell.v;
+            if (typeof v === "number" && Number.isFinite(v)) return `<c r="${ref}"${attr}><v>${v}</v></c>`;
+            if (v === null || v === undefined || v === "" || typeof v === "number") return s ? `<c r="${ref}"${attr}/>` : "";
+            return `<c r="${ref}"${attr} t="inlineStr"><is><t xml:space="preserve">${xmlEscape(v)}</t></is></c>`;
+          })
+          .join("");
+        return `<row r="${r + 1}">${cells}</row>`;
+      })
+      .join("");
+    const colsXml = widths.length
+      ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.max(6, Math.min(60, w))}" customWidth="1"/>`).join("")}</cols>`
+      : "";
+    const fr = freeze?.rows || 0;
+    const fc = freeze?.cols || 0;
+    const top = `${columnName(fc)}${fr + 1}`;
+    const pane = fr || fc
+      ? `<pane${fc ? ` xSplit="${fc}"` : ""}${fr ? ` ySplit="${fr}"` : ""} topLeftCell="${top}" activePane="${fr && fc ? "bottomRight" : fr ? "bottomLeft" : "topRight"}" state="frozen"/><selection pane="${fr && fc ? "bottomRight" : fr ? "bottomLeft" : "topRight"}"/>`
+      : "";
+    const mergeXml = merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : "";
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet ${NS}><sheetViews><sheetView workbookViewId="0">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>${colsXml}<sheetData>${rowXml}</sheetData>${mergeXml}</worksheet>`;
+  });
 
   const stylesXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet ${NS}>` +
@@ -160,17 +169,26 @@ export function buildXlsx({ sheetName = "Sheet1", widths = [], rows = [] }) {
       .join("")}</cellXfs>` +
     `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
-  const safeName = String(sheetName).replace(/[\[\]:*?/\\]/g, " ").trim().slice(0, 31) || "Sheet1";
+  const names = sheets.map((sh, i) => {
+    const n = String(sh.name || `Sheet${i + 1}`).replace(/[\[\]:*?/\\]/g, " ").trim().slice(0, 31) || `Sheet${i + 1}`;
+    return n;
+  });
   const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const sheetParts = sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("");
   const files = [
-    { name: "[Content_Types].xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
+    { name: "[Content_Types].xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheetParts}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
     { name: "_rels/.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
-    { name: "xl/workbook.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook ${NS} xmlns:r="${REL}"><sheets><sheet name="${xmlEscape(safeName)}" sheetId="1" r:id="rId1"/></sheets></workbook>` },
-    { name: "xl/_rels/workbook.xml.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${REL}/styles" Target="styles.xml"/></Relationships>` },
+    { name: "xl/workbook.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook ${NS} xmlns:r="${REL}"><sheets>${names.map((n, i) => `<sheet name="${xmlEscape(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>` },
+    { name: "xl/_rels/workbook.xml.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${REL}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="${REL}/styles" Target="styles.xml"/></Relationships>` },
     { name: "xl/styles.xml", text: stylesXml },
-    { name: "xl/worksheets/sheet1.xml", text: sheet },
+    ...sheetXmls.map((text, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, text })),
   ];
   return zipStored(files.map((f) => ({ name: f.name, data: encoder.encode(f.text) })));
+}
+
+// One sheet with a frozen bold header row (what the Custom Views export uses).
+export function buildXlsx({ sheetName = "Sheet1", widths = [], rows = [] }) {
+  return buildWorkbook({ sheets: [{ name: sheetName, widths, rows, freeze: { rows: 1 } }] });
 }
 
 // A client-side file download, like the CSV one: generated entirely from data already in the page.

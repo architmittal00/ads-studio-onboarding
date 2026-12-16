@@ -99,6 +99,9 @@
     },
     "pages/api/audience/create-many.js": {
       "maxDuration": 60
+    },
+    "pages/api/lt-plan/report.js": {
+      "maxDuration": 60
     }
   }
 }
