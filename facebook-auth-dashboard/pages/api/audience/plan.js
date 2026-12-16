@@ -5,6 +5,7 @@ import { UNDERSTAND_MODEL } from "@/lib/chat/models";
 import { readPage } from "@/lib/chat/pageReader";
 import { estimateSelection, loadManifest } from "@/lib/audience/service";
 import { planAudiences } from "@/lib/audience/planner";
+import { rememberPlan } from "@/lib/audience/store";
 
 // The Audience Builder's chat: what the person typed (and earlier turns) -> up to five suggested audiences with sizes.
 //   body: { messages: [{ role: "user" | "assistant", text }] }   ->   { reply, business, suggestions: [{ id, tier, name, why, selection, estimate, low, high, exact }], notes }
@@ -30,6 +31,7 @@ export default async function handler(req, res) {
     if (!manifest) return res.status(409).json({ error: "The audience data has not been uploaded yet." });
     const chatJson = async (msgs, o) => textOf((await chat({ messages: msgs, model: UNDERSTAND_MODEL.id, maxTokens: o?.maxTokens || 800, fast: true, timeoutMs: 40000, temperature: 0.3 }))?.choices?.[0]?.message);
     const out = await planAudiences({ messages, manifest, estimate: estimateSelection, readPage, chatJson });
+    try { await rememberPlan(who, out.suggestions); } catch { /* the page sends the selection itself; only the chat relies on this */ }
     return res.status(200).json(out);
   } catch (err) {
     return res.status(500).json({ error: String(err?.message || err).slice(0, 200) });

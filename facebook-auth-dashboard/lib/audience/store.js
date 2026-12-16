@@ -61,3 +61,19 @@ export async function logCreate({ email, accountId, audienceName, conditions, es
   await ensure(sql);
   await sql`insert into audience_log (google_email, account_id, audience_name, conditions, estimate, file_id) values (${email}, ${accountId}, ${audienceName}, ${conditions}, ${estimate ?? null}, ${fileId ?? null})`;
 }
+
+// The audiences the planner last suggested to a person, by name: so a later "create these" (in the chat, a turn later) uses the exact selection
+// that was sized, never one the model rebuilt from memory.
+const planKey = (email, name) => `plan/${String(email).toLowerCase()}/${String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80)}`;
+
+export async function rememberPlan(email, suggestions) {
+  if (!db() || !email) return;
+  await putMany((suggestions || []).map((s) => ({ key: planKey(email, s.name), body: JSON.stringify({ name: s.name, selection: s.selection, at: Date.now() }) })));
+}
+
+/** The selection last suggested to this person under that name, or null. */
+export async function recallPlan(email, name) {
+  if (!db() || !email) return null;
+  const hit = await getJson(planKey(email, name));
+  return hit?.selection || null;
+}
