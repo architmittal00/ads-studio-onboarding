@@ -11,6 +11,7 @@ import { rankOverlaps } from "../tools";
 import { runLookup, metaApiRead } from "../lookupTools";
 import { SKILL_IDS as ORCH_IDS } from "../skills";
 import { planAudiences, urlsIn, searchCategories } from "../../audience/planner";
+import { accountInAllowedBm } from "../../audience/createAudience";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName, reviewPlan, executePlan } from "../launchPlan";
 import { buildRequest, appAction, prepareWrite, runRead } from "../appActions";
@@ -755,6 +756,7 @@ export async function runLaunchTests() {
     ok("planner asks instead of guessing when it cannot tell what is sold", !none.suggestions.length && /sell/.test(none.reply));
     ok("planner finds addresses written with or without https", urlsIn("see https://a.example.com/x. and thestudiobagru.com, plus www.rival.in/p").length === 2 && urlsIn("people who buy honey").length === 0, JSON.stringify(urlsIn("see https://a.example.com/x. and thestudiobagru.com, plus www.rival.in/p")));
     ok("category search matches plurals and parents", searchCategories(manifest, ["face washes", "hair"]).map((c) => c.cat).join() .includes("face_wash") && searchCategories(manifest, ["hair"]).some((c) => c.cat === "shampoo"));
+    ok("audience upload is allowed only for ad accounts of the allowed business", accountInAllowedBm({ business: { id: "700854316695918" } }) && !accountInAllowedBm({ business: { id: "123" } }) && !accountInAllowedBm({}) && !accountInAllowedBm(null));
     const six = await prepareWrite({ actionId: "create_audiences", params: { audiences: Array.from({ length: 6 }, (_, i) => ({ audienceName: `A${i}`, selection: { categories: [] } })) }, token: "t", accountId: "act_1", userText: "", app: null });
     ok("six audiences at once are refused before anything is prepared", !six.ok && /At most 5/.test(six.problem), JSON.stringify(six));
   }
