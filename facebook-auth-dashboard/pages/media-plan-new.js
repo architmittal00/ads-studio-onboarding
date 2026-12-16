@@ -29,6 +29,7 @@ function monthOptions(now = new Date()) {
   for (let i = -3; i <= 6; i++) { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + i, 1)); out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`); }
   return out;
 }
+const previousKey = (key) => { const [y, m] = key.split("-").map(Number); const d = new Date(Date.UTC(y, m - 2, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`; };
 const monthFromName = (name) => { const i = MONTHS.findIndex((m) => String(name || "").toLowerCase().startsWith(m.toLowerCase().slice(0, 3))); return i < 0 ? null : i + 1; };
 
 async function api(path, { method = "GET", body } = {}) {
@@ -56,12 +57,12 @@ const CHIP = {
   missing: { bg: "rgba(239,68,68,.18)", label: () => "Needs your input" },
 };
 
-function ReviewLine({ line, index, entered, onEdit, many }) {
+function ReviewLine({ line, index, entered, onEdit, many, readOnly = false, title }) {
   const labels = Object.entries(line.labels || {}).map(([k, v]) => `${k[0].toUpperCase()}${k.slice(1)}: ${v}`).join("  ·  ");
   return (
     <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div>
-        <strong>{many ? `Plan line ${index + 1}` : "Plan"}</strong>
+        <strong>{title || (many ? `Plan line ${index + 1}` : "Plan")}</strong>
         <div className={styles.muted} style={{ fontSize: 12 }}>{labels || "No objective / targeting columns found"}{line.row ? `  ·  sheet row ${line.row}` : ""}</div>
       </div>
       {line.warnings.map((w) => <div key={w} className={styles.error} style={{ fontSize: 12 }}>{w}</div>)}
@@ -79,7 +80,7 @@ function ReviewLine({ line, index, entered, onEdit, many }) {
                 <tr key={f.key} style={{ borderTop: "1px solid var(--border)", background: f.status === "missing" ? "rgba(239,68,68,.06)" : "transparent" }}>
                   <td style={{ padding: "6px 8px", fontWeight: 600, whiteSpace: "nowrap" }}>{f.label}{f.input ? "" : ""}</td>
                   <td style={{ padding: "6px 8px", whiteSpace: "nowrap" }}>
-                    <input className={styles.select} style={{ width: 130, padding: "4px 8px" }} inputMode="decimal" aria-label={`${f.label} value`}
+                    <input className={styles.select} style={{ width: 130, padding: "4px 8px" }} inputMode="decimal" aria-label={`${f.label} value`} disabled={readOnly}
                       value={entered[f.key] ?? toDisplay(f.value, f.kind)} placeholder={f.kind === "rate" ? "e.g. 5.35 (%)" : "type a number"}
                       onChange={(e) => onEdit(index, f.key, e.target.value, f.kind)} />
                     <span className={styles.muted} style={{ marginLeft: 8, fontSize: 12 }}>{f.value != null ? `= ${formatValue(f.value, f.kind)}` : ""}</span>
@@ -96,17 +97,37 @@ function ReviewLine({ line, index, entered, onEdit, many }) {
   );
 }
 
+// The eight numbers a person types into a plan; everything else follows from them (lib/ltplan/interpret.js runs the sheet's formulae).
+const INPUTS = [
+  { key: "cost", label: "Planned cost", kind: "money", hint: "₹ for the month" },
+  { key: "ctr", label: "CTR", kind: "rate", hint: "% of impressions that click" },
+  { key: "cpc", label: "CPC", kind: "money", hint: "₹ per click" },
+  { key: "clickToLpv", label: "Click to LPV", kind: "rate", hint: "% of clicks that load the page" },
+  { key: "clickToAtc", label: "Click to ATC", kind: "rate", hint: "% of clicks that add to cart" },
+  { key: "atcToIc", label: "ATC to checkout", kind: "rate", hint: "% of carts that start checkout" },
+  { key: "icToPur", label: "Checkout to purchase", kind: "rate", hint: "% of checkouts that buy" },
+  { key: "aov", label: "AOV", kind: "money", hint: "₹ average order value" },
+];
+
 function UploadTab({ account, accountId, onSaved }) {
-  const [parsed, setParsed] = useState(null);     // interpretWorkbook output
+  const [mode, setMode] = useState("manual");     // "manual" (type the numbers) | "file" (upload a plan)
+  const [parsed, setParsed] = useState(null);     // interpretWorkbook output (file mode)
   const [fileName, setFileName] = useState("");
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const [typed, setTyped] = useState({});         // { lineIndex: { key: "display string" } }
+  const [targeting, setTargeting] = useState(""); // manual mode: what the plan targets (optional text)
+  const [suggest, setSuggest] = useState({ loading: false, data: null, error: "", used: false });
   const [month, setMonth] = useState(monthOptions()[3]);
   const [ok, setOk] = useState(false);
   const [saving, setSaving] = useState(false);
   const [replace, setReplace] = useState(null);   // { uploadedBy, uploadedAt, fileName } | null
   const [saved, setSaved] = useState(null);
+
+  const manualParsed = useMemo(() => ({ lines: [{ row: null, labels: { objective: "Conversion", platform: "Meta", ...(targeting.trim() ? { targeting: targeting.trim() } : {}) }, raw: {} }] }), [targeting]);
+  const eff = mode === "manual" ? manualParsed : parsed;
+
+  function switchMode(m) { setMode(m); setOk(false); setSaved(null); setError(""); setTyped({}); setSuggest({ loading: false, data: null, error: "", used: false }); }
 
   async function onFile(file) {
     if (!file) return;
@@ -125,25 +146,39 @@ function UploadTab({ account, accountId, onSaved }) {
     setReading(false);
   }
 
+  // last month's numbers for this account, filled into the boxes (still editable)
+  async function suggestFromLastMonth() {
+    setSuggest({ loading: true, data: null, error: "", used: false }); setOk(false);
+    try {
+      const d = await api(`/api/lt-plan/suggest?accountId=${accountId}&month=${month}`);
+      if (d.empty) { setSuggest({ loading: false, data: null, error: d.reason, used: false }); return; }
+      setTyped((t) => ({ ...t, 0: Object.fromEntries(INPUTS.filter((i) => d.values[i.key] != null).map((i) => [i.key, toDisplay(i.kind === "money" && i.key !== "cost" ? +d.values[i.key].toFixed(2) : d.values[i.key], i.kind)])) }));
+      setSuggest({ loading: false, data: d, error: "", used: true });
+      track("lt_plan_suggested", { partial: !!d.partial });
+    } catch (e) { setSuggest({ loading: false, data: null, error: e.message, used: false }); }
+  }
+
   // every line again with what the person typed over it
-  const lines = useMemo(() => (parsed ? parsed.lines.map((l, i) => {
+  const lines = useMemo(() => (eff ? eff.lines.map((l, i) => {
     const entered = {};
     for (const [k, str] of Object.entries(typed[i] || {})) { const m = METRICS.find((x) => x.key === k); const v = fromDisplay(str, m.kind); if (v != null) entered[k] = v; }
     return reinterpretLine(l, entered);
-  }) : []), [parsed, typed]);
+  }) : []), [eff, typed]);
 
   const onEdit = (i, key, str) => { setOk(false); setTyped((t) => ({ ...t, [i]: { ...(t[i] || {}), [key]: str } })); };
   const missing = lines.reduce((t, l) => t + l.fields.filter((f) => f.value == null).length, 0);
-  const monthName = parsed?.lines[0]?.labels?.month;
+  const monthName = mode === "file" ? parsed?.lines[0]?.labels?.month : null;
   const monthMismatch = monthName && monthFromName(monthName) && monthFromName(monthName) !== Number(month.slice(5));
-  const canSave = !!parsed && !!accountId && missing === 0 && ok && !saving;
+  const canSave = !!eff && !!accountId && missing === 0 && ok && !saving;
+  const sug = suggest.data;
 
   async function save(overwrite) {
     setSaving(true); setError("");
     try {
       const payload = lines.map((l) => ({ labels: l.labels, values: Object.fromEntries(l.fields.map((f) => [f.key, f.value])) }));
-      const j = await api("/api/lt-plan/save", { method: "POST", body: { accountId, month, fileName, lines: payload, overwrite } });
-      setSaved({ ...j, month }); setReplace(null); track("lt_plan_saved", { replaced: !!j.replaced, lines: payload.length });
+      const source = mode === "manual" ? (suggest.used ? "Typed in (suggested from last month)" : "Typed in") : fileName;
+      const j = await api("/api/lt-plan/save", { method: "POST", body: { accountId, month, fileName: source, lines: payload, overwrite } });
+      setSaved({ ...j, month }); setReplace(null); track("lt_plan_saved", { replaced: !!j.replaced, lines: payload.length, mode });
       onSaved?.(month);
     } catch (e) {
       if (e.status === 409 && e.json?.exists) setReplace(e.json.exists); else setError(e.message);
@@ -154,32 +189,67 @@ function UploadTab({ account, accountId, onSaved }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <div>
-          <strong>1. Upload the Meta media plan</strong>
-          <div className={styles.muted} style={{ fontSize: 13, marginTop: 2 }}>An Excel file with a sheet named like “Media Plan” (the Meta plan is picked out of it; the Google plan is ignored for now), or a CSV of the Meta plan.</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <strong style={{ marginRight: 6 }}>1. How do you want to give the plan?</strong>
+          {[["manual", "Type the numbers"], ["file", "Upload a file"]].map(([k, label]) => (
+            <button key={k} type="button" onClick={() => switchMode(k)} className={mode === k ? `${styles.tab} ${styles.tabActive}` : styles.tab} style={{ margin: 0 }}>{label}</button>
+          ))}
         </div>
-        <input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => onFile(e.target.files?.[0])} />
-        <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Month of the plan
-            <select className={styles.select} value={month} onChange={(e) => { setMonth(e.target.value); setOk(false); }}>{monthOptions().map((k) => <option key={k} value={k}>{monthLabel(k)}</option>)}</select>
+            <select className={styles.select} value={month} onChange={(e) => { setMonth(e.target.value); setOk(false); setSuggest((x) => ({ ...x, data: null, error: "" })); }}>{monthOptions().map((k) => <option key={k} value={k}>{monthLabel(k)}</option>)}</select>
           </label>
-          <div style={{ fontSize: 13 }}>Ad account: <b>{account?.name || "select one at the top"}</b></div>
+          <div style={{ fontSize: 13, paddingBottom: 6 }}>Ad account: <b>{account?.name || "select one at the top"}</b></div>
         </div>
-        {reading && <Loader inline label="Reading the file…" />}
+
+        {mode === "file" && (
+          <>
+            <div className={styles.muted} style={{ fontSize: 13 }}>An Excel file with a sheet named like “Media Plan” (the Meta plan is picked out of it; the Google plan is ignored for now), or a CSV of the Meta plan.</div>
+            <input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => onFile(e.target.files?.[0])} />
+            {reading && <Loader inline label="Reading the file…" />}
+          </>
+        )}
+
+        {mode === "manual" && (
+          <>
+            <div className={styles.muted} style={{ fontSize: 13 }}>Type these eight numbers and the rest of the plan (impressions, clicks, LP views, add to carts, checkouts, purchases, revenue, ROAS, CPP, CVR) is worked out for you. Or fill them from last month.</div>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+              <button type="button" className={styles.btnSecondary} disabled={!accountId || suggest.loading} onClick={suggestFromLastMonth}>{suggest.loading ? "Looking at last month…" : `Fill from last month (${monthLabel(suggest.data?.basisMonth || previousKey(month))})`}</button>
+              {sug && <span className={styles.muted} style={{ fontSize: 12 }}>From {monthLabel(sug.basisMonth)}{sug.partial ? ` up to ${sug.through}` : ""}: spent {formatValue(sug.facts.spend, "money")}, {formatValue(sug.facts.purchases, "count")} purchases, ROAS {sug.facts.roas != null ? sug.facts.roas.toFixed(2) : "—"}. Change anything you like.</span>}
+            </div>
+            {suggest.error && <div className={styles.muted} style={{ fontSize: 12 }}>{suggest.error}</div>}
+            {sug?.partial && <div className={styles.muted} style={{ fontSize: 12 }}>That month is still running, so checkout to purchase may read low (purchases keep arriving for days).</div>}
+            <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))" }}>
+              {INPUTS.map((i) => (
+                <label key={i.key} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>{i.label}
+                  <input className={styles.select} inputMode="decimal" value={typed[0]?.[i.key] ?? ""} placeholder={i.kind === "rate" ? "e.g. 5.35" : "type a number"} onChange={(e) => onEdit(0, i.key, e.target.value)} />
+                  <span className={styles.muted} style={{ fontSize: 11, fontWeight: 400 }}>{i.hint}</span>
+                </label>
+              ))}
+            </div>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Targeting (optional, for the report)
+              <input className={styles.select} value={targeting} maxLength={200} onChange={(e) => setTargeting(e.target.value)} placeholder="e.g. Advantage+, Lookalike, Detailed Interest-Based" />
+            </label>
+          </>
+        )}
         {error && <div className={styles.error}>{error}</div>}
       </section>
 
-      {parsed && (
+      {eff && (mode === "manual" ? INPUTS.some((i) => typed[0]?.[i.key]) : true) && (
         <>
           <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <strong>2. Check that we understood it</strong>
-            <div className={styles.muted} style={{ fontSize: 13 }}>Read the “{parsed.sheetName}” sheet{parsed.title ? `, block “${parsed.title}”` : ""}. Each value below is what we took from your file. Change any that is wrong; type the ones we could not read.</div>
-            {parsed.note && <div className={styles.muted} style={{ fontSize: 12 }}>{parsed.note}</div>}
-            {parsed.unknownHeaders?.length > 0 && <div className={styles.muted} style={{ fontSize: 12 }}>Columns I did not use: {parsed.unknownHeaders.join(", ")}.</div>}
+            <strong>2. {mode === "manual" ? "Check what the numbers add up to" : "Check that we understood it"}</strong>
+            {mode === "file" ? (
+              <>
+                <div className={styles.muted} style={{ fontSize: 13 }}>Read the “{parsed.sheetName}” sheet{parsed.title ? `, block “${parsed.title}”` : ""}. Each value below is what we took from your file. Change any that is wrong; type the ones we could not read.</div>
+                {parsed.note && <div className={styles.muted} style={{ fontSize: 12 }}>{parsed.note}</div>}
+                {parsed.unknownHeaders?.length > 0 && <div className={styles.muted} style={{ fontSize: 12 }}>Columns I did not use: {parsed.unknownHeaders.join(", ")}.</div>}
+              </>
+            ) : <div className={styles.muted} style={{ fontSize: 13 }}>Worked out from your eight numbers with the media plan formulae. Change a number above and this follows.</div>}
             {monthMismatch && <div className={styles.error} style={{ fontSize: 12 }}>The sheet says “{monthName}” but you chose {monthLabel(month)}. Check the month above.</div>}
-            {missing > 0 && <div className={styles.error} style={{ fontSize: 12 }}>{missing} value{missing > 1 ? "s" : ""} could not be read or worked out. Fill the red rows.</div>}
+            {missing > 0 && <div className={styles.error} style={{ fontSize: 12 }}>{mode === "manual" ? `Fill the remaining numbers above (${missing} value${missing > 1 ? "s" : ""} still cannot be worked out).` : `${missing} value${missing > 1 ? "s" : ""} could not be read or worked out. Fill the red rows.`}</div>}
           </section>
-          {lines.map((l, i) => <ReviewLine key={i} line={l} index={i} entered={typed[i] || {}} onEdit={onEdit} many={lines.length > 1} />)}
+          {lines.map((l, i) => <ReviewLine key={i} line={l} index={i} entered={typed[i] || {}} onEdit={onEdit} many={lines.length > 1} readOnly={mode === "manual"} title={mode === "manual" ? "The plan" : undefined} />)}
           <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <strong>3. Save</strong>
             <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
@@ -435,7 +505,7 @@ export default function MediaPlanNewPage() {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 16, flexWrap: "wrap" }}>
             <div>
               <h1 className={styles.h1} style={{ margin: 0 }}>Media Plan</h1>
-              <p className={styles.sub} style={{ marginTop: 6 }}>Upload the agreed Meta media plan for a month, then report planned vs delivered whenever you need.</p>
+              <p className={styles.sub} style={{ marginTop: 6 }}>Create the Meta media plan for a month (type eight numbers, or upload a file), then report planned vs delivered whenever you need.</p>
             </div>
             <div className={styles.headerPillRow} style={{ alignItems: "flex-end" }}>
               <LabeledPill label="Ad Account">
@@ -444,7 +514,7 @@ export default function MediaPlanNewPage() {
             </div>
           </div>
           <div role="tablist" style={{ display: "flex", gap: 8 }}>
-            {[["upload", "Upload a plan"], ["reports", "Reports"]].map(([k, label]) => (
+            {[["upload", "Create a plan"], ["reports", "Reports"]].map(([k, label]) => (
               <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={tab === k ? `${styles.tab} ${styles.tabActive}` : styles.tab} style={{ margin: 0, padding: "8px 16px", fontWeight: 700 }}>{label}</button>
             ))}
           </div>

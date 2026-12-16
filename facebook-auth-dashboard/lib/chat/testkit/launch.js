@@ -20,6 +20,7 @@ import { buildMetaLtReport, reportRange, deliveredMetrics } from "../../ltplan/r
 import { reportSheets } from "../../ltplan/reportWorkbook";
 import { reportEmail, EMAIL_RE, sendMail, mailConfigured } from "../../ltplan/mail";
 import { driveUploadBody, sheetDriveConfigured } from "../../ltplan/driveSheet";
+import { suggestFromTotals, suggestRange, previousMonth } from "../../ltplan/suggest";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName, reviewPlan, executePlan } from "../launchPlan";
 import { buildRequest, appAction, prepareWrite, runRead } from "../appActions";
@@ -809,6 +810,16 @@ export async function runLaunchTests() {
     const mp = Buffer.from(await driveUploadBody({ name: "n", mimeType: "application/vnd.google-apps.spreadsheet" }, new Uint8Array([80, 75, 3, 4]), "BND").arrayBuffer()).toString("latin1");
     ok("the Drive upload converts the Excel into a Google Sheet", /^--BND\r\n/.test(mp) && /"mimeType":"application\/vnd.google-apps.spreadsheet"/.test(mp) && /spreadsheetml.sheet\r\n\r\nPK\u0003\u0004\r\n--BND--$/.test(mp), JSON.stringify(mp.slice(-120)));
     ok("without the Google client id the sheet is not attempted (the page falls back to the download)", !sheetDriveConfigured());
+    // typing the plan in, and filling it from last month
+    const typedIn = reinterpretLine({ raw: {}, labels: { objective: "Conversion" } }, { cost: 1000000, ctr: 0.0535, cpc: 4.3, clickToLpv: 0.925, clickToAtc: 0.1112, atcToIc: 0.209, icToPur: 0.536, aov: 1670 });
+    const tf = Object.fromEntries(typedIn.fields.map((x) => [x.key, x]));
+    ok("eight typed numbers give the whole plan (the sheet's example: ROAS 4.84, 2,897 purchases) with nothing missing", typedIn.missing.length === 0 && Math.abs(tf.roas.value - 4.838) < 0.01 && Math.abs(tf.purchases.value - 2897) < 1 && tf.cost.status === "entered" && tf.revenue.status === "calculated", JSON.stringify(typedIn.missing));
+    ok("seven of the eight leave the rest unworkable and the missing ones named", reinterpretLine({ raw: {}, labels: {} }, { cost: 1e6, ctr: 0.05, cpc: 4 }).missing.includes("aov"));
+    const sg = suggestFromTotals({ spend: 400000, impressions: 8000000, linkClicks: 100000, lpv: 90000, atc: 10000, ic: 2000, purchases: 1000, revenue: 1600000 });
+    ok("last month's totals become the eight numbers (CTR 1.25%, CPC 4, click to LPV 90%, AOV 1,600)", sg.values.cost === 400000 && Math.abs(sg.values.ctr - 0.0125) < 1e-9 && Math.abs(sg.values.cpc - 4) < 1e-9 && Math.abs(sg.values.clickToLpv - 0.9) < 1e-9 && Math.abs(sg.values.icToPur - 0.5) < 1e-9 && sg.values.aov === 1600, JSON.stringify(sg.values));
+    ok("no delivery last month means no suggestion, not made-up numbers", suggestFromTotals({ spend: 0, impressions: 0, linkClicks: 0, lpv: 0, atc: 0, ic: 0, purchases: 0, revenue: 0 }).empty && suggestFromTotals(null).empty);
+    const r1 = suggestRange("2026-12", new Date("2026-12-16T10:00:00Z")), r2 = suggestRange("2026-12", new Date("2026-11-07T10:00:00Z")), r3 = suggestRange("2026-12", new Date("2026-11-01T10:00:00Z"));
+    ok("the suggestion reads the month before the plan month: all of it when over, up to yesterday while it runs, nothing before it has a complete day", previousMonth("2026-01") === "2025-12" && r1.month === "2026-11" && r1.until === "2026-11-30" && !r1.partial && r2.until === "2026-11-06" && r2.partial && r3 === null, JSON.stringify({ r1, r2, r3 }));
     ok("delivered numbers of nothing are not invented", deliveredMetrics(null) === null && deliveredMetrics({ spend: 0, impressions: 0, linkClicks: 0, lpv: 0, atc: 0, ic: 0, purchases: 0, revenue: 0 }).roas === null);
   }
   // no cancels
