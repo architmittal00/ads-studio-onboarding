@@ -8,6 +8,9 @@ import { logCreate } from "./store";
 // The pipeline answers at once ("Audience creation started", a file id) and builds the audience in the background. The person's Meta
 // access token goes to the pipeline from here, never to the browser.
 const PIPELINE_URL = () => process.env.AUDIENCE_PIPELINE_URL || "https://ads.pickrr.com/audience/create/";
+// Audiences can only be uploaded to ad accounts of one business manager (env AUDIENCE_BM_ID to change it).
+export const ALLOWED_BM = () => String(process.env.AUDIENCE_BM_ID || "700854316695918");
+export const accountInAllowedBm = (account) => String(account?.business?.id || "") === ALLOWED_BM();
 export const MIN_PEOPLE = 100; // Meta needs about this many matched people before an audience can be used
 
 export async function createAudience({ session, accountId, audienceName, selection, confirm }) {
@@ -24,7 +27,8 @@ export async function createAudience({ session, accountId, audienceName, selecti
 
   // the real account (and its name) from Meta with the person's own token: proves they can use it
   let account;
-  try { account = await graphGet(`/${accountId}`, session.accessToken, { fields: "name,account_id" }); } catch { return { status: 403, body: { error: "You do not have access to that ad account." } }; }
+  try { account = await graphGet(`/${accountId}`, session.accessToken, { fields: "name,account_id,business{id}" }); } catch { return { status: 403, body: { error: "You do not have access to that ad account." } }; }
+  if (!accountInAllowedBm(account)) return { status: 403, body: { error: `Audience upload is only available for ad accounts that belong to business ${ALLOWED_BM()}. This ad account does not.` } };
   const fullName = audienceFullName(account.name, label);
   const description = audienceDescription();
   const size = await estimateSelection(selection);
