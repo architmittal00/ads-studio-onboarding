@@ -1,6 +1,8 @@
 // Skills are playbooks the agent follows for a kind of question, adapted from the product's own analyst skills (funnel, ROAS,
 // audit, creative, CRO). The router picks one or two per question; their text is added to the agent's instructions.
 
+import { AUDIENCE_PLAYBOOK } from "../audience/playbook";
+
 export const SKILLS = {
   rca: {
     title: "Root-cause analysis (why did performance change)",
@@ -73,6 +75,7 @@ const WHEN = {
   entity: "One named (or pasted-id) campaign, ad set or ad: its numbers, status, budget, settings, whether it is delivering.",
   listing: "Lists of campaigns, ad sets or ads (active, paused, by name, by campaign) with their numbers.",
   formats: "Which creative format (video, static image, carousel, catalog, partnership) works best.",
+  audience_planner: "Which audiences to build or target from the data warehouse: someone describes who they want to reach, or gives a website (their own or a competitor's), and wants suggested audiences with sizes and to create several.",
   setup: "How the account is set up: pixels and events, custom conversions, audiences inventory, balance and spend cap, automated rules, partnership ads, targeting searches (interests, locations, languages), ad previews, change history.",
   recall: "A question about what an earlier answer in this conversation said ('the first one you listed', 'how many did you show', 'why did you say that').",
   compare: "Comparing two campaigns, ad sets, ads, formats, audiences or periods.",
@@ -109,6 +112,12 @@ Object.assign(SKILLS, {
     when: WHEN.formats,
     plan: ["Group the ads by their real creative format", "Compare spend share, ROAS and cost per purchase", "Write the verdict with the thin-volume caveat"],
     playbook: `Formats playbook. Call get_format_breakdown (Video, Image, Carousel, Catalog, Partnership, from each ad's real creative). Compare formats on ROAS and cost per purchase TOGETHER WITH their share of spend; call a winner only when its volume is not thin, and name the formats too thin to judge. End with one thing to test or shift. Never answer with the top single ad.`,
+  },
+  audience_planner: {
+    title: "Audience planning (suggest and create audiences)",
+    when: WHEN.audience_planner,
+    plan: ["Understand the brand or the request", "Get suggestions from the planner", "Present them by tier with sizes", "Let the person pick and create up to 5"],
+    playbook: `${AUDIENCE_PLAYBOOK}\nIn this chat: the suggestions come from app_read plan_audiences (pass the person's words and any website address; it reads the site and checks every category and size, so never name categories or sizes yourself). Present them grouped Close match / Related / Explore with size and the reason, offer them with ask_user (multi, at most 5), and create the picked ones with app_write create_audiences (one confirmation). A single audience is create_audience.`,
   },
   setup: {
     title: "Account setup and assets",

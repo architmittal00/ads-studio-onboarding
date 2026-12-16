@@ -93,6 +93,12 @@
     "pages/api/chat/send.js": {
       "maxDuration": 240,
       "memory": 3008
+    },
+    "pages/api/audience/plan.js": {
+      "maxDuration": 60
+    },
+    "pages/api/audience/create-many.js": {
+      "maxDuration": 60
     }
   }
 }

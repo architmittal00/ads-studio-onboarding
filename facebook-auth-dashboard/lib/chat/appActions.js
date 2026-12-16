@@ -54,7 +54,9 @@ export const APP_ACTIONS = [
   A("copy_adset", "write", "POST", "/api/fb/copy-ads/copy-adset", "Copy ad sets (with their ads) into another ad account or campaign.", "sourceAccountId, destAccountId, adsets [from the copy_* reads], destinationMode, destCampaignId?, campaignFields?, campaignBudget?", { force: { finalStatus: "PAUSED" } }),
   A("copy_campaign", "write", "POST", "/api/fb/copy-ads/copy-campaign", "Copy a campaign (ad sets and ads) into another ad account.", "sourceAccountId, destAccountId, sourceCampaignId, campaignFields?, campaignBudget?, adsets [from the copy_* reads]", { force: { finalStatus: "PAUSED" } }),
   A("create_product_set", "write", "POST", "/api/launch-ad/meta/create-product-set", "Create a product set (a named group of catalog products to use in catalog ads) from chosen products. Take the catalog id and the retailerIds from product_report (for 'make a product set of my best sellers': product_report with preset, then this with its catalog.id and the rows' retailerId). It only creates the set in the catalog; no ad is made.", "catalog, name, retailerIds (array of retailerId from product_report, up to 5000)"),
+  A("plan_audiences", "read", "POST", "/api/audience/plan", "Suggests up to 5 audiences (close match, related, explore) with real sizes from what the person wants and/or ANY public website address (their own or a competitor's: it reads the site, works out the categories it sells, and picks from the real categories). Each suggestion has name, tier, why, selection and size. Show them as options (ask_user multi) and create the ones the person picks with create_audiences, reusing each selection exactly.", "text (what the person wants and/or the website address, in their words; for a follow-up like 'make it broader' include the earlier request and the change)"),
   A("create_audience", "write", "POST", "/api/audience/create", "Create an audience in this ad account from the Audience Builder (customers from the data warehouse sent to Meta through the audience pipeline; it is built in the background and takes a few minutes). Use audience_estimate first so the person sees the size.", "audienceName (short, e.g. 'Healthy food, high value'; the code adds the 'SR - <account> - ' prefix), selection (same as audience_estimate)", { account: "accountId", force: { confirm: true } }),
+  A("create_audiences", "write", "POST", "/api/audience/create-many", "Create several audiences (at most 5) in this ad account from the Audience Builder in one confirmation: the ones the person picked from plan_audiences. Each is built in the background and takes a few minutes. Use it for 2 or more; use create_audience for one.", "audiences (array of at most 5: { audienceName (short), selection (exactly the suggestion's selection) })", { account: "accountId", force: { confirm: true } }),
   A("custom_rule_toggle", "write", "PATCH", "/api/fb/custom-rules", "Turn one of the person's custom alert rules on or off, or rename it.", "id (from custom_rules), enabled?, name?"),
   A("custom_rule_delete", "write", "DELETE", "/api/fb/custom-rules", "Delete one of the person's custom alert rules.", "id (from custom_rules)"),
   A("partnership_request_permission", "write", "POST", "/api/fb/partnership/request-permission", "Ask a creator for permission to run their Instagram content as a partnership ad.", "igUserId, creatorIgId | creatorUsername"),
@@ -157,6 +159,20 @@ export async function prepareWrite({ actionId, params, token, accountId, userTex
   if (action.id === "entity_action_batch" && String(request.action || "").toLowerCase() !== "pause") return { ok: false, problem: "In bulk I can only pause. To turn items on, ask for one item at a time so I can show exactly what will change." };
   const c = await checkIds(action, request, { token, accountId });
   if (c.error) return { ok: false, problem: c.error };
+  if (action.id === "create_audiences") {
+    const list = Array.isArray(request.audiences) ? request.audiences : [];
+    if (!list.length) return { ok: false, problem: "No audiences were given. Take them from plan_audiences." };
+    if (list.length > 5) return { ok: false, problem: "At most 5 audiences can be created at once. Ask the person to choose up to 5." };
+    const r = await callApp(app, action, { ...request, confirm: false });
+    if (!r.ok) return { ok: false, problem: String(r.data?.error || `The audiences could not be prepared (error ${r.status}).`).slice(0, 300) };
+    const rows = r.data?.results || [];
+    const bad = rows.filter((x) => !x.ok);
+    if (bad.length) return { ok: false, problem: `Not ready: ${bad.map((x) => `"${x.audienceName}": ${x.error}`).join("; ").slice(0, 300)}` };
+    const num = (n) => Number(n).toLocaleString("en-IN");
+    const lines = rows.map((x, i) => { const p = x.preview; return `${i + 1}. **${p.audienceName}** — ${p.exact ? `${num(p.estimate)} people (exact)` : `about ${num(p.estimate)} people (likely ${num(p.low)} to ${num(p.high)})`}\n   Who: ${p.conditions}`; });
+    const summary = `**Create ${rows.length} audiences**\n- Ad account: ${rows[0].preview.accountName} (${rows[0].preview.accountId})\n${lines.join("\n")}\n- Sends your customers' hashed phone numbers and emails to this ad account through the audience pipeline; each is built in the background and takes a few minutes`;
+    return { ok: true, action, spec: { action: action.id, params: request }, summary, title: `Create ${rows.length} audiences` };
+  }
   if (action.id === "create_audience") {
     // the app's own route says exactly what would be sent (and refuses a bad selection or an empty audience): shown to the person before they say yes
     const r = await callApp(app, action, { ...request, confirm: false });
@@ -197,6 +213,11 @@ export async function runWrite({ spec, token, accountId, app }) {
   if (c.error) return { ok: false, text: c.error };
   const r = await callApp(app, action, request);
   if (!r.ok) return { ok: false, text: `The app did not accept it: ${String(r.data?.error || r.data?.message || `error ${r.status}`).slice(0, 300)}. Nothing was changed.` };
+  if (action.id === "create_audiences") {
+    const rows = r.data?.results || [];
+    const ok = rows.filter((x) => x.ok && x.sent), failed = rows.filter((x) => !(x.ok && x.sent));
+    return { ok: ok.length > 0, text: `${ok.length ? `Done: audience creation started for ${ok.map((x) => `"${x.preview?.audienceName || x.audienceName}"`).join(", ")}. They are built in the background and take a few minutes to appear under Audiences.` : "Nothing was created."}${failed.length ? ` Not created: ${failed.map((x) => `"${x.audienceName}": ${x.error || "not accepted"}`).join("; ")}.` : ""}`, memo: "create_audiences done at the person's confirmation", data: r.data };
+  }
   if (action.id === "create_audience" && r.data?.sent) return { ok: true, text: `Done: audience creation started in the ad account${r.data.fileId ? ` (reference ${r.data.fileId})` : ""}. It is built in the background and takes a few minutes to appear under Audiences; the Audience Builder page shows when it does.`, memo: "create_audience done at the person's confirmation", data: r.data };
   const made = r.data?.data;
   const extra = made?.id ? ` New product set id: ${made.id} (${made.count} products).` : r.data?.id ? ` New id: ${r.data.id}.` : r.data?.copied_adset_id ? ` New id: ${r.data.copied_adset_id}.` : "";
