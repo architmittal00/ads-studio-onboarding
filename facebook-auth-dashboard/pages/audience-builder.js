@@ -27,7 +27,9 @@ function people(n) {
 const full = (n) => Math.round(n).toLocaleString("en-IN");
 
 async function api(path, { method = "GET", body } = {}) {
-  const res = await fetch(path, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
+  let res;
+  try { res = await fetch(path, { method, signal: AbortSignal.timeout(25000), ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) }); }
+  catch { throw new Error("That took too long. Try again."); }
   const text = await res.text();
   let json;
   try { json = JSON.parse(text); } catch { json = { error: `Request failed (${res.status})` }; }
@@ -40,49 +42,6 @@ function Chip({ on, onClick, children, title }) {
     <button type="button" title={title} onClick={onClick} className={on ? `${styles.tab} ${styles.tabActive}` : styles.tab} style={{ margin: 0 }}>
       {children}
     </button>
-  );
-}
-
-/** Admin only: uploads the folder built in audience-builder (out/export) so the estimate has data. */
-function DataUpload({ onDone }) {
-  const [state, setState] = useState({ busy: false, done: 0, total: 0, error: "" });
-  async function upload(fileList) {
-    const files = [...fileList];
-    const byName = (n) => files.find((f) => f.name === n);
-    const manifestFile = byName("manifest.json"), cellsFile = byName("cells.json"), cubeFile = byName("cube.json");
-    const sketchFiles = files.filter((f) => /^s\d{4}\.json$/.test(f.name));
-    if (!manifestFile || !cellsFile || !cubeFile || !sketchFiles.length) return setState({ busy: false, done: 0, total: 0, error: "Pick the audience-builder/out/export folder (it holds manifest.json, cells.json, cube.json and a sketches folder)." });
-    try {
-      setState({ busy: true, done: 0, total: 0, error: "" });
-      const items = [{ key: "manifest", body: await manifestFile.text() }, { key: "cells", body: await cellsFile.text() }];
-      const cube = JSON.parse(await cubeFile.text());
-      const groups = new Map();
-      for (const r of cube) { const k = `${r[0]}/${r[1]}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
-      for (const [k, rows] of groups) items.push({ key: `cube/${k}`, body: JSON.stringify(rows) });
-      for (const f of sketchFiles) items.push({ key: `sketch/${f.name.replace(/\.json$/, "")}`, body: await f.text() });
-      // batches under about 1.5 MB, at most 40 files
-      const batches = []; let cur = [], size = 0;
-      for (const it of items) { if (cur.length && (size + it.body.length > 1.5e6 || cur.length >= 40)) { batches.push(cur); cur = []; size = 0; } cur.push(it); size += it.body.length; }
-      if (cur.length) batches.push(cur);
-      setState({ busy: true, done: 0, total: items.length, error: "" });
-      let done = 0, next = 0;
-      await Promise.all(Array.from({ length: 3 }, async () => {
-        while (next < batches.length) { const b = batches[next++]; await api("/api/audience/admin-upload", { method: "POST", body: { items: b } }); done += b.length; setState((s) => ({ ...s, done })); }
-      }));
-      setState({ busy: false, done: items.length, total: items.length, error: "" });
-      track("audience_data_uploaded", { files: items.length });
-      onDone?.();
-    } catch (e) { setState((s) => ({ ...s, busy: false, error: e.message })); }
-  }
-  return (
-    <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      <strong>Audience data (admin)</strong>
-      <span className={styles.muted} style={{ fontSize: 13 }}>Upload the folder <code>audience-builder/out/export</code> after each rebuild. It holds hashed counts only, no customer details.</span>
-      <input type="file" webkitdirectory="" directory="" multiple disabled={state.busy} onChange={(e) => e.target.files?.length && upload(e.target.files)} />
-      {state.busy && <Loader inline label={`Uploading ${state.done} of ${state.total} files…`} />}
-      {!state.busy && state.total > 0 && !state.error && <span style={{ fontSize: 13 }}>Uploaded {state.done} files.</span>}
-      {state.error && <div className={styles.error}>{state.error}</div>}
-    </section>
   );
 }
 
@@ -103,6 +62,8 @@ export default function AudienceBuilderPage() {
 
   const loadOptions = () => api("/api/audience/options").then((j) => setOpts({ loading: false, ready: !!j.ready, admin: !!j.admin, filters: j.filters, categories: j.categories || [], total: j.total || 0, builtAt: j.builtAt, error: "" })).catch((e) => setOpts((o) => ({ ...o, loading: false, error: e.message })));
   useEffect(() => { loadOptions(); }, []);
+  // the first estimate after a quiet spell loads the data on the server: do that once the page opens, so the first click is quick
+  useEffect(() => { if (opts.ready) api("/api/audience/estimate", { method: "POST", body: { selection: { gender: ["1"], categories: [] } } }).catch(() => {}); }, [opts.ready]);
 
   const selection = useMemo(() => ({ ...flt, categories: cats }), [flt, cats]);
   const hasChoice = cats.length > 0 || Object.values(flt).some((v) => v?.length);
@@ -182,9 +143,8 @@ export default function AudienceBuilderPage() {
           {opts.loading && <Loader timer label="Loading the audience options…" />}
           {opts.error && <div className={styles.error}>Error: {opts.error}</div>}
           {!opts.loading && !opts.ready && !opts.error && (
-            <div className={styles.card}>The audience data has not been uploaded yet.{opts.admin ? " Upload it below." : " Ask an audience admin to upload it."}</div>
+            <div className={styles.card}>The audience data has not been uploaded yet. Please check back soon.</div>
           )}
-          {opts.admin && !opts.loading && <DataUpload onDone={loadOptions} />}
 
           {opts.ready && (
             <div style={{ display: "grid", gap: 20, gridTemplateColumns: "minmax(0, 1.5fr) minmax(300px, 1fr)", alignItems: "start" }}>
