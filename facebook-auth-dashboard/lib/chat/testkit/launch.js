@@ -618,6 +618,7 @@ export async function runLaunchTests() {
     const complete = async (msgs) => { sys = msgs[0].content; return { choices: [{ message: { content: JSON.stringify({ off_topic: false, skills: ["audience", "rca", "nonsense", "budget", "funnel"], operate: true, plan: ["a", "b"], shape: "advice" }) } }], usage: null }; };
     const r = await orchRoute({ message: "x", complete });
     ok("the orchestrator keeps at most three registry skills and the model's operate decision, and is told every skill", r.skills.length === 3 && !r.skills.includes("nonsense") && r.operate === true && ORCH_IDS.every((id) => sys.includes(`- ${id}:`)), JSON.stringify(r));
+    ok("the router is told that suggesting audiences from a description or any website ends in creating them (operate)", /SUGGESTED to build from a description or any website/.test(sys) && /competitor/.test(sys));
     const failing = async () => ({ choices: [{ message: { content: JSON.stringify({ pass: false, problems: ["ranked campaigns, the question asked for a split"] }) } }] });
     const broken = async () => { throw new Error("down"); };
     const a = await judgeAnswer({ question: "q", answer: "a", evidence: "e", complete: failing });
