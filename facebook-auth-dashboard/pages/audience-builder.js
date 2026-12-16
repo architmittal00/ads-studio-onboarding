@@ -51,6 +51,7 @@ export default function AudienceBuilderPage() {
   const [opts, setOpts] = useState({ loading: true, ready: false, admin: false, filters: null, categories: [], total: 0, builtAt: null, error: "" });
   const [flt, setFlt] = useState({});            // { gender: ["1"], rto_risk: ["low", "med"], ... }
   const [cats, setCats] = useState([]);           // [{ lvl, cat }]
+  const [mode, setMode] = useState("chat");   // "chat" (the first choice) | "manual"
   const [level, setLevel] = useState("l2");
   const [search, setSearch] = useState("");
   const [est, setEst] = useState({ loading: false, data: null, error: "" });
@@ -84,7 +85,7 @@ export default function AudienceBuilderPage() {
   }, [selection, opts.ready, hasChoice]);
 
   // a suggestion from the chat, opened in the filters to adjust by hand
-  const useSelection = (sel) => { const { categories = [], ...f } = sel || {}; setFlt(f); setCats(categories); window.scrollTo({ top: 420, behavior: "smooth" }); };
+  const useSelection = (sel) => { const { categories = [], ...f } = sel || {}; setFlt(f); setCats(categories); setMode("manual"); window.scrollTo({ top: 0, behavior: "smooth" }); };
   const toggleFlt = (f, v) => setFlt((cur) => { const has = cur[f]?.includes(v); const next = has ? cur[f].filter((x) => x !== v) : [...(cur[f] || []), v]; return { ...cur, [f]: next }; });
   const toggleCat = (lvl, cat) => setCats((cur) => (cur.some((c) => c.lvl === lvl && c.cat === cat) ? cur.filter((c) => !(c.lvl === lvl && c.cat === cat)) : [...cur, { lvl, cat }]));
   const shownCats = useMemo(() => {
@@ -149,9 +150,18 @@ export default function AudienceBuilderPage() {
             <div className={styles.card}>The audience data has not been uploaded yet. Please check back soon.</div>
           )}
 
-          {opts.ready && <AudienceChat accountId={selectedAccountId} onUseManually={useSelection} />}
-
           {opts.ready && (
+            <div role="tablist" style={{ display: "flex", gap: 8 }}>
+              {[["chat", "✦ Ask AI"], ["manual", "Pick manually"]].map(([k, label]) => (
+                <button key={k} type="button" role="tab" aria-selected={mode === k} onClick={() => setMode(k)} className={mode === k ? `${styles.tab} ${styles.tabActive}` : styles.tab} style={{ margin: 0, padding: "8px 16px", fontWeight: 700 }}>{label}</button>
+              ))}
+              <span className={styles.muted} style={{ fontSize: 12, alignSelf: "center", marginLeft: 6 }}>{mode === "chat" ? "Describe who you want, or paste a website." : "Choose filters and categories yourself."}</span>
+            </div>
+          )}
+
+          {opts.ready && <div hidden={mode !== "chat"}><AudienceChat accountId={selectedAccountId} onUseManually={useSelection} /></div>}
+
+          {opts.ready && mode === "manual" && (
             <div style={{ display: "grid", gap: 20, gridTemplateColumns: "minmax(0, 1.5fr) minmax(300px, 1fr)", alignItems: "start" }}>
               <div style={{ display: "flex", flexDirection: "column", gap: 20, minWidth: 0 }}>
                 <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -212,6 +222,7 @@ export default function AudienceBuilderPage() {
                       {!d.exact && <span style={{ fontSize: 12 }}>Likely between <b>{people(d.low)}</b> and <b>{people(d.high)}</b>.</span>}
                       <span className={styles.muted} style={{ fontSize: 11 }}>Based on {d.method}. Data from {d.builtAt ? new Date(d.builtAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "an earlier build"}. Meta matches fewer people than this (not everyone can be matched); its own size shows once the audience is made.</span>
                       {d.high < 1000 && <div className={styles.error}>Very small. Meta needs about 100 matched people to use an audience.</div>}
+                      {d.estimate < 2000000 && d.high >= 1000 && <span className={styles.muted} style={{ fontSize: 12 }}>Under 20 lakh people: small audiences deliver poorly. 50 lakh to 1 crore works best; add more categories to reach it.</span>}
                       {(d.warnings || []).map((w) => <span key={w} className={styles.muted} style={{ fontSize: 11 }}>⚠ {w}</span>)}
                     </>
                   )}
@@ -255,7 +266,6 @@ export default function AudienceBuilderPage() {
               <span className={styles.muted}>Name</span><span>{confirm.preview.audienceName}</span>
               <span className={styles.muted}>Description</span><span>{confirm.preview.description}</span>
               <span className={styles.muted}>Size</span><span>{confirm.preview.exact ? "" : "~"}{full(confirm.preview.estimate)} people{confirm.preview.exact ? " (exact)" : ` (likely ${people(confirm.preview.low)} to ${people(confirm.preview.high)})`}</span>
-              <span className={styles.muted}>Who</span><code style={{ fontSize: 11, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{confirm.preview.conditions}</code>
             </div>
             <span className={styles.muted} style={{ fontSize: 12 }}>This sends your customers' hashed phone numbers and emails from the data warehouse to this ad account, through the audience pipeline. It can take a few minutes, and it uses your Meta login for that ad account.</span>
             {(confirm.preview.warnings || []).map((w) => <span key={w} className={styles.muted} style={{ fontSize: 12 }}>⚠ {w}</span>)}

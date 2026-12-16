@@ -2,7 +2,7 @@ import { textOf } from "../chat/llm";
 import { AUDIENCE_PLAYBOOK, TIERS } from "./playbook";
 import { activeFilters } from "./estimate";
 import { buildConditions } from "./conditions";
-import { MIN_PEOPLE } from "./createAudience";
+
 
 // The Audience Builder's chat brain: from what a person typed (what they want, a website address, a competitor's address, or all of it)
 // to up to five audiences in three tiers (close match, related, explore), each with a real size. The model only CHOOSES from the real
@@ -11,6 +11,8 @@ import { MIN_PEOPLE } from "./createAudience";
 // readPage / chatJson / estimate are passed in so the tests run with no network and no model.
 
 export const MAX_SUGGESTIONS = 5;
+export const MIN_RECOMMEND = 2_000_000;        // 20 lakh: below this an audience adds no value, so it is never recommended
+export const IDEAL_RANGE = [5_000_000, 10_000_000]; // 50 lakh to 1 crore
 const FILTER_VALUES = { gender: ["0", "1", "2"], high_value_shopper: ["0", "1"], prepaid_affinity: ["0", "1"], frequent_shoppers: ["0", "1"], rto_risk: ["low", "med", "high"] };
 const FILTER_HELP = `filters (all optional): gender ["1" male, "2" female, "0" undefined], high_value_shopper / prepaid_affinity / frequent_shoppers ["1" yes, "0" no], rto_risk ["low","med","high"]`;
 
@@ -60,9 +62,9 @@ async function readSites(urls, readPage) {
 }
 
 /** Keeps only what the data allows; computes the size. -> suggestion | null */
-async function checked(raw, { manifest, estimate }) {
+async function checked(raw, { manifest, estimate }, tooSmall) {
   const known = new Set((manifest.sketches || []).filter((s) => s.kind === "category").map((s) => `${s.lvl}/${s.cat}`));
-  const categories = [...new Map((Array.isArray(raw?.categories) ? raw.categories : []).filter((c) => known.has(`${c?.lvl}/${c?.cat}`)).map((c) => [`${c.lvl}/${c.cat}`, { lvl: c.lvl, cat: c.cat }])).values()].slice(0, 6);
+  const categories = [...new Map((Array.isArray(raw?.categories) ? raw.categories : []).filter((c) => known.has(`${c?.lvl}/${c?.cat}`)).map((c) => [`${c.lvl}/${c.cat}`, { lvl: c.lvl, cat: c.cat }])).values()].slice(0, 12);
   const selection = { categories };
   for (const [f, vals] of Object.entries(FILTER_VALUES)) {
     const got = (Array.isArray(raw?.filters?.[f]) ? raw.filters[f] : raw?.filters?.[f] != null ? [raw.filters[f]] : []).map(String).filter((v) => vals.includes(v));
@@ -73,7 +75,7 @@ async function checked(raw, { manifest, estimate }) {
   if (built.problems.length) return null;
   let size;
   try { size = await estimate(selection); } catch { return null; }
-  if (!(size.high >= MIN_PEOPLE)) return null;
+  if (!(size.estimate >= MIN_RECOMMEND)) { tooSmall?.push(`${String(raw?.name || categories.map((c) => c.cat).join(" + ")).slice(0, 50)} (${Math.round(size.estimate).toLocaleString("en-IN")} people)`); return null; }
   const tier = TIERS[raw?.tier] ? raw.tier : "explore";
   return { tier, tierLabel: TIERS[tier].label, name: String(raw?.name || "").replace(/\s+/g, " ").trim().slice(0, 60) || categories.map((c) => c.cat).join(", ").slice(0, 60), why: String(raw?.why || "").replace(/\s+/g, " ").trim().slice(0, 240), selection, estimate: size.estimate, low: size.low, high: size.high, exact: !!size.exact, total: size.total, conditions: built.conditions, filters: Object.keys(activeFilters(selection, manifest) || {}) };
 }
@@ -107,21 +109,35 @@ export async function planAudiences({ messages, manifest, estimate, readPage, ch
   const terms = [...(brand.sells || []), ...(brand.related || []), ...(brand.explore || [])].map(String).slice(0, 18);
   const candidates = searchCategories(manifest, terms, 7);
   const l1 = (manifest.sketches || []).filter((s) => s.kind === "category" && s.lvl === "l1").sort((a, b) => b.n - a.n).slice(0, 40);
-  const pool = [...new Map([...candidates, ...l1].map((c) => [`${c.lvl}/${c.cat}`, c])).values()].slice(0, 140);
+  // the level 2 parents of what was found are offered too: they are the way to make a narrow idea big enough
+  const byName = new Map((manifest.sketches || []).filter((s) => s.kind === "category" && s.lvl === "l2").map((s) => [s.cat, s]));
+  const parents = candidates.filter((c) => c.lvl === "l3" && byName.has(c.parent)).map((c) => byName.get(c.parent));
+  const pool = [...new Map([...candidates, ...parents, ...l1].map((c) => [`${c.lvl}/${c.cat}`, c])).values()].slice(0, 160);
   const two = await chatJson([
-    { role: "system", content: `${AUDIENCE_PLAYBOOK}\n\nStep 2 of 2. Choose up to ${MAX_SUGGESTIONS} audiences, using ONLY categories from the CATEGORIES list below (copy lvl and cat exactly), ${FILTER_HELP}. Reply with ONLY a JSON object: {"reply": "2-3 plain sentences to the person: what you understood and how the audiences differ", "audiences": [{"tier": "match" | "adjacent" | "explore", "name": "short name, at most 6 words", "why": "one sentence", "categories": [{"lvl": "l2", "cat": "exact name"}], "filters": {}}]}. At least one close match; add related and explore audiences when the list has fitting categories. tier "adjacent" is the RELATED tier.` },
+    { role: "system", content: `${AUDIENCE_PLAYBOOK}\n\nStep 2 of 2. Choose up to ${MAX_SUGGESTIONS} audiences, using ONLY categories from the CATEGORIES list below (copy lvl and cat exactly), ${FILTER_HELP}. Reply with ONLY a JSON object: {"reply": "2-3 plain sentences to the person: what you understood and how the audiences differ", "audiences": [{"tier": "match" | "adjacent" | "explore", "name": "short name, at most 6 words", "why": "one sentence", "categories": [{"lvl": "l2", "cat": "exact name"}], "filters": {}}]}. SIZE: every audience must have at least 20 lakh (2,000,000) people and ideally 50 lakh to 1 crore (5,000,000 to 10,000,000): combine several level 3 and level 2 categories in one audience (any of them) and add siblings or related categories until the sizes in the list add up to that range; never offer one you expect below 20 lakh. At least one close match; add related and explore audiences when the list has fitting categories. tier "adjacent" is the RELATED tier.` },
     { role: "user", content: `${convo}\n\nWhat the brand is: ${brand.business || "(not clear)"}\n\nCATEGORIES (lvl | name | people):\n${pool.map(line).join("\n")}` },
   ], { maxTokens: 1800 });
-  const picked = parseJson(two) || {};
+  let picked = parseJson(two) || {};
 
-  const seen = new Set(); const suggestions = [];
-  for (const raw of Array.isArray(picked.audiences) ? picked.audiences : []) {
-    const s = await checked(raw, { manifest, estimate });
-    if (!s) continue;
-    const key = JSON.stringify([s.selection.categories.map((c) => `${c.lvl}/${c.cat}`).sort(), Object.entries(s.selection).filter(([k]) => k !== "categories").sort()]);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    suggestions.push(s);
+  const seen = new Set(); const suggestions = []; const tooSmall = [];
+  const take = async (list) => {
+    for (const raw of Array.isArray(list) ? list : []) {
+      const s = await checked(raw, { manifest, estimate }, tooSmall);
+      if (!s) continue;
+      const key = JSON.stringify([s.selection.categories.map((c) => `${c.lvl}/${c.cat}`).sort(), Object.entries(s.selection).filter(([k]) => k !== "categories").sort()]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      suggestions.push(s);
+    }
+  };
+  await take(picked.audiences);
+  // Audiences under 20 lakh are never shown: when some were too small, the model widens them once (more level 3 / level 2 categories in one audience) and the sizes are checked again.
+  if (tooSmall.length && suggestions.length < MAX_SUGGESTIONS) {
+    const again = await chatJson([
+      { role: "system", content: `${AUDIENCE_PLAYBOOK}\n\nThese audiences were too small and were dropped: ${tooSmall.join("; ")}. Reply with ONLY the same JSON shape ({"reply": "", "audiences": [...]}) with up to ${MAX_SUGGESTIONS - suggestions.length} replacement audiences that are each at least 20 lakh (2,000,000) people, ideally 50 lakh to 1 crore: combine more level 3 and level 2 categories (any of them), siblings or related categories, using ONLY the CATEGORIES list, ${FILTER_HELP}. Keep the tier of what you replace, and make them different from these already chosen: ${suggestions.map((x) => x.name).join(", ") || "none"}.` },
+      { role: "user", content: `${convo}\n\nWhat the brand is: ${brand.business || "(not clear)"}\n\nCATEGORIES (lvl | name | people):\n${pool.map(line).join("\n")}` },
+    ], { maxTokens: 1500 }).catch(() => "");
+    await take((parseJson(again) || {}).audiences);
   }
   suggestions.sort((a, b) => TIERS[a.tier].order - TIERS[b.tier].order);
   suggestions.splice(MAX_SUGGESTIONS);
