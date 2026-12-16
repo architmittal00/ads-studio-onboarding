@@ -20,7 +20,7 @@ import {
 } from "@/lib/insightsMetrics";
 
 const MAX_RANGE_DAYS = 365;
-const MAX_ACCOUNTS = 10;
+const MAX_ACCOUNTS = 20;
 const VALID_LEVELS = LEVEL_OPTIONS.map((l) => l.value);
 const DAY_MS = 24 * 60 * 60 * 1000;
 

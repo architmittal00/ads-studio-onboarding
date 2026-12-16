@@ -142,7 +142,7 @@ function isChartableForView(key, catalog, accountCount) {
   return true;
 }
 
-const MAX_ACCOUNTS_PER_VIEW = 10;
+const MAX_ACCOUNTS_PER_VIEW = 20;
 
 // "Filter rows by name" (include or exclude) is intentionally independent
 // of the selected Level — filtering by Campaign name while viewing
