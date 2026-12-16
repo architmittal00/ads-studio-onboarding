@@ -738,6 +738,7 @@ export async function runLaunchTests() {
       { tier: "adjacent", name: "Hair", why: "w", categories: [{ lvl: "l2", cat: "hair_care" }, { lvl: "l2", cat: "makeup" }] },
       { tier: "match", name: "Invented", why: "w", categories: [{ lvl: "l3", cat: "unicorn_food" }] },
       { tier: "adjacent", name: "Too small", why: "w", categories: [{ lvl: "l3", cat: "tiny_thing" }] },
+      { tier: "explore", name: "Filter only", why: "w", categories: [], filters: { high_value_shopper: ["1"] } },
       { tier: "adjacent", name: "Under 20 lakh", why: "w", categories: [{ lvl: "l3", cat: "niche" }] },
       { tier: "match", name: "Face wash again", why: "w", categories: [{ lvl: "l3", cat: "face_wash" }] },
       { tier: "explore", name: "Bad filter", why: "w", categories: [{ lvl: "l3", cat: "shampoo" }], filters: { rto_risk: ["extreme"], gender: ["2"] } },
@@ -745,7 +746,7 @@ export async function runLaunchTests() {
     ] };
     const out = await planAudiences({ messages: [{ role: "user", text: "suggest audiences for a competitor https://www.rival-skin.in/shop and also https://broken.example.com" }], manifest, estimate, readPage, chatJson: replies(two) });
     ok("planner reads every public address the person gave, a competitor's included, and says when one cannot be read", seen.length === 2 && out.notes.some((n) => /broken/.test(n)), JSON.stringify({ seen, notes: out.notes }));
-    ok("planner never keeps a category that is not in the data, a duplicate or an audience under 100 people", !out.suggestions.some((s) => /Invented|again|Too small|Under 20/.test(s.name)) && out.suggestions.every((s) => s.estimate >= 2e6), out.suggestions.map((s) => s.name).join(","));
+    ok("planner never keeps a category that is not in the data, a duplicate or an audience under 100 people", !out.suggestions.some((s) => /Invented|again|Too small|Under 20|Filter only/.test(s.name)) && out.suggestions.every((s) => s.selection.categories.length >= 1) && out.suggestions.every((s) => s.estimate >= 2e6), out.suggestions.map((s) => s.name).join(","));
     ok("planner returns at most five, close matches first, then related, then explore", out.suggestions.length <= 5 && out.suggestions[0].tier === "match" && out.suggestions.map((s) => s.tier).join(",") === [...out.suggestions.map((s) => s.tier)].sort((a, b) => ["match", "adjacent", "explore"].indexOf(a) - ["match", "adjacent", "explore"].indexOf(b)).join(","), out.suggestions.map((s) => s.tier + ":" + s.name).join(" | "));
     ok("planner drops a filter value that does not exist and keeps the real one", (() => { const s = out.suggestions.find((x) => x.name === "Bad filter"); return s && !s.selection.rto_risk && s.selection.gender?.[0] === "2"; })(), JSON.stringify(out.suggestions.find((x) => x.name === "Bad filter")));
     ok("planner sizes come from the data (exact for one category, a range for several)", out.suggestions.find((x) => x.name === "Face wash")?.estimate === 9e6 && out.suggestions.find((x) => x.name === "Hair")?.exact === false);
