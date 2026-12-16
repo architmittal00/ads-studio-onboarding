@@ -117,7 +117,7 @@ Object.assign(SKILLS, {
     title: "Audience planning (suggest and create audiences)",
     when: WHEN.audience_planner,
     plan: ["Understand the brand or the request", "Get suggestions from the planner", "Present them by tier with sizes", "Let the person pick and create up to 5"],
-    playbook: `${AUDIENCE_PLAYBOOK}\nIn this chat: the suggestions come from app_read plan_audiences (pass the person's words and any website address; it reads the site and checks every category and size, so never name categories or sizes yourself). Present them grouped Close match / Related / Explore with size and the reason, offer them with ask_user (multi, at most 5), and create the picked ones with app_write create_audiences (one confirmation). A single audience is create_audience.`,
+    playbook: `${AUDIENCE_PLAYBOOK}\nIn this chat: the suggestions come from app_read plan_audiences (pass the person's words and any website address; it reads the site and checks every category and size, so never name categories or sizes yourself). Present them grouped Close match / Related / Explore with size and the reason. Creating them is an operator action: end by telling the person to say which ones to create (at most 5 at once) and that you will prepare them for one confirmation.`,
   },
   setup: {
     title: "Account setup and assets",
