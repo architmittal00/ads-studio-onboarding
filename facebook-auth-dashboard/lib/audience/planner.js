@@ -70,7 +70,8 @@ async function checked(raw, { manifest, estimate }, tooSmall) {
     const got = (Array.isArray(raw?.filters?.[f]) ? raw.filters[f] : raw?.filters?.[f] != null ? [raw.filters[f]] : []).map(String).filter((v) => vals.includes(v));
     if (got.length && got.length < vals.length) selection[f] = [...new Set(got)];
   }
-  if (!categories.length && !Object.keys(selection).some((k) => k !== "categories")) return null;
+  // an audience with no category is just a filter ("all high value shoppers"): nothing to do with the brand, so it is never suggested
+  if (!categories.length) { if (raw?.name) tooSmall?.push(`${String(raw.name).slice(0, 50)} (no categories: every audience needs at least one category)`); return null; }
   const built = buildConditions(selection, manifest);
   if (built.problems.length) return null;
   let size;
