@@ -212,6 +212,101 @@ function UploadTab({ account, accountId, onSaved }) {
 const pctText = (v) => (v == null ? "—" : `${(v * 100).toLocaleString("en-IN", { maximumFractionDigits: 1 })}%`);
 const dayText = (iso) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }) : "");
 
+
+const EMAIL_OK = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
+
+// After a report: look at it in Google Sheets, and send it by email to the people who follow this ad account. The list is shared by everyone who uses the account.
+function ShareCard({ report, accountId, month, type, accountName }) {
+  const [list, setList] = useState({ loading: true, items: [], error: "" });
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState(false);
+  const [note, setNote] = useState("");
+  const [sent, setSent] = useState(null);
+  const [error, setError] = useState("");
+  const [sheetHint, setSheetHint] = useState(false);
+
+  useEffect(() => {
+    setList({ loading: true, items: [], error: "" });
+    api(`/api/lt-plan/recipients?accountId=${accountId}`).then((j) => setList({ loading: false, items: j.recipients || [], error: "" })).catch((e) => setList({ loading: false, items: [], error: e.message }));
+  }, [accountId]);
+
+  async function change(method, addr) {
+    setBusy(true); setError("");
+    try { const j = await api("/api/lt-plan/recipients", { method, body: { accountId, email: addr } }); setList({ loading: false, items: j.recipients || [], error: "" }); if (method === "POST") setEmail(""); }
+    catch (e) { setError(e.message); }
+    setBusy(false);
+  }
+  const add = () => { const a = email.trim().toLowerCase(); if (!EMAIL_OK.test(a)) return setError("That does not look like an email address."); change("POST", a); };
+
+  async function send() {
+    setBusy(true); setError("");
+    try { const j = await api("/api/lt-plan/send", { method: "POST", body: { accountId, month, type, note } }); setSent(j.to); setAsk(false); track("lt_report_emailed", { people: j.to.length }); }
+    catch (e) { setError(e.message); }
+    setBusy(false);
+  }
+  function openSheets() {
+    downloadXlsx(reportFileName(report), reportWorkbookBytes(report));
+    window.open("https://sheets.new", "_blank", "noopener");
+    setSheetHint(true); track("lt_report_opened_in_sheets", { type });
+  }
+
+  return (
+    <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div>
+        <strong>Review and share</strong>
+        <div className={styles.muted} style={{ fontSize: 12 }}>Look at it in Google Sheets first, then send it to the people who follow {accountName}.</div>
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <div><button type="button" className={styles.btnSecondary} onClick={openSheets}>Open in Google Sheets</button></div>
+        {sheetHint && <div className={styles.muted} style={{ fontSize: 12 }}>The Excel file was downloaded and a new Google Sheet opened. In the new sheet choose <b>File → Import → Upload</b>, pick the file, and choose “Replace spreadsheet”. The Summary, Media Plan and Meta Report sheets come as tabs.</div>}
+      </div>
+
+      <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ fontSize: 13 }}><b>You created this report.</b> Do you want to send it to the account owners and brand managers?</div>
+        <div className={styles.muted} style={{ fontSize: 12 }}>Everyone who uses this ad account sees the same list; adding or removing an address changes it for all of them.</div>
+        {list.loading && <Loader inline label="Loading the list…" />}
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {list.items.map((r) => (
+            <span key={r.email} title={`Added by ${r.addedBy}`} style={{ display: "inline-flex", alignItems: "center", gap: 6, border: "1px solid var(--border)", borderRadius: 999, padding: "3px 6px 3px 12px", fontSize: 13 }}>
+              {r.email}
+              <button type="button" aria-label={`Remove ${r.email}`} disabled={busy} onClick={() => change("DELETE", r.email)} style={{ border: 0, background: "transparent", cursor: "pointer", fontSize: 14, lineHeight: 1, color: "inherit" }}>×</button>
+            </span>
+          ))}
+          {!list.loading && !list.items.length && <span className={styles.muted} style={{ fontSize: 13 }}>No one is on the list yet.</span>}
+        </div>
+        <form onSubmit={(e) => { e.preventDefault(); add(); }} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <input className={styles.select} style={{ flex: 1, minWidth: 220 }} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" aria-label="Email address to add" />
+          <button type="submit" className={styles.btnSecondary} disabled={busy || !email.trim()}>Add</button>
+        </form>
+        {(error || list.error) && !ask && <div className={styles.error}>{error || list.error}</div>}
+        <div><button type="button" className={styles.btnPrimary} disabled={busy || !list.items.length} onClick={() => { setAsk(true); setError(""); setSent(null); }}>{list.items.length ? `Send to ${list.items.length} ${list.items.length > 1 ? "people" : "person"}` : "Send"}</button></div>
+        {sent && <div style={{ fontSize: 13 }}>✓ Sent to {sent.join(", ")}. The Excel file is attached, and replies come back to you.</div>}
+      </div>
+
+      {ask && (
+        <div onClick={busy ? undefined : () => setAsk(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 900, padding: 16 }}>
+          <div role="dialog" aria-label="Send the report" onClick={(e) => e.stopPropagation()} style={{ background: "var(--bg)", color: "var(--t1)", border: "1px solid var(--border)", borderRadius: 14, padding: 22, width: "min(560px, 100%)", display: "flex", flexDirection: "column", gap: 12 }}>
+            <strong style={{ fontSize: 16 }}>Send this report?</strong>
+            <span style={{ fontSize: 13 }}>{report.title} for <b>{accountName}</b> — {monthLabel(month)}, with the Excel file attached, goes to:</span>
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>{list.items.map((r) => <li key={r.email}>{r.email}</li>)}</ul>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Add a short note (optional)
+              <textarea className={styles.select} rows={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Spends are slightly ahead this week." />
+            </label>
+            <span className={styles.muted} style={{ fontSize: 12 }}>It is sent from Sentinel with your name; replies go to you. An email cannot be taken back once sent.</span>
+            {error && <div className={styles.error}>{error}</div>}
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => setAsk(false)}>Cancel</button>
+              <button type="button" className={styles.btnPrimary} disabled={busy} onClick={send}>{busy ? "Sending…" : "Send"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ReportTab({ account, accountId, refreshKey }) {
   const [months, setMonths] = useState({ loading: false, list: [], error: "" });
   const [month, setMonth] = useState("");
@@ -304,6 +399,7 @@ function ReportTab({ account, accountId, refreshKey }) {
             </div>
             <span className={styles.muted} style={{ fontSize: 11 }}>Delivered is the whole ad account (all campaigns) for the days above, from Meta: link clicks, landing page views, add to cart, checkouts initiated and purchases as the account's pixel records them.</span>
           </section>
+          <ShareCard report={d} accountId={accountId} month={d.month} type={d.type} accountName={d.accountName} />
         </>
       )}
     </div>

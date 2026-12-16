@@ -18,6 +18,7 @@ import { interpretWorkbook, reinterpretLine } from "../../ltplan/interpret";
 import { parseValue } from "../../ltplan/metrics";
 import { buildMetaLtReport, reportRange, deliveredMetrics } from "../../ltplan/report";
 import { reportSheets } from "../../ltplan/reportWorkbook";
+import { reportEmail, EMAIL_RE, sendMail, mailConfigured } from "../../ltplan/mail";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName, reviewPlan, executePlan } from "../launchPlan";
 import { buildRequest, appAction, prepareWrite, runRead } from "../appActions";
@@ -798,6 +799,11 @@ export async function runLaunchTests() {
     ok("the report puts the plan beside delivered the way the Meta Report sheet does (ROAS 4.08, CPP 431.44, CTR 4.67%)", Math.abs(rep.total.delivered.roas - 4.0821) < 0.001 && Math.abs(rep.total.delivered.cpp - 431.44) < 0.02 && Math.abs(rep.total.delivered.ctr - 0.046685) < 1e-5 && Math.abs(rep.summary.budgetConsumed - 0.4427) < 0.001 && rep.lines[0].delivered && rep.summary.projectedSpend > 1e6, JSON.stringify(rep.summary));
     const names = reportSheets(rep).map((s) => s.name).join();
     ok("the Excel export has the three sheets and reads back", names === "Summary,Media Plan,Meta Report" && (await readXlsx(buildWorkbook({ sheets: reportSheets(rep) }))).length === 3);
+    // sharing the report by email
+    const mail = reportEmail({ report: rep, monthLabel: "November 2026", senderName: "Archit", senderEmail: "archit@example.com", note: "Spends are ahead." });
+    ok("the report email names the account and month, gives spend vs plan and orders, the sender's note, and says replies go to the sender", /Meta report - Studio - November 2026/.test(mail.subject) && /44\.3% of the budget/.test(mail.text) && /Spends are ahead/.test(mail.text) && /Reply to this email to reach them/.test(mail.text) && /<div/.test(mail.html), mail.text);
+    ok("email addresses are checked (no spaces, commas or missing dots)", ["a@b.co", "first.last+x@mail.example.in"].every((e) => EMAIL_RE.test(e)) && ["a b@c.com", "a@b", "a@b.c", "a,b@c.com", "@c.com", "<x@y.com>"].every((e) => !EMAIL_RE.test(e)));
+    ok("without the email service keys nothing is sent and the reason is plain", !mailConfigured() && (await sendMail({ to: ["a@b.co"], subject: "s", text: "t" })).ok === false);
     ok("delivered numbers of nothing are not invented", deliveredMetrics(null) === null && deliveredMetrics({ spend: 0, impressions: 0, linkClicks: 0, lpv: 0, atc: 0, ic: 0, purchases: 0, revenue: 0 }).roas === null);
   }
   // no cancels

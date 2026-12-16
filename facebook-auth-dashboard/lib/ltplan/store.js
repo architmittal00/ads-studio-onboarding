@@ -48,3 +48,39 @@ export async function savePlan({ accountId, month, platform = "meta", lines, fil
     on conflict (account_id, month, platform) do update set lines = excluded.lines, file_name = excluded.file_name, uploaded_by = excluded.uploaded_by, uploaded_at = now()`;
   return { saved: true, replaced: !!old };
 }
+
+// ── who gets the report: one shared list per ad account (anyone using the account can add or remove; it changes for everyone) ──
+let readyShare = null;
+async function ensureShare(sql) {
+  readyShare ||= Promise.all([
+    sql`create table if not exists lt_report_recipients (account_id text not null, email text not null, added_by text not null, added_at timestamptz not null default now(), primary key (account_id, email))`,
+    sql`create table if not exists lt_report_sends (id bigserial primary key, account_id text not null, month text not null, report_type text not null, sent_by text not null, recipients text not null, subject text, status text not null, error text, sent_at timestamptz not null default now())`,
+  ]);
+  await readyShare;
+}
+
+export async function listRecipients(accountId) {
+  const sql = db();
+  if (!sql) return [];
+  await ensureShare(sql);
+  const rows = await sql`select email, added_by, added_at from lt_report_recipients where account_id = ${accountId} order by added_at`;
+  return rows.map((r) => ({ email: r.email, addedBy: r.added_by, addedAt: r.added_at }));
+}
+export async function addRecipient(accountId, email, by) {
+  const sql = db();
+  if (!sql) throw new Error("The database is not configured here.");
+  await ensureShare(sql);
+  await sql`insert into lt_report_recipients (account_id, email, added_by) values (${accountId}, ${email}, ${by}) on conflict (account_id, email) do nothing`;
+}
+export async function removeRecipient(accountId, email) {
+  const sql = db();
+  if (!sql) throw new Error("The database is not configured here.");
+  await ensureShare(sql);
+  await sql`delete from lt_report_recipients where account_id = ${accountId} and email = ${email}`;
+}
+export async function logSend({ accountId, month, type, by, recipients, subject, status, error }) {
+  const sql = db();
+  if (!sql) return;
+  await ensureShare(sql);
+  await sql`insert into lt_report_sends (account_id, month, report_type, sent_by, recipients, subject, status, error) values (${accountId}, ${month}, ${type}, ${by}, ${recipients.join(", ")}, ${subject}, ${status}, ${error || null})`;
+}

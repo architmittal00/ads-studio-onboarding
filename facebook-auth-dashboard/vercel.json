@@ -102,6 +102,9 @@
     },
     "pages/api/lt-plan/report.js": {
       "maxDuration": 60
+    },
+    "pages/api/lt-plan/send.js": {
+      "maxDuration": 60
     }
   }
 }
