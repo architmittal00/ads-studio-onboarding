@@ -15,6 +15,7 @@ import { METRICS, formatValue } from "@/lib/ltplan/metrics";
 import { REPORT_TYPES } from "@/lib/ltplan/report";
 import { reportWorkbookBytes, reportFileName } from "@/lib/ltplan/reportWorkbook";
 import { downloadXlsx } from "@/lib/xlsxWriter";
+import { createSheetInMyDrive, loadGoogleSignIn, sheetDriveConfigured } from "@/lib/ltplan/driveSheet";
 import styles from "@/styles/Home.module.css";
 
 // Media Plan (new): upload a Meta media plan (Excel or CSV) for an ad account and a month, check that every number was understood (type
@@ -225,6 +226,7 @@ function ShareCard({ report, accountId, month, type, accountName }) {
   const [sent, setSent] = useState(null);
   const [error, setError] = useState("");
   const [sheetHint, setSheetHint] = useState(false);
+  const [sheetUrl, setSheetUrl] = useState("");
 
   useEffect(() => {
     setList({ loading: true, items: [], error: "" });
@@ -245,21 +247,21 @@ function ShareCard({ report, accountId, month, type, accountName }) {
     catch (e) { setError(e.message); }
     setBusy(false);
   }
-  // A real Google Sheet when the server has the Google keys (opened in a new tab, shared with the person's own Google address); otherwise the Excel is downloaded
-  // and a blank Google Sheet opened to import it into.
+  // The Google sign-in script is loaded as soon as the report shows, so the click can open Google's pop-up at once.
+  useEffect(() => { if (sheetDriveConfigured()) loadGoogleSignIn().catch(() => {}); }, []);
+
+  // A real Google Sheet in the person's own Drive (same Google keys as Launch Ad's "Choose from Google Drive"); without the keys, or if Google fails, the Excel is
+  // downloaded and a blank Google Sheet opened to import it into.
+  function download() { downloadXlsx(reportFileName(report), reportWorkbookBytes(report)); }
   async function openSheets() {
-    setBusy(true); setError(""); setSheetHint(false);
-    const tab = window.open("", "_blank"); // opened now so the click is allowed; pointed at the sheet when it is ready
+    setBusy(true); setError(""); setSheetHint(false); setSheetUrl("");
+    if (!sheetDriveConfigured()) { download(); window.open("https://sheets.new", "_blank", "noopener"); setSheetHint(true); track("lt_report_opened_in_sheets", { type, real: false }); setBusy(false); return; }
     try {
-      const j = await api("/api/lt-plan/sheet", { method: "POST", body: { accountId, month, type } });
-      if (tab) tab.location.href = j.url; else window.location.href = j.url;
+      const out = await createSheetInMyDrive({ name: reportFileName(report).replace(/\.xlsx$/, ""), bytes: reportWorkbookBytes(report) });
+      setSheetUrl(out.url); window.open(out.url, "_blank", "noopener");
       track("lt_report_opened_in_sheets", { type, real: true });
     } catch (e) {
-      if (e.json?.notConfigured) {
-        downloadXlsx(reportFileName(report), reportWorkbookBytes(report));
-        if (tab) tab.location.href = "https://sheets.new";
-        setSheetHint(true); track("lt_report_opened_in_sheets", { type, real: false });
-      } else { tab?.close(); setError(e.message); }
+      if (e.message !== "cancelled") { setError(e.message); download(); setSheetHint(true); track("lt_report_opened_in_sheets", { type, real: false }); }
     }
     setBusy(false);
   }
@@ -273,7 +275,8 @@ function ShareCard({ report, accountId, month, type, accountName }) {
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <div><button type="button" className={styles.btnSecondary} disabled={busy} onClick={openSheets}>{busy ? "Making the Google Sheet…" : "Open in Google Sheets"}</button></div>
-        {sheetHint && <div className={styles.muted} style={{ fontSize: 12 }}>Google Sheets is not connected on this server yet, so the Excel file was downloaded and a blank Google Sheet opened. In the new sheet choose <b>File → Import → Upload</b>, pick the file, and choose “Replace spreadsheet”. The Summary, Media Plan and Meta Report sheets come as tabs.</div>}
+        {sheetUrl && <div style={{ fontSize: 13 }}>✓ Made in your Google Drive. <a href={sheetUrl} target="_blank" rel="noopener noreferrer">Open the sheet</a> if it did not open by itself.</div>}
+        {sheetHint && <div className={styles.muted} style={{ fontSize: 12 }}>Google Sheets could not be reached from here, so the Excel file was downloaded instead. In a blank Google Sheet (sheets.new) choose <b>File → Import → Upload</b> and pick the file. The Summary, Media Plan and Meta Report sheets come as tabs.</div>}
       </div>
 
       <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
