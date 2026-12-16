@@ -123,6 +123,7 @@ export function buildWorkbook({ sheets = [] }) {
     return styleIndex.get(key);
   }
 
+  let hasFormula = false;
   const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
   const sheetXmls = sheets.map(({ widths = [], rows = [], merges = [], freeze = null }) => {
     const rowXml = rows
@@ -134,6 +135,14 @@ export function buildWorkbook({ sheets = [] }) {
             const s = cell.fmt || cell.fill || cell.bold ? styleFor(cell) : 0;
             const attr = s ? ` s="${s}"` : "";
             const v = cell.v;
+            // a formula cell: { f: "H4/I4", v: the value it works out to (kept so readers that do not calculate still see it) }
+            if (cell.f !== undefined) {
+              hasFormula = true;
+              const fx = `<f>${xmlEscape(String(cell.f).replace(/^=/, ""))}</f>`;
+              if (typeof v === "number" && Number.isFinite(v)) return `<c r="${ref}"${attr}>${fx}<v>${v}</v></c>`;
+              if (typeof v === "string" && v !== "") return `<c r="${ref}"${attr} t="str">${fx}<v>${xmlEscape(v)}</v></c>`;
+              return `<c r="${ref}"${attr}>${fx}</c>`;
+            }
             if (typeof v === "number" && Number.isFinite(v)) return `<c r="${ref}"${attr}><v>${v}</v></c>`;
             if (v === null || v === undefined || v === "" || typeof v === "number") return s ? `<c r="${ref}"${attr}/>` : "";
             return `<c r="${ref}"${attr} t="inlineStr"><is><t xml:space="preserve">${xmlEscape(v)}</t></is></c>`;
@@ -178,7 +187,7 @@ export function buildWorkbook({ sheets = [] }) {
   const files = [
     { name: "[Content_Types].xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheetParts}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
     { name: "_rels/.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
-    { name: "xl/workbook.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook ${NS} xmlns:r="${REL}"><sheets>${names.map((n, i) => `<sheet name="${xmlEscape(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>` },
+    { name: "xl/workbook.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook ${NS} xmlns:r="${REL}"><sheets>${names.map((n, i) => `<sheet name="${xmlEscape(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets>${hasFormula ? '<calcPr fullCalcOnLoad="1"/>' : ""}</workbook>` },
     { name: "xl/_rels/workbook.xml.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${REL}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="${REL}/styles" Target="styles.xml"/></Relationships>` },
     { name: "xl/styles.xml", text: stylesXml },
     ...sheetXmls.map((text, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, text })),

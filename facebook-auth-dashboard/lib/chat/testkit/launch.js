@@ -796,7 +796,7 @@ export async function runLaunchTests() {
     const vals = out.lines[0].fields.reduce((o, x) => ({ ...o, [x.key]: x.value }), {});
     const stored = { month: "2026-11", lines: [{ labels: out.lines[0].labels, values: vals }] };
     const range = reportRange("2026-11", new Date("2026-11-07T10:00:00Z"));
-    ok("a report on 7 November covers 7 days of a 30-day month; a past month is complete; a future month has not started", range.days === 7 && range.state === "running" && range.monthDays === 30 && reportRange("2026-10", new Date("2026-11-07T10:00:00Z")).state === "complete" && reportRange("2026-12", new Date("2026-11-07T10:00:00Z")).state === "not_started");
+    ok("a report on 7 November covers up to yesterday (6 days of 30); a past month is complete; a future month, and the 1st itself, have no complete day yet", range.days === 6 && range.through === "2026-11-06" && range.state === "running" && range.monthDays === 30 && reportRange("2026-10", new Date("2026-11-07T10:00:00Z")).state === "complete" && reportRange("2026-12", new Date("2026-11-07T10:00:00Z")).state === "not_started" && reportRange("2026-11", new Date("2026-11-01T10:00:00Z")).state === "not_started" && reportRange("2026-11", new Date("2026-12-01T10:00:00Z")).through === "2026-11-30", JSON.stringify(range));
     const rep = buildMetaLtReport({ plan: stored, delivered: { spend: 442654.44, impressions: 1772459, linkClicks: 82747, lpv: 76911, atc: 6844, ic: 2089, purchases: 1026, revenue: 1806983.64 }, range, accountName: "Studio" });
     ok("the report puts the plan beside delivered the way the Meta Report sheet does (ROAS 4.08, CPP 431.44, CTR 4.67%)", Math.abs(rep.total.delivered.roas - 4.0821) < 0.001 && Math.abs(rep.total.delivered.cpp - 431.44) < 0.02 && Math.abs(rep.total.delivered.ctr - 0.046685) < 1e-5 && Math.abs(rep.summary.budgetConsumed - 0.4427) < 0.001 && rep.lines[0].delivered && rep.summary.projectedSpend > 1e6, JSON.stringify(rep.summary));
     const names = reportSheets(rep).map((s) => s.name).join();
@@ -820,6 +820,50 @@ export async function runLaunchTests() {
     ok("no delivery last month means no suggestion, not made-up numbers", suggestFromTotals({ spend: 0, impressions: 0, linkClicks: 0, lpv: 0, atc: 0, ic: 0, purchases: 0, revenue: 0 }).empty && suggestFromTotals(null).empty);
     const r1 = suggestRange("2026-12", new Date("2026-12-16T10:00:00Z")), r2 = suggestRange("2026-12", new Date("2026-11-07T10:00:00Z")), r3 = suggestRange("2026-12", new Date("2026-11-01T10:00:00Z"));
     ok("the suggestion reads the month before the plan month: all of it when over, up to yesterday while it runs, nothing before it has a complete day", previousMonth("2026-01") === "2025-12" && r1.month === "2026-11" && r1.until === "2026-11-30" && !r1.partial && r2.until === "2026-11-06" && r2.partial && r3 === null, JSON.stringify({ r1, r2, r3 }));
+    // the export's formulas: every formula cell is recalculated here from the other cells and must equal the value stored beside it
+    const colIdx = (L) => L.split("").reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+    const colL = (i) => { let k = i + 1, t = ""; while (k > 0) { const r = (k - 1) % 26; t = String.fromCharCode(65 + r) + t; k = Math.floor((k - 1) / 26); } return t; };
+    const checkFormulas = (sheets) => {
+      const grid = {}; for (const sh of sheets) { grid[sh.name] = {}; sh.rows.forEach((row, r) => row.forEach((c, ci) => { grid[sh.name][`${colL(ci)}${r + 1}`] = c && typeof c === "object" ? c : { v: c }; })); }
+      const memo = new Map(); let count = 0; const bad = [];
+      const val = (sheet, ref) => { const key = `${sheet}!${ref}`; if (memo.has(key)) return memo.get(key); const cell = grid[sheet]?.[ref]; const out = !cell ? null : cell.f !== undefined ? calc(cell.f, sheet) : cell.v ?? null; memo.set(key, out); return out; };
+      const calc = (src, sheet) => {
+        const toks = []; const re = /\s*(?:('(?:[^']|'')+'!)?([A-Z]+\d+)(?::([A-Z]+\d+))?|(\d+\.?\d*)|([A-Z]+)\(|("[^"]*")|(.))/y; let m;
+        while (re.lastIndex < src.length && (m = re.exec(src))) toks.push(m);
+        let p = 0; const peek = () => toks[p]; const op = (c) => peek() && peek()[7] === c;
+        const num = (x) => (x == null || x === "" ? 0 : x);
+        const refs = (m2) => { const sh = m2[1] ? m2[1].slice(1, -2).replace(/''/g, "'") : sheet; if (!m2[3]) return [val(sh, m2[2])]; const [, c1, r1] = /([A-Z]+)(\d+)/.exec(m2[2]); const [, c2, r2] = /([A-Z]+)(\d+)/.exec(m2[3]); const out = []; for (let c = colIdx(c1); c <= colIdx(c2); c++) for (let r = Number(r1); r <= Number(r2); r++) out.push(val(sh, `${colL(c)}${r}`)); return out; };
+        const factor = () => {
+          const t = peek(); p++;
+          if (t[7] === "(") { const v = expr(); p++; return v; }
+          if (t[7] === "-") return -num(factor());
+          if (t[4] !== undefined) return Number(t[4]);
+          if (t[6] !== undefined) return t[6].slice(1, -1);
+          if (t[5] !== undefined) { const args = []; while (!op(")")) { if (op(",")) { p++; continue; } const save = p; try { args.push({ v: expr() }); } catch (e) { args.push({ err: e }); if (p === save) p++; while (!op(",") && !op(")")) p++; } } p++; if (t[5] === "IFERROR") return args[0].err ? args[1].v : args[0].v; if (t[5] === "SUM") return args.reduce((a, x) => a + num(x.v), 0); throw new Error(`function ${t[5]}`); }
+          if (t[2]) { if (t[3]) return refs(t).reduce((a, x) => a + (typeof x === "number" ? x : 0), 0); return refs(t)[0]; }
+          throw new Error(`token ${t[0]}`);
+        };
+        const term = () => { let v = factor(); while (op("*") || op("/")) { const o = peek()[7]; p++; const r = factor(); if (o === "*") v = num(v) * num(r); else { if (!num(r)) throw new Error("div0"); v = num(v) / num(r); } } return v; };
+        const expr = () => { let v = term(); while (op("+") || op("-")) { const o = peek()[7]; p++; const r = term(); v = o === "+" ? num(v) + num(r) : num(v) - num(r); } return v; };
+        return expr();
+      };
+      for (const sh of sheets) sh.rows.forEach((row, r) => row.forEach((c, ci) => { if (c && typeof c === "object" && c.f !== undefined) { count++; let got; try { got = val(sh.name, `${colL(ci)}${r + 1}`); } catch (e) { got = `ERR ${e.message}`; } if (typeof c.v === "number" && !(typeof got === "number" && Math.abs(got - c.v) <= 1e-6 * Math.max(1, Math.abs(c.v)))) bad.push(`${sh.name}!${colL(ci)}${r + 1} ${c.f} = ${got}, stored ${c.v}`); } }));
+      return { count, bad };
+    };
+    const c1 = checkFormulas(reportSheets(rep));
+    ok("every formula in the Excel export (single plan line, with delivered) works out to the value stored beside it", c1.count > 80 && c1.bad.length === 0, `${c1.count} formulas; ${c1.bad.slice(0, 4).join(" | ")}`);
+    const second = reinterpretLine({ raw: {}, labels: { objective: "Conversion", targeting: "Interest" } }, { cost: 500000, ctr: 0.04, cpc: 5, clickToLpv: 0.9, clickToAtc: 0.1, atcToIc: 0.25, icToPur: 0.5, aov: 1500 });
+    const two = buildMetaLtReport({ plan: { month: "2026-11", lines: [stored.lines[0], { labels: second.labels, values: Object.fromEntries(second.fields.map((x) => [x.key, x.value])) }] }, delivered: { spend: 442654.44, impressions: 1772459, linkClicks: 82747, lpv: 76911, atc: 6844, ic: 2089, purchases: 1026, revenue: 1806983.64 }, range, accountName: "Studio" });
+    const c2 = checkFormulas(reportSheets(two));
+    ok("and with two plan lines (Total row sums, ratios from the sums, Summary pointing at the totals)", c2.count > c1.count && c2.bad.length === 0 && Math.abs(two.total.planned.cost - 1.5e6) < 1, c2.bad.slice(0, 4).join(" | "));
+    const none = buildMetaLtReport({ plan: stored, delivered: null, range: reportRange("2026-12", new Date("2026-11-07T10:00:00Z")), accountName: "Studio" });
+    const c3 = checkFormulas(reportSheets(none));
+    ok("and for a month with nothing delivered yet (blank delivered, no #DIV/0!)", c3.bad.length === 0 && (await readXlsx(buildWorkbook({ sheets: reportSheets(none) }))).length === 3, c3.bad.slice(0, 3).join(" | "));
+    const typedOver = { ...stored, lines: [{ labels: stored.lines[0].labels, values: { ...stored.lines[0].values, impressions: 5000000 } }] };
+    const c4 = checkFormulas(reportSheets(buildMetaLtReport({ plan: typedOver, delivered: null, range, accountName: "Studio" })));
+    const planSheet = reportSheets(buildMetaLtReport({ plan: typedOver, delivered: null, range, accountName: "Studio" }))[1];
+    ok("a plan value the person typed over keeps its number instead of a formula that would undo it", c4.bad.length === 0 && planSheet.rows[3][6].f === undefined && planSheet.rows[3][6].v === 5000000 && planSheet.rows[3][7].f !== undefined);
+    ok("the file asks Excel to recalculate on opening", Buffer.from(buildWorkbook({ sheets: reportSheets(rep) })).toString("latin1").includes("fullCalcOnLoad"));
     ok("delivered numbers of nothing are not invented", deliveredMetrics(null) === null && deliveredMetrics({ spend: 0, impressions: 0, linkClicks: 0, lpv: 0, atc: 0, ic: 0, purchases: 0, revenue: 0 }).roas === null);
   }
   // no cancels
