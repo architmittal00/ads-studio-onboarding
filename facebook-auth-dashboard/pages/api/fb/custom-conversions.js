@@ -2,7 +2,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
 import { graphGetAllPages } from "@/lib/facebookGraph";
 
-const MAX_ACCOUNTS = 10;
+const MAX_ACCOUNTS = 20;
 
 // Meta's documented action_type for reading a saved custom conversion's
 // count/value out of an Insights row's actions/action_values array — not
