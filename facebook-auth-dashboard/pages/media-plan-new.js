@@ -42,12 +42,13 @@ async function api(path, { method = "GET", body } = {}) {
   return json;
 }
 
-// what the input box shows and reads: a rate as a percent number (5.35), anything else as a plain number
-const toDisplay = (v, kind) => (v == null ? "" : String(+(kind === "rate" ? v * 100 : v).toFixed(4)));
+// what the input box shows and reads: at most two decimals; a rate as a percent number (5.35), a count as a whole number, anything else as a plain number
+const toDisplay = (v, kind) => (v == null ? "" : String(kind === "count" ? Math.round(v) : +(kind === "rate" ? v * 100 : v).toFixed(2)));
 function fromDisplay(str, kind) {
   const s = String(str).replace(/[₹,%\s]|rs\.?/gi, "");
   if (s === "" || !Number.isFinite(Number(s))) return null;
-  return kind === "rate" ? Number(s) / 100 : Number(s);
+  const v = Math.round(Number(s) * 100) / 100; // two decimals at most, whatever was typed
+  return kind === "rate" ? v / 100 : v;
 }
 
 const CHIP = {
@@ -152,7 +153,7 @@ function UploadTab({ account, accountId, onSaved }) {
     try {
       const d = await api(`/api/lt-plan/suggest?accountId=${accountId}&month=${month}`);
       if (d.empty) { setSuggest({ loading: false, data: null, error: d.reason, used: false }); return; }
-      setTyped((t) => ({ ...t, 0: Object.fromEntries(INPUTS.filter((i) => d.values[i.key] != null).map((i) => [i.key, toDisplay(i.kind === "money" && i.key !== "cost" ? +d.values[i.key].toFixed(2) : d.values[i.key], i.kind)])) }));
+      setTyped((t) => ({ ...t, 0: Object.fromEntries(INPUTS.filter((i) => d.values[i.key] != null).map((i) => [i.key, toDisplay(d.values[i.key], i.kind)])) }));
       setSuggest({ loading: false, data: d, error: "", used: true });
       track("lt_plan_suggested", { partial: !!d.partial });
     } catch (e) { setSuggest({ loading: false, data: null, error: e.message, used: false }); }
@@ -245,11 +246,11 @@ function UploadTab({ account, accountId, onSaved }) {
                 {parsed.note && <div className={styles.muted} style={{ fontSize: 12 }}>{parsed.note}</div>}
                 {parsed.unknownHeaders?.length > 0 && <div className={styles.muted} style={{ fontSize: 12 }}>Columns I did not use: {parsed.unknownHeaders.join(", ")}.</div>}
               </>
-            ) : <div className={styles.muted} style={{ fontSize: 13 }}>Worked out from your eight numbers with the media plan formulae. Change a number above and this follows.</div>}
+            ) : <div className={styles.muted} style={{ fontSize: 13 }}>Worked out from your eight numbers with the media plan formulae. Change a number above and this follows, or type over any value below (it then shows as “You entered”).</div>}
             {monthMismatch && <div className={styles.error} style={{ fontSize: 12 }}>The sheet says “{monthName}” but you chose {monthLabel(month)}. Check the month above.</div>}
             {missing > 0 && <div className={styles.error} style={{ fontSize: 12 }}>{mode === "manual" ? `Fill the remaining numbers above (${missing} value${missing > 1 ? "s" : ""} still cannot be worked out).` : `${missing} value${missing > 1 ? "s" : ""} could not be read or worked out. Fill the red rows.`}</div>}
           </section>
-          {lines.map((l, i) => <ReviewLine key={i} line={l} index={i} entered={typed[i] || {}} onEdit={onEdit} many={lines.length > 1} readOnly={mode === "manual"} title={mode === "manual" ? "The plan" : undefined} />)}
+          {lines.map((l, i) => <ReviewLine key={i} line={l} index={i} entered={typed[i] || {}} onEdit={onEdit} many={lines.length > 1} title={mode === "manual" ? "The plan" : undefined} />)}
           <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <strong>3. Save</strong>
             <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
@@ -442,7 +443,7 @@ function ReportTab({ account, accountId, refreshKey }) {
               <div>
                 <strong>{d.title} — {d.accountName}</strong>
                 <div className={styles.muted} style={{ fontSize: 12 }}>
-                  {monthLabel(d.month)} · {d.range.state === "not_started" ? "the month has not started, so there is nothing delivered yet" : `delivered ${dayText(d.range.since)} to ${dayText(d.range.through)} (${d.range.days} of ${d.range.monthDays} days${d.range.state === "complete" ? ", month over" : ""})`}
+                  {monthLabel(d.month)} · {d.range.state === "not_started" ? "no complete day yet, so nothing is delivered yet (reports run up to yesterday)" : `delivered ${dayText(d.range.since)} to ${dayText(d.range.through)} (${d.range.days} of ${d.range.monthDays} days${d.range.state === "complete" ? ", month over" : ", up to yesterday"})`}
                   {d.uploadedBy ? ` · plan saved by ${d.uploadedBy}` : ""}
                 </div>
               </div>

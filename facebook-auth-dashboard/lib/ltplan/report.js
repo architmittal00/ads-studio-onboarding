@@ -22,15 +22,20 @@ const iso = (d) => d.toISOString().slice(0, 10);
 /** Today's date in India (where the team works), as YYYY-MM-DD. */
 export const todayIST = (now = new Date()) => iso(new Date(now.getTime() + 5.5 * 3600 * 1000));
 
-/** The days a report covers for a plan month ("2026-11"): from the 1st to today, or to the month's end once it is over; none before it starts. */
+/**
+ * The days a report covers for a plan month ("2026-11"): from the 1st up to YESTERDAY (today is not over, so its numbers are partial), or to the month's end once
+ * the month is over. Before the month has a complete day (before it starts, or on the 1st) there is nothing to report yet.
+ */
 export function reportRange(month, now = new Date()) {
   const since = `${month}-01`;
   const [y, m] = month.split("-").map(Number);
   const end = iso(new Date(Date.UTC(y, m, 0)));
   const today = todayIST(now);
-  if (today < since) return { since, until: end, through: null, state: "not_started", days: 0, monthDays: Number(end.slice(8)) };
-  const through = today < end ? today : end;
-  return { since, until: end, through, state: today <= end ? "running" : "complete", days: Number(through.slice(8)), monthDays: Number(end.slice(8)) };
+  const yesterday = iso(new Date(new Date(`${today}T00:00:00Z`).getTime() - 86400000));
+  const monthDays = Number(end.slice(8));
+  if (yesterday < since) return { since, until: end, through: null, state: "not_started", days: 0, monthDays };
+  const through = yesterday < end ? yesterday : end;
+  return { since, until: end, through, state: yesterday < end ? "running" : "complete", days: Number(through.slice(8)), monthDays };
 }
 
 /**
