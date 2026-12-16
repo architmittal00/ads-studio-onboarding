@@ -31,7 +31,7 @@ function Avatar() {
   return <div aria-hidden style={{ width: 28, height: 28, borderRadius: 999, flex: "none", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 800, background: "var(--accent, #6d4aff)", color: "#fff" }}>✦</div>;
 }
 
-export default function AudienceChat({ accountId, onUseManually }) {
+export default function AudienceChat({ accountId, blocked, onUseManually }) {
   const [msgs, setMsgs] = useState([]);        // [{ role: "user", text } | { role: "assistant", reply, business, suggestions, notes, error }]
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -153,7 +153,7 @@ export default function AudienceChat({ accountId, onUseManually }) {
       {chosen.length > 0 && (
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, borderTop: "1px solid var(--border)", padding: "10px 20px" }}>
           <span style={{ fontSize: 13 }}>{chosen.length} selected{chosen.length >= MAX_PICK ? " (the most at once)" : ""}</span>
-          <button type="button" className={styles.btnPrimary} disabled={!accountId || creating} onClick={openConfirm} title={accountId ? "" : "Select an ad account first"}>{creating && !confirm ? "Checking…" : `Create ${chosen.length} audience${chosen.length > 1 ? "s" : ""}`}</button>
+          <button type="button" className={styles.btnPrimary} disabled={!accountId || !!blocked || creating} onClick={openConfirm} title={blocked || (accountId ? "" : "Select an ad account first")}>{creating && !confirm ? "Checking…" : `Create ${chosen.length} audience${chosen.length > 1 ? "s" : ""}`}</button>
         </div>
       )}
       {error && !confirm && <div className={styles.error} style={{ margin: "0 20px 10px" }}>{error}</div>}

@@ -8,6 +8,7 @@ import Loader from "@/components/Loader";
 import LabeledPill from "@/components/LabeledPill";
 import AccountSelect from "@/components/AccountSelect";
 import AudienceChat from "@/components/AudienceChat";
+import { ALLOWED_BM_ID, BM_BLOCK_MESSAGE } from "@/lib/audience/allowedBm";
 import { useAccounts } from "@/components/AccountProvider";
 import { CloseIcon } from "@/components/icons";
 import { track } from "@/lib/analytics";
@@ -94,7 +95,9 @@ export default function AudienceBuilderPage() {
   }, [opts.categories, level, search]);
 
   const account = adAccounts.find((a) => a.id === selectedAccountId);
-  const canCreate = opts.ready && hasChoice && !!selectedAccountId && label.trim() && est.data && !est.loading && !est.error;
+  // only ad accounts of one business manager may get audiences (the server checks it too)
+  const blocked = account && account.business?.id !== ALLOWED_BM_ID ? BM_BLOCK_MESSAGE : "";
+  const canCreate = !blocked && opts.ready && hasChoice && !!selectedAccountId && label.trim() && est.data && !est.loading && !est.error;
 
   async function openConfirm() {
     setCreateError(""); setCreating(true);
@@ -150,6 +153,8 @@ export default function AudienceBuilderPage() {
             <div className={styles.card}>The audience data has not been uploaded yet. Please check back soon.</div>
           )}
 
+          {opts.ready && blocked && <div className={styles.error}>{blocked}</div>}
+
           {opts.ready && (
             <div role="tablist" style={{ display: "flex", gap: 8 }}>
               {[["chat", "✦ Ask AI"], ["manual", "Pick manually"]].map(([k, label]) => (
@@ -159,7 +164,7 @@ export default function AudienceBuilderPage() {
             </div>
           )}
 
-          {opts.ready && <div hidden={mode !== "chat"}><AudienceChat accountId={selectedAccountId} onUseManually={useSelection} /></div>}
+          {opts.ready && <div hidden={mode !== "chat"}><AudienceChat accountId={selectedAccountId} blocked={blocked} onUseManually={useSelection} /></div>}
 
           {opts.ready && mode === "manual" && (
             <div style={{ display: "grid", gap: 20, gridTemplateColumns: "minmax(0, 1.5fr) minmax(300px, 1fr)", alignItems: "start" }}>
