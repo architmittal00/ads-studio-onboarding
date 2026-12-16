@@ -78,6 +78,15 @@ async function checked(raw, { manifest, estimate }) {
   return { tier, tierLabel: TIERS[tier].label, name: String(raw?.name || "").replace(/\s+/g, " ").trim().slice(0, 60) || categories.map((c) => c.cat).join(", ").slice(0, 60), why: String(raw?.why || "").replace(/\s+/g, " ").trim().slice(0, 240), selection, estimate: size.estimate, low: size.low, high: size.high, exact: !!size.exact, total: size.total, conditions: built.conditions, filters: Object.keys(activeFilters(selection, manifest) || {}) };
 }
 
+const crore = (n) => (n >= 1e7 ? `${+(n / 1e7).toFixed(2)} Cr` : n >= 1e5 ? `${+(n / 1e5).toFixed(2)} L` : Math.round(n).toLocaleString("en-IN"));
+/** One finished line per suggestion with the size already written out: the chat pastes it, so no figure is retyped (and lost). */
+export function displayLine(s, n) {
+  const size = s.exact ? `${crore(s.estimate)} people (exact)` : `about ${crore(s.estimate)} people (likely ${crore(s.low)} to ${crore(s.high)})`;
+  const cats = s.selection.categories.map((c) => c.cat.replace(/_/g, " ")).join(", ");
+  const filters = s.filters?.length ? `; filters: ${s.filters.map((f) => f.replace(/_/g, " ")).join(", ")}` : "";
+  return `${n}. [${s.tierLabel}] ${s.name}: ${size}. ${s.why} (${cats || "any category"}${filters})`;
+}
+
 export async function planAudiences({ messages, manifest, estimate, readPage, chatJson }) {
   const turns = (messages || []).filter((m) => m && typeof m.text === "string").slice(-8);
   const last = [...turns].reverse().find((m) => m.role === "user");
@@ -116,7 +125,7 @@ export async function planAudiences({ messages, manifest, estimate, readPage, ch
   }
   suggestions.sort((a, b) => TIERS[a.tier].order - TIERS[b.tier].order);
   suggestions.splice(MAX_SUGGESTIONS);
-  suggestions.forEach((s, i) => { s.id = `a${i + 1}`; });
+  suggestions.forEach((s, i) => { s.id = `a${i + 1}`; s.display = displayLine(s, i + 1); });
   if (!suggestions.length) return { reply: "I could not match that to the categories in our data. Tell me more about what the brand sells, or paste its website address.", business: brand.business || "", suggestions: [], notes };
   return { reply: String(picked.reply || "").slice(0, 600) || `Here are ${suggestions.length} audiences to try.`, business: brand.business || "", suggestions, notes };
 }
