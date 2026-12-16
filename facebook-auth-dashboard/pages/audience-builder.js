@@ -7,6 +7,7 @@ import Layout from "@/components/Layout";
 import Loader from "@/components/Loader";
 import LabeledPill from "@/components/LabeledPill";
 import AccountSelect from "@/components/AccountSelect";
+import AudienceChat from "@/components/AudienceChat";
 import { useAccounts } from "@/components/AccountProvider";
 import { CloseIcon } from "@/components/icons";
 import { track } from "@/lib/analytics";
@@ -82,6 +83,8 @@ export default function AudienceBuilderPage() {
     return () => clearTimeout(t);
   }, [selection, opts.ready, hasChoice]);
 
+  // a suggestion from the chat, opened in the filters to adjust by hand
+  const useSelection = (sel) => { const { categories = [], ...f } = sel || {}; setFlt(f); setCats(categories); window.scrollTo({ top: 420, behavior: "smooth" }); };
   const toggleFlt = (f, v) => setFlt((cur) => { const has = cur[f]?.includes(v); const next = has ? cur[f].filter((x) => x !== v) : [...(cur[f] || []), v]; return { ...cur, [f]: next }; });
   const toggleCat = (lvl, cat) => setCats((cur) => (cur.some((c) => c.lvl === lvl && c.cat === cat) ? cur.filter((c) => !(c.lvl === lvl && c.cat === cat)) : [...cur, { lvl, cat }]));
   const shownCats = useMemo(() => {
@@ -145,6 +148,8 @@ export default function AudienceBuilderPage() {
           {!opts.loading && !opts.ready && !opts.error && (
             <div className={styles.card}>The audience data has not been uploaded yet. Please check back soon.</div>
           )}
+
+          {opts.ready && <AudienceChat accountId={selectedAccountId} onUseManually={useSelection} />}
 
           {opts.ready && (
             <div style={{ display: "grid", gap: 20, gridTemplateColumns: "minmax(0, 1.5fr) minmax(300px, 1fr)", alignItems: "start" }}>

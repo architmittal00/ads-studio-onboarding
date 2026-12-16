@@ -10,6 +10,7 @@ import { judgeAnswer, insertAddition, repairAnswer } from "../verify";
 import { rankOverlaps } from "../tools";
 import { runLookup, metaApiRead } from "../lookupTools";
 import { SKILL_IDS as ORCH_IDS } from "../skills";
+import { planAudiences, urlsIn, searchCategories } from "../../audience/planner";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName, reviewPlan, executePlan } from "../launchPlan";
 import { buildRequest, appAction, prepareWrite, runRead } from "../appActions";
@@ -720,6 +721,38 @@ export async function runLaunchTests() {
     ok("a repaired answer keeps its chart marker and follow-ups", /Retargeting/.test(good.text) && /\[\[v1\]\]/.test(good.text) && /```followups/.test(good.text), good.text);
     ok("NEED_DATA means no repair", (await repairAnswer({ question: "why", answer, evidence: "e", problems: [{ text: "x" }], complete: mk("NEED_DATA") })).text === "");
     ok("a repair that shrinks the answer is rejected", (await repairAnswer({ question: "why", answer, evidence: "e", problems: [{ text: "x" }], complete: mk("ok") })).text === "");
+  }
+  // audience planner: the model only chooses; every name is checked against the data and every size comes from the data
+  {
+    const cat = (lvl, cat, n, parent) => ({ kind: "category", lvl, cat, n, ...(parent ? { parent } : {}) });
+    const yn = { values: { "0": "no", "1": "yes" } };
+    const manifest = { filters: { gender: { values: { "0": "u", "1": "m", "2": "f" } }, high_value_shopper: yn, prepaid_affinity: yn, frequent_shoppers: yn, rto_risk: { values: { low: "l", med: "m", high: "h" } } }, sketches: [cat("l1", "health_&_beauty", 9e6), cat("l2", "skin_care", 4e6, "health_&_beauty"), cat("l2", "hair_care", 3e6, "health_&_beauty"), cat("l3", "face_wash", 9e5, "skin_care"), cat("l3", "shampoo", 8e5, "hair_care"), cat("l2", "makeup", 2e6, "health_&_beauty"), cat("l3", "tiny_thing", 50, "makeup")] };
+    const estimate = async (sel) => { const n = sel.categories.reduce((a, c) => a + manifest.sketches.find((x) => x.cat === c.cat).n, 0) / (sel.gender ? 2 : 1); return { estimate: n, low: n, high: n, exact: sel.categories.length < 2, total: 1e8 }; };
+    const seen = [];
+    const readPage = async (u) => { seen.push(u); if (/broken/.test(u)) throw new Error("The page answered with status 404"); return { url: u, title: "Face wash and shampoo", meta_description: "skin and hair", headings: ["Face wash", "Shampoo"], buttons_and_links_text: [], page_text_excerpt: "Buy face wash and shampoo" }; };
+    const replies = (step2) => { let n = 0; return async () => (++n === 1 ? JSON.stringify({ business: "A skin and hair care brand", sells: ["face wash", "shampoo"], related: ["makeup"], explore: [] }) : JSON.stringify(step2)); };
+    const two = { reply: "Here you go.", audiences: [
+      { tier: "explore", name: "High value skin", why: "w", categories: [{ lvl: "l2", cat: "skin_care" }], filters: { high_value_shopper: ["1"] } },
+      { tier: "match", name: "Face wash", why: "w", categories: [{ lvl: "l3", cat: "face_wash" }], filters: {} },
+      { tier: "adjacent", name: "Hair", why: "w", categories: [{ lvl: "l2", cat: "hair_care" }, { lvl: "l2", cat: "makeup" }] },
+      { tier: "match", name: "Invented", why: "w", categories: [{ lvl: "l3", cat: "unicorn_food" }] },
+      { tier: "adjacent", name: "Too small", why: "w", categories: [{ lvl: "l3", cat: "tiny_thing" }] },
+      { tier: "match", name: "Face wash again", why: "w", categories: [{ lvl: "l3", cat: "face_wash" }] },
+      { tier: "explore", name: "Bad filter", why: "w", categories: [{ lvl: "l3", cat: "shampoo" }], filters: { rto_risk: ["extreme"], gender: ["2"] } },
+      { tier: "explore", name: "Sixth", why: "w", categories: [{ lvl: "l1", cat: "health_&_beauty" }] },
+    ] };
+    const out = await planAudiences({ messages: [{ role: "user", text: "suggest audiences for a competitor https://www.rival-skin.in/shop and also https://broken.example.com" }], manifest, estimate, readPage, chatJson: replies(two) });
+    ok("planner reads every public address the person gave, a competitor's included, and says when one cannot be read", seen.length === 2 && out.notes.some((n) => /broken/.test(n)), JSON.stringify({ seen, notes: out.notes }));
+    ok("planner never keeps a category that is not in the data, a duplicate or an audience under 100 people", !out.suggestions.some((s) => /Invented|again|Too small/.test(s.name)), out.suggestions.map((s) => s.name).join(","));
+    ok("planner returns at most five, close matches first, then related, then explore", out.suggestions.length <= 5 && out.suggestions[0].tier === "match" && out.suggestions.map((s) => s.tier).join(",") === [...out.suggestions.map((s) => s.tier)].sort((a, b) => ["match", "adjacent", "explore"].indexOf(a) - ["match", "adjacent", "explore"].indexOf(b)).join(","), out.suggestions.map((s) => s.tier + ":" + s.name).join(" | "));
+    ok("planner drops a filter value that does not exist and keeps the real one", (() => { const s = out.suggestions.find((x) => x.name === "Bad filter"); return s && !s.selection.rto_risk && s.selection.gender?.[0] === "2"; })(), JSON.stringify(out.suggestions.find((x) => x.name === "Bad filter")));
+    ok("planner sizes come from the data (exact for one category, a range for several)", out.suggestions.find((x) => x.name === "Face wash")?.estimate === 9e5 && out.suggestions.find((x) => x.name === "Hair")?.exact === false);
+    const none = await planAudiences({ messages: [{ role: "user", text: "audiences for me" }], manifest, estimate, readPage, chatJson: async () => JSON.stringify({ business: "", ask: "What does the brand sell?", sells: [] }) });
+    ok("planner asks instead of guessing when it cannot tell what is sold", !none.suggestions.length && /sell/.test(none.reply));
+    ok("planner finds addresses written with or without https", urlsIn("see https://a.example.com/x. and thestudiobagru.com, plus www.rival.in/p").length === 2 && urlsIn("people who buy honey").length === 0, JSON.stringify(urlsIn("see https://a.example.com/x. and thestudiobagru.com, plus www.rival.in/p")));
+    ok("category search matches plurals and parents", searchCategories(manifest, ["face washes", "hair"]).map((c) => c.cat).join() .includes("face_wash") && searchCategories(manifest, ["hair"]).some((c) => c.cat === "shampoo"));
+    const six = await prepareWrite({ actionId: "create_audiences", params: { audiences: Array.from({ length: 6 }, (_, i) => ({ audienceName: `A${i}`, selection: { categories: [] } })) }, token: "t", accountId: "act_1", userText: "", app: null });
+    ok("six audiences at once are refused before anything is prepared", !six.ok && /At most 5/.test(six.problem), JSON.stringify(six));
   }
   // no cancels
   {
