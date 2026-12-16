@@ -48,6 +48,7 @@ const LINKS = [
   { href: "/copy-ads", label: "Copy Ads", icon: CopyIcon },
   { href: "/partnership-ads", label: "Partnership Ads", icon: HandshakeIcon },
   { href: "/media-plan", label: "Media Plan", icon: CalendarIcon },
+  { href: "/media-plan-new", label: "Media Plan (new)", icon: CalendarIcon },
   { href: "/catalog-ads", label: "Catalog Ads", icon: TagIcon },
   { href: "/audience-builder", label: "Audience Builder", icon: FilterIcon },
   { href: "/launch", label: "Launch Campaign", icon: RocketIcon },

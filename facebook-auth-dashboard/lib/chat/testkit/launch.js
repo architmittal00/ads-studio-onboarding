@@ -12,6 +12,12 @@ import { runLookup, metaApiRead } from "../lookupTools";
 import { SKILL_IDS as ORCH_IDS } from "../skills";
 import { planAudiences, urlsIn, searchCategories } from "../../audience/planner";
 import { accountInAllowedBm } from "../../audience/createAudience";
+import { buildWorkbook } from "../../xlsxWriter";
+import { readXlsx, parseCsv } from "../../ltplan/xlsxReader";
+import { interpretWorkbook, reinterpretLine } from "../../ltplan/interpret";
+import { parseValue } from "../../ltplan/metrics";
+import { buildMetaLtReport, reportRange, deliveredMetrics } from "../../ltplan/report";
+import { reportSheets } from "../../ltplan/reportWorkbook";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName, reviewPlan, executePlan } from "../launchPlan";
 import { buildRequest, appAction, prepareWrite, runRead } from "../appActions";
@@ -759,6 +765,40 @@ export async function runLaunchTests() {
     ok("audience upload is allowed only for ad accounts of the allowed business", accountInAllowedBm({ business: { id: "700854316695918" } }) && !accountInAllowedBm({ business: { id: "123" } }) && !accountInAllowedBm({}) && !accountInAllowedBm(null));
     const six = await prepareWrite({ actionId: "create_audiences", params: { audiences: Array.from({ length: 6 }, (_, i) => ({ audienceName: `A${i}`, selection: { categories: [] } })) }, token: "t", accountId: "act_1", userText: "", app: null });
     ok("six audiences at once are refused before anything is prepared", !six.ok && /At most 5/.test(six.problem), JSON.stringify(six));
+  }
+  // media plan (new): reading an uploaded plan, filling what it lacks, the report of plan vs delivered
+  {
+    const plan = [[], [null, "Meta Media Plan"], [null, "Objective", "Platform", "Targeting", "Month", "Planned Cost", "Impressions", "Clicks", "CTR", "CPC", "CPM", "LP View", "Click to LPV", "ATC", "Click To ATC", "Checkout Initiated", "ATC to IC", "IC to Pur", "Purchases", "Revenue", "ROAS", "CPP", "AOV", "CVR"],
+      [null, "Conversion", "Meta", "Advantage+", "November", 1000000, 4346881.1, 232558.1, 0.0535, 4.3, 230.05, 215116.3, 0.925, 25860.5, 0.1112, 5404.8, 0.209, 0.536, 2897, 4837978, 4.838, 345.19, 1670, 0.01246],
+      [null, null, null, null, null, 1000000, 4346881.1, 232558.1, 0.0535, 4.3],
+      [],
+      [null, "Google Media Plan- (Conversion)"], [null, "Ad Unit", "Placement", "Platform", "Targeting", "Category", "Buy Type", "Month", "Total Cost", "Impressions", "Clicks", "CTR", "CPC"], [null, "Perfmax", "Product", "Perfmax", "x", null, "CPC", null, 300000, 1000000, 40000, 0.04, 7.5]];
+    const bytes = buildWorkbook({ sheets: [{ name: "Summary", rows: [["x"]] }, { name: "Media Plan", rows: plan }] });
+    const sheets = await readXlsx(bytes);
+    ok("an .xlsx written by the app is read back: sheets, numbers and text", sheets.length === 2 && sheets[1].name === "Media Plan" && sheets[1].rows[3][5] === 1000000 && sheets[1].rows[3][1] === "Conversion");
+    const out = interpretWorkbook(sheets);
+    ok("the Meta block of a Media Plan sheet is found; the plan line is read, the total row and the Google block are left out", !out.error && out.lines.length === 1 && out.lines[0].labels.targeting === "Advantage+" && out.lines[0].missing.length === 0 && out.lines[0].fields.every((f) => f.status === "read"), JSON.stringify(out.error || out.lines.map((l) => l.missing)));
+    const only = interpretWorkbook([{ name: "Media Plan", rows: plan.slice(5) }]);
+    ok("a sheet with only the Google plan is refused with a clear reason", /Google/.test(only.error || ""), only.error);
+    ok("no sheet named like a media plan (and several sheets) is refused and lists the sheets", /Summary, Other/.test(interpretWorkbook([{ name: "Summary", rows: [] }, { name: "Other", rows: [] }]).error || ""));
+    const csv = interpretWorkbook([{ name: "plan", rows: parseCsv('Objective,Platform,Targeting,Month,Planned Cost,CTR,CPC,Click to LPV,Click To ATC,ATC to IC,IC to Pur,AOV\nConversion,Meta,Adv,November,"₹10,00,000",5.35%,4.3,92.5%,11.12%,20.9%,53.6%,1670\n') }]);
+    const f = Object.fromEntries(csv.lines[0].fields.map((x) => [x.key, x]));
+    ok("a CSV with only the eight typed-in columns: percents are read, the rest is calculated like the sheet does", Math.abs(f.cost.value - 1e6) < 1 && Math.abs(f.ctr.value - 0.0535) < 1e-9 && f.clicks.status === "calculated" && Math.abs(f.purchases.value - 2897) < 1 && Math.abs(f.roas.value - 4.838) < 0.01 && csv.lines[0].missing.length === 0, JSON.stringify(csv.lines[0].missing));
+    const sparse = interpretWorkbook([{ name: "plan", rows: parseCsv("Objective,Platform,Planned Cost,CTR,CPC\nConversion,Meta,100000,2%,5\n") }]);
+    ok("what cannot be worked out is flagged missing for the person to type, and typing it fills the rest", sparse.lines[0].missing.includes("aov") && reinterpretLine(sparse.lines[0], { aov: 1000, clickToLpv: 0.9, clickToAtc: 0.1, atcToIc: 0.2, icToPur: 0.5 }).missing.length === 0);
+    const bad = interpretWorkbook([{ name: "Media Plan", rows: [["Objective", "Platform", "Planned Cost", "Clicks", "CPC", "CTR"], ["C", "Meta", 1000, 100, 5, 0.02]] }]);
+    ok("a value that disagrees with its own formula (cost 1000, 100 clicks, CPC 5) is warned about", bad.lines[0].warnings.some((w) => /CPC|Clicks/.test(w)), JSON.stringify(bad.lines[0].warnings));
+    ok("money and rate text is understood (1.2L, ₹ 1,00,000, 5%, 0.05)", parseValue("1.2L", "money").value === 120000 && parseValue("₹ 1,00,000", "money").value === 100000 && parseValue("5%", "rate").value === 0.05 && parseValue("0.05", "rate").value === 0.05 && parseValue("5.35", "rate").value === 0.0535 && parseValue("n/a", "money") === null);
+    // the report
+    const vals = out.lines[0].fields.reduce((o, x) => ({ ...o, [x.key]: x.value }), {});
+    const stored = { month: "2026-11", lines: [{ labels: out.lines[0].labels, values: vals }] };
+    const range = reportRange("2026-11", new Date("2026-11-07T10:00:00Z"));
+    ok("a report on 7 November covers 7 days of a 30-day month; a past month is complete; a future month has not started", range.days === 7 && range.state === "running" && range.monthDays === 30 && reportRange("2026-10", new Date("2026-11-07T10:00:00Z")).state === "complete" && reportRange("2026-12", new Date("2026-11-07T10:00:00Z")).state === "not_started");
+    const rep = buildMetaLtReport({ plan: stored, delivered: { spend: 442654.44, impressions: 1772459, linkClicks: 82747, lpv: 76911, atc: 6844, ic: 2089, purchases: 1026, revenue: 1806983.64 }, range, accountName: "Studio" });
+    ok("the report puts the plan beside delivered the way the Meta Report sheet does (ROAS 4.08, CPP 431.44, CTR 4.67%)", Math.abs(rep.total.delivered.roas - 4.0821) < 0.001 && Math.abs(rep.total.delivered.cpp - 431.44) < 0.02 && Math.abs(rep.total.delivered.ctr - 0.046685) < 1e-5 && Math.abs(rep.summary.budgetConsumed - 0.4427) < 0.001 && rep.lines[0].delivered && rep.summary.projectedSpend > 1e6, JSON.stringify(rep.summary));
+    const names = reportSheets(rep).map((s) => s.name).join();
+    ok("the Excel export has the three sheets and reads back", names === "Summary,Media Plan,Meta Report" && (await readXlsx(buildWorkbook({ sheets: reportSheets(rep) }))).length === 3);
+    ok("delivered numbers of nothing are not invented", deliveredMetrics(null) === null && deliveredMetrics({ spend: 0, impressions: 0, linkClicks: 0, lpv: 0, atc: 0, ic: 0, purchases: 0, revenue: 0 }).roas === null);
   }
   // no cancels
   {

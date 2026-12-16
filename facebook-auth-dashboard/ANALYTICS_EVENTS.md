@@ -144,6 +144,7 @@ The endpoint lists come from a grep of the code and are a guide, not a guarantee
 ## Changelog
 
 - **2026-12-15** — Added `audience_created` (`categories`, `estimate`: an audience was sent to the pipeline from the Audience Builder) and `audience_data_uploaded` (`files`: an admin uploaded the audience data); new page `/audience-builder`.
+- **2026-12-16** — Added `lt_plan_read` (`lines`, `missing`: a media plan file was read), `lt_plan_saved` (`replaced`, `lines`), `lt_report_made` (`type`) and `lt_report_downloaded` (`type`); new page `/media-plan-new`.
 - **2026-12-16** — Added `audience_chat_asked` (`hasUrl`: a message sent to the Audience Builder chat) and `audiences_created_from_chat` (`count`, `failed`: audiences created together from the chat suggestions); new page `/audience-admin` (the audience data upload now lives there).
 - **2026-12-15** — Added `product_set_preset` (`preset`, `count`, `source` = `explore` when picked from the Explore Product level) and `product_set_created` (`count`, `preset` or `manual`, `source`); `catalog_tab_opened` can now report tab `newset` (Create Product Set tab / Explore Product level).
 - **2026-12-04** — Added `duplicate_ads_new_creative_confirmed` (Duplicate ads: new creative after a campaign-objective refusal).
