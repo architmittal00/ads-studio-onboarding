@@ -105,6 +105,9 @@
     },
     "pages/api/lt-plan/send.js": {
       "maxDuration": 60
+    },
+    "pages/api/lt-plan/sheet.js": {
+      "maxDuration": 60
     }
   }
 }

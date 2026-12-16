@@ -245,10 +245,23 @@ function ShareCard({ report, accountId, month, type, accountName }) {
     catch (e) { setError(e.message); }
     setBusy(false);
   }
-  function openSheets() {
-    downloadXlsx(reportFileName(report), reportWorkbookBytes(report));
-    window.open("https://sheets.new", "_blank", "noopener");
-    setSheetHint(true); track("lt_report_opened_in_sheets", { type });
+  // A real Google Sheet when the server has the Google keys (opened in a new tab, shared with the person's own Google address); otherwise the Excel is downloaded
+  // and a blank Google Sheet opened to import it into.
+  async function openSheets() {
+    setBusy(true); setError(""); setSheetHint(false);
+    const tab = window.open("", "_blank"); // opened now so the click is allowed; pointed at the sheet when it is ready
+    try {
+      const j = await api("/api/lt-plan/sheet", { method: "POST", body: { accountId, month, type } });
+      if (tab) tab.location.href = j.url; else window.location.href = j.url;
+      track("lt_report_opened_in_sheets", { type, real: true });
+    } catch (e) {
+      if (e.json?.notConfigured) {
+        downloadXlsx(reportFileName(report), reportWorkbookBytes(report));
+        if (tab) tab.location.href = "https://sheets.new";
+        setSheetHint(true); track("lt_report_opened_in_sheets", { type, real: false });
+      } else { tab?.close(); setError(e.message); }
+    }
+    setBusy(false);
   }
 
   return (
@@ -259,8 +272,8 @@ function ShareCard({ report, accountId, month, type, accountName }) {
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <div><button type="button" className={styles.btnSecondary} onClick={openSheets}>Open in Google Sheets</button></div>
-        {sheetHint && <div className={styles.muted} style={{ fontSize: 12 }}>The Excel file was downloaded and a new Google Sheet opened. In the new sheet choose <b>File → Import → Upload</b>, pick the file, and choose “Replace spreadsheet”. The Summary, Media Plan and Meta Report sheets come as tabs.</div>}
+        <div><button type="button" className={styles.btnSecondary} disabled={busy} onClick={openSheets}>{busy ? "Making the Google Sheet…" : "Open in Google Sheets"}</button></div>
+        {sheetHint && <div className={styles.muted} style={{ fontSize: 12 }}>Google Sheets is not connected on this server yet, so the Excel file was downloaded and a blank Google Sheet opened. In the new sheet choose <b>File → Import → Upload</b>, pick the file, and choose “Replace spreadsheet”. The Summary, Media Plan and Meta Report sheets come as tabs.</div>}
       </div>
 
       <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>

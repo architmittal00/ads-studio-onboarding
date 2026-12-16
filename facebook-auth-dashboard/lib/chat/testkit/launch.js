@@ -19,6 +19,8 @@ import { parseValue } from "../../ltplan/metrics";
 import { buildMetaLtReport, reportRange, deliveredMetrics } from "../../ltplan/report";
 import { reportSheets } from "../../ltplan/reportWorkbook";
 import { reportEmail, EMAIL_RE, sendMail, mailConfigured } from "../../ltplan/mail";
+import { signedAssertion, multipartBody, sheetsConfigured } from "../../ltplan/googleSheets";
+import crypto from "crypto";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName, reviewPlan, executePlan } from "../launchPlan";
 import { buildRequest, appAction, prepareWrite, runRead } from "../appActions";
@@ -804,6 +806,15 @@ export async function runLaunchTests() {
     ok("the report email names the account and month, gives spend vs plan and orders, the sender's note, and says replies go to the sender", /Meta report - Studio - November 2026/.test(mail.subject) && /44\.3% of the budget/.test(mail.text) && /Spends are ahead/.test(mail.text) && /Reply to this email to reach them/.test(mail.text) && /<div/.test(mail.html), mail.text);
     ok("email addresses are checked (no spaces, commas or missing dots)", ["a@b.co", "first.last+x@mail.example.in"].every((e) => EMAIL_RE.test(e)) && ["a b@c.com", "a@b", "a@b.c", "a,b@c.com", "@c.com", "<x@y.com>"].every((e) => !EMAIL_RE.test(e)));
     ok("without the email service keys nothing is sent and the reason is plain", !mailConfigured() && (await sendMail({ to: ["a@b.co"], subject: "s", text: "t" })).ok === false);
+    // Google Sheet: the service-account request and the Drive upload body
+    const kp = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const jwt = signedAssertion({ email: "sa@proj.iam.gserviceaccount.com", key: kp.privateKey.export({ type: "pkcs8", format: "pem" }) }, 1000);
+    const [h, b, sg] = jwt.split(".");
+    const claim = JSON.parse(Buffer.from(b, "base64url").toString());
+    ok("the Google service-account request is a correctly signed RS256 JWT for the Drive scope", JSON.parse(Buffer.from(h, "base64url").toString()).alg === "RS256" && claim.iss === "sa@proj.iam.gserviceaccount.com" && /auth\/drive$/.test(claim.scope) && claim.exp - claim.iat === 3300 && crypto.createVerify("RSA-SHA256").update(`${h}.${b}`).verify(kp.publicKey, Buffer.from(sg, "base64url")));
+    const mp = multipartBody({ name: "n", mimeType: "application/vnd.google-apps.spreadsheet", parents: ["F"] }, new Uint8Array([80, 75, 3, 4]), "BND").toString("latin1");
+    ok("the Drive upload converts the Excel into a Google Sheet inside the shared folder", /^--BND\r\n/.test(mp) && /"mimeType":"application\/vnd.google-apps.spreadsheet"/.test(mp) && /"parents":\["F"\]/.test(mp) && /PK\u0003\u0004\r\n--BND--$/.test(mp));
+    ok("without the Google keys the sheet is not attempted", !sheetsConfigured());
     ok("delivered numbers of nothing are not invented", deliveredMetrics(null) === null && deliveredMetrics({ spend: 0, impressions: 0, linkClicks: 0, lpv: 0, atc: 0, ic: 0, purchases: 0, revenue: 0 }).roas === null);
   }
   // no cancels
