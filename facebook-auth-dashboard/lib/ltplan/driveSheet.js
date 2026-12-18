@@ -6,6 +6,22 @@
 const CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
 const SCOPE = "https://www.googleapis.com/auth/drive.file";
 export const sheetDriveConfigured = () => !!CLIENT_ID;
+/** Who every report sheet is shared with (can edit) as soon as it is made or updated, besides its maker. Comma list; override with NEXT_PUBLIC_LT_SHEET_SHARE. */
+export const DEFAULT_SHEET_SHARE = (process.env.NEXT_PUBLIC_LT_SHEET_SHARE || "archit.mittal@pickrr.com").split(",").map((e) => e.trim()).filter(Boolean);
+
+/** Gives each address edit access to the file (no notification email). -> { shared: [emails], failed: [emails] }; the maker's own address and any Drive refusal land in failed, never throw. */
+async function shareWith(id, token, emails) {
+  const shared = [], failed = [];
+  for (const emailAddress of emails) {
+    try {
+      const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}/permissions?sendNotificationEmail=false`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ type: "user", role: "writer", emailAddress }),
+      });
+      (r.ok ? shared : failed).push(emailAddress);
+    } catch { failed.push(emailAddress); }
+  }
+  return { shared, failed };
+}
 
 let gis = null;
 /** Loads Google's sign-in script (call early, e.g. when the report appears, so the click that follows can open the pop-up at once). */
@@ -46,7 +62,7 @@ export function driveUploadBody(metadata, bytes, boundary) {
  * Replaces the content of a Google Sheet this app made earlier (same file, same link) with fresh Excel bytes; Google converts them again. -> { id, url }.
  * Throws Error("missing") when the file is gone or is not one this person can change (it was made by someone else, or deleted), Error("cancelled") on a closed pop-up.
  */
-export async function updateSheetInMyDrive({ id, bytes }) {
+export async function updateSheetInMyDrive({ id, bytes, share = DEFAULT_SHEET_SHARE }) {
   await loadGoogleSignIn();
   const token = await accessToken();
   const res = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(id)}?uploadType=media&fields=id,webViewLink,trashed`, {
@@ -55,11 +71,11 @@ export async function updateSheetInMyDrive({ id, bytes }) {
   const file = await res.json().catch(() => ({}));
   if (res.status === 404 || res.status === 403 || file.trashed) throw new Error("missing");
   if (!res.ok || !file.id) throw new Error(`Google Drive did not update the sheet (${String(file.error?.message || res.status).slice(0, 140)}).`);
-  return { id: file.id, url: file.webViewLink || `https://docs.google.com/spreadsheets/d/${file.id}/edit` };
+  return { id: file.id, url: file.webViewLink || `https://docs.google.com/spreadsheets/d/${file.id}/edit`, ...(await shareWith(file.id, token, share)) };
 }
 
 /** Uploads the Excel bytes to the person's own Drive as a Google Sheet. -> { id, url } ; throws Error("cancelled") when they close the pop-up. */
-export async function createSheetInMyDrive({ name, bytes }) {
+export async function createSheetInMyDrive({ name, bytes, share = DEFAULT_SHEET_SHARE }) {
   await loadGoogleSignIn();
   const token = await accessToken();
   const boundary = `sentinel${Math.random().toString(36).slice(2)}${Date.now()}`;
@@ -69,5 +85,5 @@ export async function createSheetInMyDrive({ name, bytes }) {
   });
   const file = await res.json().catch(() => ({}));
   if (!res.ok || !file.id) throw new Error(res.status === 403 ? "Google Drive would not let this app create the sheet. Check that the Drive API is on for the project." : `Google Drive did not create the sheet (${String(file.error?.message || res.status).slice(0, 140)}).`);
-  return { id: file.id, url: file.webViewLink || `https://docs.google.com/spreadsheets/d/${file.id}/edit` };
+  return { id: file.id, url: file.webViewLink || `https://docs.google.com/spreadsheets/d/${file.id}/edit`, ...(await shareWith(file.id, token, share)) };
 }
