@@ -106,3 +106,20 @@ export async function saveReportSheet({ accountId, month, type, sheetId, url, by
   await sql`insert into lt_report_sheets (account_id, month, report_type, sheet_id, url, created_by, updated_by) values (${accountId}, ${month}, ${type}, ${sheetId}, ${url}, ${by}, ${by})
     on conflict (account_id, month, report_type) do update set sheet_id = excluded.sheet_id, url = excluded.url, updated_by = excluded.updated_by, updated_at = now(), created_by = case when ${!!fresh} then excluded.created_by else lt_report_sheets.created_by end, created_at = case when ${!!fresh} then now() else lt_report_sheets.created_at end`;
 }
+
+/** Every saved plan of a month for the given ad accounts (one query). -> [{ accountId, lines, fileName, uploadedBy, uploadedAt }] */
+export async function listPlansForMonth(accountIds, month, platform = "meta") {
+  const sql = db();
+  if (!sql || !accountIds.length) return [];
+  await ensure(sql);
+  const rows = await sql`select account_id, lines, file_name, uploaded_by, uploaded_at from lt_media_plans where month = ${month} and platform = ${platform} and account_id = any(${accountIds})`;
+  return rows.map((r) => ({ accountId: r.account_id, lines: r.lines, fileName: r.file_name, uploadedBy: r.uploaded_by, uploadedAt: r.uploaded_at }));
+}
+/** The Google Sheets already made for a month's report, for the given ad accounts. -> [{ accountId, sheetId, url, createdBy, updatedBy, updatedAt }] */
+export async function listSheetsForMonth(accountIds, month, type) {
+  const sql = db();
+  if (!sql || !accountIds.length) return [];
+  await ensureSheet(sql);
+  const rows = await sql`select account_id, sheet_id, url, created_by, updated_by, updated_at from lt_report_sheets where month = ${month} and report_type = ${type} and account_id = any(${accountIds})`;
+  return rows.map((r) => ({ accountId: r.account_id, sheetId: r.sheet_id, url: r.url, createdBy: r.created_by, updatedBy: r.updated_by, updatedAt: r.updated_at }));
+}

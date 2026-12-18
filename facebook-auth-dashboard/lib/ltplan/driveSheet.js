@@ -38,16 +38,24 @@ export function loadGoogleSignIn() {
   return gis;
 }
 
+let cached = null; // { token, until }: Google's token lasts about an hour, so a batch of sheets asks the person once
 function accessToken() {
+  if (cached && cached.until > Date.now()) return Promise.resolve(cached.token);
   return new Promise((resolve, reject) => {
     const client = window.google.accounts.oauth2.initTokenClient({
       client_id: CLIENT_ID, scope: SCOPE,
-      callback: (r) => (r?.access_token ? resolve(r.access_token) : reject(new Error(r?.error === "access_denied" ? "Google Drive access was not allowed." : "Could not sign in to Google."))),
+      callback: (r) => {
+        if (!r?.access_token) return reject(new Error(r?.error === "access_denied" ? "Google Drive access was not allowed." : "Could not sign in to Google."));
+        cached = { token: r.access_token, until: Date.now() + Math.max(60, (Number(r.expires_in) || 3600) - 120) * 1000 };
+        resolve(r.access_token);
+      },
       error_callback: (e) => reject(new Error(e?.type === "popup_closed" ? "cancelled" : "Could not sign in to Google.")),
     });
     client.requestAccessToken({ prompt: "" });
   });
 }
+/** Asks for Google access now (call it straight from a click) so a batch of sheets can follow without another pop-up. Throws Error("cancelled") if they close it. */
+export async function driveSignIn() { await loadGoogleSignIn(); await accessToken(); }
 
 /** The multipart body Drive wants: the file's details, then the .xlsx bytes (a Blob). Exported for the tests. */
 export function driveUploadBody(metadata, bytes, boundary) {
