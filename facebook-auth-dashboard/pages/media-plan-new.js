@@ -651,7 +651,7 @@ function OverviewTab({ onGo, refreshKey }) {
       </section>
 
       {(picked.length > 0 || run) && (
-        <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12, position: "sticky", bottom: 12, boxShadow: "0 8px 24px rgba(0,0,0,.18)" }}>
+        <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12, position: "sticky", bottom: 12, zIndex: 20, background: "var(--bg)", border: "1px solid var(--border)", boxShadow: "0 8px 24px rgba(0,0,0,.25)" }}>
           {!run && (
             <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
               <div>
