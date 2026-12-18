@@ -314,6 +314,9 @@ function ShareCard({ report, accountId, month, type, accountName, onClose }) {
   const [shareNote, setShareNote] = useState(""); // who the sheet was shared with
   const [copied, setCopied] = useState(false);
   const [stale, setStale] = useState("");        // why the saved sheet could not be updated
+  const [mailError, setMailError] = useState("");
+  const [working, setWorking] = useState("");    // what the Google Sheet step is doing right now
+  const [done, setDone] = useState("");          // "Created" / "Updated" after it worked
 
   useEffect(() => {
     setList({ loading: true, items: [], error: "" });
@@ -327,17 +330,17 @@ function ShareCard({ report, accountId, month, type, accountName, onClose }) {
   const remember = (out, fresh) => api("/api/lt-plan/sheet", { method: "POST", body: { accountId, month, type, sheetId: out.id, url: out.url, fresh } }).then((j) => setSaved(j.sheet || null)).catch(() => {});
 
   async function change(method, addr) {
-    setBusy(true); setError("");
+    setBusy(true); setMailError("");
     try { const j = await api("/api/lt-plan/recipients", { method, body: { accountId, email: addr } }); setList({ loading: false, items: j.recipients || [], error: "" }); if (method === "POST") setEmail(""); }
-    catch (e) { setError(e.message); }
+    catch (e) { setMailError(e.message); }
     setBusy(false);
   }
-  const add = () => { const a = email.trim().toLowerCase(); if (!EMAIL_OK.test(a)) return setError("That does not look like an email address."); change("POST", a); };
+  const add = () => { const a = email.trim().toLowerCase(); if (!EMAIL_OK.test(a)) return setMailError("That does not look like an email address."); change("POST", a); };
 
   async function send() {
-    setBusy(true); setError("");
+    setBusy(true); setMailError("");
     try { const j = await api("/api/lt-plan/send", { method: "POST", body: { accountId, month, type, note } }); setSent(j.to); setAsk(false); track("lt_report_emailed", { people: j.to.length }); }
-    catch (e) { setError(e.message); }
+    catch (e) { setMailError(e.message); }
     setBusy(false);
   }
   // The Google sign-in script is loaded as soon as the report shows, so the click can open Google's pop-up at once.
@@ -357,75 +360,106 @@ function ShareCard({ report, accountId, month, type, accountName, onClose }) {
     return goTo(w, out.url);
   };
   async function openSheets() {
-    setBusy(true); setError(""); setSheetHint(false); setSheetUrl(""); setShareNote("");
+    setBusy(true); setError(""); setSheetHint(false); setSheetUrl(""); setShareNote(""); setDone(""); setWorking("Waiting for Google, then making the sheet…");
     if (!sheetDriveConfigured()) { download(); window.open("https://sheets.new", "_blank", "noopener"); setSheetHint(true); track("lt_report_opened_in_sheets", { type, real: false }); setBusy(false); return; }
     const w = blankTab();
     try {
       const out = await createSheetInMyDrive({ name: reportFileName(report).replace(/\.xlsx$/, ""), bytes: reportWorkbookBytes(report) });
-      gotSheet(out, w); await remember(out, true);
+      gotSheet(out, w); await remember(out, true); setDone("Created");
       track("lt_report_opened_in_sheets", { type, real: true });
     } catch (e) {
       closeTab(w);
       if (e.message !== "cancelled") { setError(e.message); download(); setSheetHint(true); track("lt_report_opened_in_sheets", { type, real: false }); }
     }
-    setBusy(false);
+    setBusy(false); setWorking("");
   }
   const copyLink = (url) => { try { navigator.clipboard.writeText(url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }, () => {}); } catch { /* the link is also shown as text */ } };
 
   // Updates the sheet made earlier: same file and link, content replaced with this report's numbers.
   async function updateSheet() {
-    setBusy(true); setError(""); setStale(""); setShareNote("");
+    setBusy(true); setError(""); setStale(""); setShareNote(""); setDone(""); setWorking("Updating the sheet with the latest numbers…");
     const w = blankTab();
     try {
       const out = await updateSheetInMyDrive({ id: saved.sheetId, bytes: reportWorkbookBytes(report) });
-      setAskUpdate(false); gotSheet(out, w); await remember(out, false); track("lt_report_sheet_updated", { type });
+      setAskUpdate(false); gotSheet(out, w); await remember(out, false); setDone("Updated"); track("lt_report_sheet_updated", { type });
     } catch (e) {
       closeTab(w); setAskUpdate(false);
       if (e.message === "missing") setStale(`That sheet could not be updated: it was made by ${saved.createdBy} (or has been deleted). Make a new one instead; it will replace the saved link for everyone.`);
       else if (e.message !== "cancelled") setError(e.message);
     }
-    setBusy(false);
+    setBusy(false); setWorking("");
   }
 
+  const shown = sheetUrl || saved?.url || "";
+  const shortUrl = shown.replace(/^https:\/\//, "").replace(/\?.*$/, "");
+  const when = (t) => new Date(t).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  const panel = { background: "var(--card)", border: "1px solid var(--border)", borderRadius: 14, padding: 16, display: "flex", flexDirection: "column", gap: 12 };
+  const stepHead = (n, title, hint) => (
+    <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+      <span style={{ width: 24, height: 24, borderRadius: 999, background: "var(--purple, #6d4aff)", color: "#fff", fontSize: 12, fontWeight: 800, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{n}</span>
+      <div><div style={{ fontWeight: 700, fontSize: 14 }}>{title}</div>{hint && <div className={styles.muted} style={{ fontSize: 12 }}>{hint}</div>}</div>
+    </div>
+  );
+  const ok = { color: "#16a34a", fontSize: 13, fontWeight: 600 };
+  const people = list.items.length;
+
   return (
-    <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, padding: 22 }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start" }}>
         <div>
-          <strong>Review and share</strong>
-          <div className={styles.muted} style={{ fontSize: 12 }}>Look at it in Google Sheets first, then send it to the people who follow {accountName}. Every sheet is shared (can edit) with {DEFAULT_SHEET_SHARE.join(", ")}.</div>
+          <div style={{ fontSize: 18, fontWeight: 800 }}>Share this report</div>
+          <div className={styles.muted} style={{ fontSize: 13 }}>{accountName} · {monthLabel(month)}{report.range?.through ? ` · delivered up to ${dayText(report.range.through)}` : ""}</div>
         </div>
-        {onClose && <button type="button" className={styles.btnSecondary} onClick={onClose} aria-label="Close">Close</button>}
+        {onClose && <button type="button" onClick={onClose} aria-label="Close" style={{ border: 0, background: "transparent", color: "inherit", fontSize: 24, lineHeight: 1, cursor: "pointer", padding: 4 }}>×</button>}
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {saved && sheetDriveConfigured() && (
-          <div style={{ border: "1px solid var(--border)", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ fontSize: 13 }}>A Google Sheet for this report already exists, made by {saved.createdBy}{saved.updatedAt ? ` and last updated ${new Date(saved.updatedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} by ${saved.updatedBy}` : ""}.</div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button type="button" className={styles.btnPrimary} disabled={busy} onClick={() => { setAskUpdate(true); setError(""); setStale(""); }}>Update the existing sheet</button>
-              <button type="button" className={styles.btnSecondary} disabled={busy} onClick={openSheets}>{busy ? "Making the Google Sheet…" : "Make a new Google Sheet instead"}</button>
-            </div>
-          </div>
-        )}
+      {/* 1 · Google Sheet */}
+      <section style={panel}>
+        {stepHead(1, "Look at it in Google Sheets", saved || sheetUrl ? "One sheet per account and month; refresh it instead of making a new one." : `Made in your Google Drive and shared (can edit) with ${DEFAULT_SHEET_SHARE.join(", ")}.`)}
+
+        {working && <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}><span className={`${styles.spinner} ${styles.spinnerSm}`} />{working}</div>}
+        {!working && done && <div style={ok}>✓ {done === "Created" ? "Sheet created" : "Sheet updated with the latest numbers"}.{shareNote ? <span className={styles.muted} style={{ fontWeight: 400, fontSize: 12 }}> {shareNote}</span> : null}</div>}
         {stale && <div className={styles.error}>{stale}</div>}
-        {!(saved && sheetDriveConfigured()) && <div><button type="button" className={styles.btnSecondary} disabled={busy} onClick={openSheets}>{busy ? "Making the Google Sheet…" : "Open in Google Sheets"}</button></div>}
-        {(sheetUrl || saved?.url) && (
-          <div style={{ border: "1px solid var(--border)", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={{ fontSize: 13 }}>{sheetUrl ? "✓ The Google Sheet is ready. If it did not open in a new tab, use the link:" : "Google Sheet link:"}</div>
-            <a href={sheetUrl || saved.url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, wordBreak: "break-all" }}>{sheetUrl || saved.url}</a>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <a className={styles.btnSecondary} href={sheetUrl || saved.url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: "none" }}>Open the sheet</a>
-              <button type="button" className={styles.btnSecondary} onClick={() => copyLink(sheetUrl || saved.url)}>{copied ? "Copied" : "Copy link"}</button>
+        {error && !askUpdate && <div className={styles.error}>{error}</div>}
+
+        {shown && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "stretch" }}>
+              <a href={shown} target="_blank" rel="noopener noreferrer" title={shown} style={{ flex: 1, minWidth: 0, border: "1px solid var(--border)", borderRadius: 10, padding: "8px 12px", fontSize: 13, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", color: "inherit", textDecoration: "none", display: "flex", alignItems: "center" }}>{shortUrl}</a>
+              <button type="button" className={styles.btnSecondary} onClick={() => copyLink(shown)}>{copied ? "Copied ✓" : "Copy link"}</button>
+              <a className={styles.btnSecondary} href={shown} target="_blank" rel="noopener noreferrer" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}>Open ↗</a>
             </div>
-            {shareNote && <div className={styles.muted} style={{ fontSize: 12 }}>{shareNote}</div>}
+            {saved && <div className={styles.muted} style={{ fontSize: 12 }}>Made by {saved.createdBy}{saved.updatedAt ? ` · last updated ${when(saved.updatedAt)} by ${saved.updatedBy}` : ""}</div>}
           </div>
         )}
-        {sheetHint && <div className={styles.muted} style={{ fontSize: 12 }}>Google Sheets could not be reached from here, so the Excel file was downloaded instead. In a blank Google Sheet (sheets.new) choose <b>File → Import → Upload</b> and pick the file. The Summary, Media Plan and Meta Report sheets come as tabs.</div>}
-      </div>
 
-      <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-        <div style={{ fontSize: 13 }}><b>You created this report.</b> Do you want to send it to the account owners and brand managers?</div>
-        <div className={styles.muted} style={{ fontSize: 12 }}>Everyone who uses this ad account sees the same list; adding or removing an address changes it for all of them.</div>
+        {askUpdate && saved ? (
+          <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ fontSize: 13 }}><b>Replace everything in the sheet with these numbers?</b> The link stays the same, so anyone who has it sees the new numbers.</div>
+            <div className={styles.muted} style={{ fontSize: 12 }}>Changes made by hand in the sheet (extra columns, notes, formatting) will be lost. Google keeps the old version under File → Version history.</div>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => setAskUpdate(false)}>Cancel</button>
+              <button type="button" className={styles.btnPrimary} disabled={busy} onClick={updateSheet}>Yes, refresh the sheet</button>
+            </div>
+          </div>
+        ) : (
+          !working && (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              {saved && sheetDriveConfigured()
+                ? <>
+                    <button type="button" className={styles.btnPrimary} disabled={busy} onClick={() => { setAskUpdate(true); setError(""); setStale(""); setDone(""); }}>↻ Refresh with the latest numbers</button>
+                    <button type="button" onClick={openSheets} disabled={busy} style={{ border: 0, background: "transparent", color: "inherit", textDecoration: "underline", fontSize: 13, cursor: "pointer" }}>Make a new sheet instead</button>
+                  </>
+                : <button type="button" className={styles.btnPrimary} disabled={busy} onClick={openSheets}>{sheetDriveConfigured() ? "Create the Google Sheet" : "Download and open Google Sheets"}</button>}
+            </div>
+          )
+        )}
+        {sheetHint && <div className={styles.muted} style={{ fontSize: 12 }}>Google Sheets could not be reached from here, so the Excel file was downloaded instead. In a blank Google Sheet (sheets.new) choose <b>File → Import → Upload</b> and pick the file.</div>}
+      </section>
+
+      {/* 2 · Email */}
+      <section style={panel}>
+        {stepHead(2, "Send it to the account owners and brand managers", "Everyone who uses this ad account sees the same list; changes apply to all of them. The Excel file is attached.")}
         {list.loading && <Loader inline label="Loading the list…" />}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           {list.items.map((r) => (
@@ -434,51 +468,33 @@ function ShareCard({ report, accountId, month, type, accountName, onClose }) {
               <button type="button" aria-label={`Remove ${r.email}`} disabled={busy} onClick={() => change("DELETE", r.email)} style={{ border: 0, background: "transparent", cursor: "pointer", fontSize: 14, lineHeight: 1, color: "inherit" }}>×</button>
             </span>
           ))}
-          {!list.loading && !list.items.length && <span className={styles.muted} style={{ fontSize: 13 }}>No one is on the list yet.</span>}
+          {!list.loading && !people && <span className={styles.muted} style={{ fontSize: 13 }}>No one is on the list yet. Add an address below.</span>}
         </div>
-        <form onSubmit={(e) => { e.preventDefault(); add(); }} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <input className={styles.select} style={{ flex: 1, minWidth: 220 }} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" aria-label="Email address to add" />
-          <button type="submit" className={styles.btnSecondary} disabled={busy || !email.trim()}>Add</button>
+        <form onSubmit={(e) => { e.preventDefault(); add(); }} style={{ display: "flex", gap: 8 }}>
+          <input className={styles.select} style={{ flex: 1, minWidth: 0 }} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" aria-label="Email address to add" />
+          <button type="submit" className={styles.btnSecondary} disabled={busy || !email.trim()}>+ Add</button>
         </form>
-        {(error || list.error) && !ask && <div className={styles.error}>{error || list.error}</div>}
-        <div><button type="button" className={styles.btnPrimary} disabled={busy || !list.items.length} onClick={() => { setAsk(true); setError(""); setSent(null); }}>{list.items.length ? `Send to ${list.items.length} ${list.items.length > 1 ? "people" : "person"}` : "Send"}</button></div>
-        {sent && <div style={{ fontSize: 13 }}>✓ Sent to {sent.join(", ")}. The Excel file is attached, and replies come back to you.</div>}
-      </div>
+        {(mailError || list.error) && <div className={styles.error}>{mailError || list.error}</div>}
 
-      {askUpdate && saved && (
-        <div onClick={busy ? undefined : () => setAskUpdate(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 900, padding: 16 }}>
-          <div role="dialog" aria-label="Update the Google Sheet" onClick={(e) => e.stopPropagation()} style={{ background: "var(--bg)", color: "var(--t1)", border: "1px solid var(--border)", borderRadius: 14, padding: 22, width: "min(520px, 100%)", display: "flex", flexDirection: "column", gap: 12 }}>
-            <strong style={{ fontSize: 16 }}>Update the existing sheet?</strong>
-            <span style={{ fontSize: 13 }}>Everything in <a href={saved.url} target="_blank" rel="noopener noreferrer">the sheet</a> is replaced with this report ({monthLabel(month)}, delivered up to {report.range.through ? dayText(report.range.through) : "—"}). The link stays the same, so anyone who has it sees the new numbers.</span>
-            <span className={styles.muted} style={{ fontSize: 12 }}>Changes made by hand inside the sheet (extra columns, notes, formatting) will be lost. Google keeps the old version under File → Version history.</span>
-            {error && <div className={styles.error}>{error}</div>}
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
-              <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => setAskUpdate(false)}>Cancel</button>
-              <button type="button" className={styles.btnPrimary} disabled={busy} onClick={updateSheet}>{busy ? "Updating…" : "Update the sheet"}</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {ask && (
-        <div onClick={busy ? undefined : () => setAsk(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 900, padding: 16 }}>
-          <div role="dialog" aria-label="Send the report" onClick={(e) => e.stopPropagation()} style={{ background: "var(--bg)", color: "var(--t1)", border: "1px solid var(--border)", borderRadius: 14, padding: 22, width: "min(560px, 100%)", display: "flex", flexDirection: "column", gap: 12 }}>
-            <strong style={{ fontSize: 16 }}>Send this report?</strong>
-            <span style={{ fontSize: 13 }}>{report.title} for <b>{accountName}</b> — {monthLabel(month)}, with the Excel file attached, goes to:</span>
-            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>{list.items.map((r) => <li key={r.email}>{r.email}</li>)}</ul>
+        {ask ? (
+          <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Add a short note (optional)
-              <textarea className={styles.select} rows={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Spends are slightly ahead this week." />
+              <textarea className={styles.select} rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Spends are slightly ahead this week." />
             </label>
-            <span className={styles.muted} style={{ fontSize: 12 }}>It is sent from Sentinel with your name; replies go to you. An email cannot be taken back once sent.</span>
-            {error && <div className={styles.error}>{error}</div>}
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+            <span className={styles.muted} style={{ fontSize: 12 }}>Sent from Sentinel with your name; replies come to you. An email cannot be taken back once sent.</span>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
               <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => setAsk(false)}>Cancel</button>
-              <button type="button" className={styles.btnPrimary} disabled={busy} onClick={send}>{busy ? "Sending…" : "Send"}</button>
+              <button type="button" className={styles.btnPrimary} disabled={busy} onClick={send}>{busy ? "Sending…" : `Send to ${people} ${people > 1 ? "people" : "person"}`}</button>
             </div>
           </div>
-        </div>
-      )}
-    </section>
+        ) : (
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <button type="button" className={styles.btnPrimary} disabled={busy || !people} onClick={() => { setAsk(true); setMailError(""); setSent(null); }}>{people ? `Send to ${people} ${people > 1 ? "people" : "person"}…` : "Send…"}</button>
+            {sent && <span style={ok}>✓ Sent to {sent.join(", ")}</span>}
+          </div>
+        )}
+      </section>
+    </div>
   );
 }
 
