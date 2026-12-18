@@ -32,3 +32,14 @@ export function suggestFromTotals(t) {
   for (const k of ["ctr", "cpc", "clickToLpv", "clickToAtc", "atcToIc", "icToPur", "aov"]) if (a[k] != null && Number.isFinite(a[k])) values[k] = a[k];
   return { empty: false, values, facts: { spend: t.spend, purchases: t.purchases, roas: t.spend > 0 ? t.revenue / t.spend : null } };
 }
+
+/** TOF / MOF plan numbers from what those campaigns did last month (raw totals of the campaigns with that tag): cost, CPM, CTR and, when landing page views were counted, click to LPV. null when they delivered nothing. */
+export function suggestReach(t) {
+  if (!t || !(t.spend > 0) || !(t.impressions > 0)) return null;
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const values = { cost: Math.round(t.spend), cpm: r2((t.spend / t.impressions) * 1000) };
+  if (t.linkClicks > 0) values.ctr = t.linkClicks / t.impressions;
+  if (t.linkClicks > 0 && t.lpv > 0) values.clickToLpv = Math.min(1, t.lpv / t.linkClicks);
+  return { values, facts: { spend: t.spend, impressions: t.impressions } };
+}
+
