@@ -31,10 +31,9 @@ export default async function handler(req, res) {
     const recipients = (await listRecipients(accountId)).map((r) => r.email);
     if (!recipients.length) return res.status(400).json({ error: "Add at least one email address first." });
     const plan = await getPlan(accountId, month, reportType(type).platform);
-    if (!plan) return res.status(404).json({ error: "There is no saved media plan for this account and month." });
     const range = reportRange(month);
     const delivered = range.state === "not_started" ? null : await fetchDelivered(accountId, session.accessToken, range.since, range.through);
-    const report = buildMetaLtReport({ plan: { ...plan, month }, delivered, range, accountName: acc.name });
+    const report = buildMetaLtReport({ plan: plan ? { ...plan, month } : null, delivered, range, accountName: acc.name, month });
     const monthLabel = `${MONTHS[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`;
     const mail = reportEmail({ report, monthLabel, senderName: session.user?.name, senderEmail: me, note: String(note || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 500) });
     const out = await sendMail({ to: recipients, ...mail, replyTo: me, fromName: `${session.user?.name || me} via Sentinel`, attachments: [{ filename: reportFileName(report), bytes: reportWorkbookBytes(report) }] });

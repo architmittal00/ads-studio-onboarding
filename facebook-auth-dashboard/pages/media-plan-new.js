@@ -281,6 +281,17 @@ function UploadTab({ account, accountId, onSaved }) {
   );
 }
 
+/** The months a report can be made for: every month with a saved plan, plus this month and the 11 before it (no plan needed), newest first. */
+function reportMonths(saved) {
+  const byMonth = new Map(saved.map((x) => [x.month, { ...x, saved: true }]));
+  const now = new Date();
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    if (!byMonth.has(key)) byMonth.set(key, { month: key, saved: false, current: i === 0 });
+  }
+  return [...byMonth.values()].sort((a, b) => (a.month < b.month ? 1 : -1));
+}
 const pctText = (v) => (v == null ? "—" : `${(v * 100).toLocaleString("en-IN", { maximumFractionDigits: 1 })}%`);
 const dayText = (iso) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }) : "");
 
@@ -404,7 +415,7 @@ function ReportTab({ account, accountId, refreshKey }) {
     setRep({ loading: false, data: null, error: "" });
     if (!accountId) { setMonths({ loading: false, list: [], error: "" }); return; }
     setMonths((m) => ({ ...m, loading: true, error: "" }));
-    api(`/api/lt-plan/months?accountId=${accountId}`).then((j) => { setMonths({ loading: false, list: j.months || [], error: "" }); setMonth((cur) => (j.months || []).some((x) => x.month === cur) ? cur : j.months?.[0]?.month || ""); })
+    api(`/api/lt-plan/months?accountId=${accountId}`).then((j) => { const list = reportMonths(j.months || []); setMonths({ loading: false, list, error: "" }); setMonth((cur) => list.some((x) => x.month === cur) ? cur : (list.find((x) => x.saved) || list.find((x) => x.current) || list[0])?.month || ""); })
       .catch((e) => setMonths({ loading: false, list: [], error: e.message }));
   }, [accountId, refreshKey]);
 
@@ -421,18 +432,18 @@ function ReportTab({ account, accountId, refreshKey }) {
         {!accountId && <span className={styles.muted} style={{ fontSize: 13 }}>Select an ad account at the top.</span>}
         {months.loading && <Loader inline label="Looking for saved plans…" />}
         {months.error && <div className={styles.error}>{months.error}</div>}
-        {accountId && !months.loading && !months.list.length && !months.error && <span className={styles.muted} style={{ fontSize: 13 }}>{account?.name} has no saved media plan yet. Upload one first.</span>}
         {months.list.length > 0 && (
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Type of report
               <select className={styles.select} value={type} onChange={(e) => setType(e.target.value)}>{REPORT_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Month
-              <select className={styles.select} value={month} onChange={(e) => { setMonth(e.target.value); setRep({ loading: false, data: null, error: "" }); }}>{months.list.map((m) => <option key={m.month} value={m.month}>{monthLabel(m.month)}</option>)}</select>
+              <select className={styles.select} value={month} onChange={(e) => { setMonth(e.target.value); setRep({ loading: false, data: null, error: "" }); }}>{months.list.map((m) => <option key={m.month} value={m.month}>{monthLabel(m.month)}{m.saved ? "" : " (no plan)"}</option>)}</select>
             </label>
             <button type="button" className={styles.btnPrimary} disabled={!month || rep.loading} onClick={generate}>{rep.loading ? "Making the report…" : "Make the report"}</button>
           </div>
         )}
+        {months.list.length > 0 && month && !months.list.find((x) => x.month === month)?.saved && <span className={styles.muted} style={{ fontSize: 12 }}>There is no media plan for {monthLabel(month)}, so the report will show delivered numbers only. That is fine for a first month or when you just want to share the raw numbers.</span>}
         {rep.error && <div className={styles.error}>{rep.error}</div>}
       </section>
 
@@ -450,14 +461,19 @@ function ReportTab({ account, accountId, refreshKey }) {
               <button type="button" className={styles.btnSecondary} onClick={() => { downloadXlsx(reportFileName(d), reportWorkbookBytes(d)); track("lt_report_downloaded", { type: d.type }); }}>Download Excel</button>
             </div>
             <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
-              {[
+              {(d.hasPlan === false ? [
+                ["Spent so far", d.total.delivered ? formatValue(d.total.delivered.cost, "money") : "—"],
+                ["Revenue", d.total.delivered ? formatValue(d.total.delivered.revenue, "money") : "—"],
+                ["Orders", d.summary.deliveredOrders != null ? formatValue(d.summary.deliveredOrders, "count") : "—"],
+                ["Cost per order", d.summary.deliveredCpo != null ? formatValue(d.summary.deliveredCpo, "money") : "—"],
+              ] : [
                 ["Planned budget", formatValue(d.summary.plannedBudget, "money")],
                 ["Spent so far", d.total.delivered ? formatValue(d.total.delivered.cost, "money") : "—"],
                 ["% budget consumed", pctText(d.summary.budgetConsumed)],
                 ["% revenue achieved", pctText(d.summary.revenueAchieved)],
                 ["Orders: planned → delivered", `${formatValue(d.summary.plannedOrders, "count")} → ${d.summary.deliveredOrders != null ? formatValue(d.summary.deliveredOrders, "count") : "—"}`],
                 ["CPO: planned → delivered", `${formatValue(d.summary.plannedCpo, "money")} → ${d.summary.deliveredCpo != null ? formatValue(d.summary.deliveredCpo, "money") : "—"}`],
-              ].map(([k, v]) => (
+              ]).map(([k, v]) => (
                 <div key={k} style={{ border: "1px solid var(--border)", borderRadius: 12, padding: 12 }}>
                   <div className={styles.muted} style={{ fontSize: 12 }}>{k}</div>
                   <div style={{ fontSize: 18, fontWeight: 800 }}>{v}</div>
@@ -468,16 +484,16 @@ function ReportTab({ account, accountId, refreshKey }) {
           </section>
 
           <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <strong>Planned vs delivered{d.lines.length > 1 ? " (total of all plan lines)" : ""}</strong>
+            <strong>{d.hasPlan === false ? "Delivered" : "Planned vs delivered"}{d.lines.length > 1 ? " (total of all plan lines)" : ""}</strong>
             {d.lines.length > 1 && <span className={styles.muted} style={{ fontSize: 12 }}>This plan has {d.lines.length} lines. Meta does not say which line a campaign belongs to, so delivered is compared on the total. The Excel file lists each line’s plan.</span>}
             <div style={{ overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-                <thead><tr style={{ textAlign: "left" }}><th style={{ padding: "6px 8px" }}>Metric</th><th style={{ padding: "6px 8px", textAlign: "right" }}>Planned</th><th style={{ padding: "6px 8px", textAlign: "right" }}>Delivered</th></tr></thead>
+                <thead><tr style={{ textAlign: "left" }}><th style={{ padding: "6px 8px" }}>Metric</th>{d.hasPlan !== false && <th style={{ padding: "6px 8px", textAlign: "right" }}>Planned</th>}<th style={{ padding: "6px 8px", textAlign: "right" }}>Delivered</th></tr></thead>
                 <tbody>
                   {METRICS.map((m) => (
                     <tr key={m.key} style={{ borderTop: "1px solid var(--border)" }}>
                       <td style={{ padding: "6px 8px", fontWeight: 600 }}>{m.key === "cost" ? "Spend" : m.label}</td>
-                      <td style={{ padding: "6px 8px", textAlign: "right" }}>{formatValue(d.total.planned[m.key], m.kind)}</td>
+                      {d.hasPlan !== false && <td style={{ padding: "6px 8px", textAlign: "right" }}>{formatValue(d.total.planned[m.key], m.kind)}</td>}
                       <td style={{ padding: "6px 8px", textAlign: "right" }}>{d.total.delivered ? formatValue(d.total.delivered[m.key], m.kind) : "—"}</td>
                     </tr>
                   ))}

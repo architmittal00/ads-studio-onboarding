@@ -18,10 +18,9 @@ export default async function handler(req, res) {
   if (acc.error) return res.status(acc.status).json({ error: acc.error });
   try {
     const plan = await getPlan(accountId, month, reportType(type).platform);
-    if (!plan) return res.status(404).json({ error: "There is no saved media plan for this account and month. Upload one first." });
     const range = reportRange(month);
     const delivered = range.state === "not_started" ? null : await fetchDelivered(accountId, session.accessToken, range.since, range.through);
-    return res.status(200).json(buildMetaLtReport({ plan: { ...plan, month }, delivered, range, accountName: acc.name }));
+    return res.status(200).json(buildMetaLtReport({ plan: plan ? { ...plan, month } : null, delivered, range, accountName: acc.name, month }));
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }

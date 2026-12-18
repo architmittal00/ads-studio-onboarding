@@ -42,14 +42,24 @@ export function reportRange(month, now = new Date()) {
  * The report: plan lines, the plan total, delivered (the whole account for the days covered) and the summary figures.
  * One plan line: delivered sits beside it. Several lines: Meta cannot tell which line a campaign belongs to, so delivered is compared on the total only.
  */
-export function buildMetaLtReport({ plan, delivered, range, accountName }) {
+export function buildMetaLtReport({ plan: savedPlan, delivered, range, accountName, month }) {
+  // No saved plan (a brand's first month, or someone who wants only the raw numbers): a delivered-only report with nothing planned in it.
+  if (!savedPlan) {
+    const dm = delivered ? deliveredMetrics(delivered) : null;
+    return {
+      type: "meta_lt", title: "Meta reporting for LT", accountName, month, hasPlan: false, fileName: null, uploadedBy: null, uploadedAt: null,
+      range, lines: [], perLineDelivered: false, total: { planned: null, delivered: dm },
+      summary: { plannedBudget: null, plannedOrders: null, plannedCpo: null, deliveredOrders: dm?.purchases ?? null, deliveredCpo: dm?.cpp ?? null, budgetConsumed: null, revenueAchieved: null, projectedSpend: null },
+    };
+  }
+  const plan = savedPlan;
   const lines = plan.lines.map((l) => ({ labels: l.labels || {}, planned: l.values }));
   const plannedTotal = lines.length === 1 ? lines[0].planned : totalPlan(lines.map((l) => l.planned));
   const dm = delivered ? deliveredMetrics(delivered) : null;
   if (dm && lines.length === 1) lines[0].delivered = dm;
   const pct = (a, b) => (a != null && b > 0 ? a / b : null);
   return {
-    type: "meta_lt", title: "Meta reporting for LT", accountName, month: plan.month, fileName: plan.fileName || null, uploadedBy: plan.uploadedBy || null, uploadedAt: plan.uploadedAt || null,
+    type: "meta_lt", title: "Meta reporting for LT", accountName, month: plan.month, hasPlan: true, fileName: plan.fileName || null, uploadedBy: plan.uploadedBy || null, uploadedAt: plan.uploadedAt || null,
     range, lines, perLineDelivered: lines.length === 1,
     total: { planned: plannedTotal, delivered: dm },
     summary: {
@@ -64,7 +74,7 @@ export function buildMetaLtReport({ plan, delivered, range, accountName }) {
 
 /** The report types a person can choose. One today; each says which plan it reads and builds its own report and workbook. */
 export const REPORT_TYPES = [
-  { id: "meta_lt", label: "Meta reporting for LT", platform: "meta", description: "Planned vs delivered for a month: Summary, Media Plan and Meta Report sheets." },
+  { id: "meta_lt", label: "Meta reporting for LT", platform: "meta", description: "Planned vs delivered for a month: Summary, Media Plan and Meta Report sheets. Without a saved plan: delivered numbers only." },
 ];
 export const reportType = (id) => REPORT_TYPES.find((t) => t.id === id) || null;
 export { METRICS, METRIC_BY_KEY };
