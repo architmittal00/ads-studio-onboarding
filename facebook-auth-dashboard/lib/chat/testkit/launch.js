@@ -801,6 +801,10 @@ export async function runLaunchTests() {
     ok("the report puts the plan beside delivered the way the Meta Report sheet does (ROAS 4.08, CPP 431.44, CTR 4.67%)", Math.abs(rep.total.delivered.roas - 4.0821) < 0.001 && Math.abs(rep.total.delivered.cpp - 431.44) < 0.02 && Math.abs(rep.total.delivered.ctr - 0.046685) < 1e-5 && Math.abs(rep.summary.budgetConsumed - 0.4427) < 0.001 && rep.lines[0].delivered && rep.summary.projectedSpend > 1e6, JSON.stringify(rep.summary));
     const names = reportSheets(rep).map((s) => s.name).join();
     ok("the Excel export has the three sheets and reads back", names === "Summary,Media Plan,Meta Report" && (await readXlsx(buildWorkbook({ sheets: reportSheets(rep) }))).length === 3);
+    const look = reportSheets(rep);
+    const boxedAll = look.every((sh) => sh.grid === false && sh.rows.every((r) => r.every((c) => c == null || (c.center && c.border))));
+    const xl = Buffer.from(buildWorkbook({ sheets: look })).toString("latin1");
+    ok("the Excel look follows the Studio Bagru workbook: gridlines off, every table cell centred in a thin box, the Total label merged across B:E, label headers merged down two rows", boxedAll && /showGridLines="0"/.test(xl) && /horizontal="center"/.test(xl) && /<left style="thin">/.test(xl) && look[2].merges.includes("A1:A2") && look[2].merges.includes("F1:F2") && look[1].merges.includes("B5:E5") && look[0].merges.includes("B2:E2") && look[1].rows[4][1].fill === "C9DAF8");
     // sharing the report by email
     const mail = reportEmail({ report: rep, monthLabel: "November 2026", senderName: "Archit", senderEmail: "archit@example.com", note: "Spends are ahead." });
     ok("the report email names the account and month, gives spend vs plan and orders, the sender's note, and says replies go to the sender", /Meta report - Studio - November 2026/.test(mail.subject) && /44\.3% of the budget/.test(mail.text) && /Spends are ahead/.test(mail.text) && /Reply to this email to reach them/.test(mail.text) && /<div/.test(mail.html), mail.text);

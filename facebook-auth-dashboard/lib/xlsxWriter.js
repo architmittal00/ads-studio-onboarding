@@ -4,8 +4,8 @@
 //
 // buildXlsx({ sheetName, widths, rows }) → Uint8Array
 //   widths: column widths in characters (optional)
-//   rows:   array of rows; a cell is a string, a number, null, or { v, fmt?, fill?, bold? }
-//           fmt = an Excel number-format code ("#,##0.00"), fill = "RRGGBB".
+//   rows:   array of rows; a cell is a string, a number, null, or { v, fmt?, fill?, bold?, center?, border? }
+//           fmt = an Excel number-format code ("#,##0.00"), fill = "RRGGBB", center = centred both ways, border = thin black box.
 
 const encoder = new TextEncoder();
 
@@ -107,32 +107,34 @@ function zipStored(files) {
 
 // ── workbook ──
 // buildWorkbook({ sheets: [{ name, widths, rows, merges, freeze }] }) → Uint8Array: any number of sheets in one file.
-//   merges: ["B2:C2", ...]   freeze: { rows, cols } (rows above / columns left of the frozen corner; none when omitted)
+//   merges: ["B2:C2", ...]   freeze: { rows, cols } (rows above / columns left of the frozen corner; none when omitted)   grid: false hides the gridlines
 export function buildWorkbook({ sheets = [] }) {
   // Every distinct (number format, fill, bold) combination is one cell style (shared by all sheets).
   const numFmts = []; // format codes, ids from 164
   const fills = []; // "RRGGBB"
-  const styles = [{ fmt: 0, fill: 0, bold: 0 }]; // index 0 = plain
-  const styleIndex = new Map([["0|0|0", 0]]);
+  const styles = [{ fmt: 0, fill: 0, bold: 0, center: 0, border: 0 }]; // index 0 = plain
+  const styleIndex = new Map([["0|0|0|0|0", 0]]);
   function styleFor(cell) {
     const fmtId = cell.fmt ? 164 + (numFmts.includes(cell.fmt) ? numFmts.indexOf(cell.fmt) : numFmts.push(cell.fmt) - 1) : 0;
     const fillId = cell.fill ? 2 + (fills.includes(cell.fill) ? fills.indexOf(cell.fill) : fills.push(cell.fill) - 1) : 0;
     const bold = cell.bold ? 1 : 0;
-    const key = `${fmtId}|${fillId}|${bold}`;
-    if (!styleIndex.has(key)) styleIndex.set(key, styles.push({ fmt: fmtId, fill: fillId, bold }) - 1);
+    const center = cell.center ? 1 : 0;
+    const border = cell.border ? 1 : 0;
+    const key = `${fmtId}|${fillId}|${bold}|${center}|${border}`;
+    if (!styleIndex.has(key)) styleIndex.set(key, styles.push({ fmt: fmtId, fill: fillId, bold, center, border }) - 1);
     return styleIndex.get(key);
   }
 
   let hasFormula = false;
   const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
-  const sheetXmls = sheets.map(({ widths = [], rows = [], merges = [], freeze = null }) => {
+  const sheetXmls = sheets.map(({ widths = [], rows = [], merges = [], freeze = null, grid = true }) => {
     const rowXml = rows
       .map((row, r) => {
         const cells = row
           .map((raw, c) => {
             const cell = raw !== null && typeof raw === "object" ? raw : { v: raw };
             const ref = `${columnName(c)}${r + 1}`;
-            const s = cell.fmt || cell.fill || cell.bold ? styleFor(cell) : 0;
+            const s = cell.fmt || cell.fill || cell.bold || cell.center || cell.border ? styleFor(cell) : 0;
             const attr = s ? ` s="${s}"` : "";
             const v = cell.v;
             // a formula cell: { f: "H4/I4", v: the value it works out to (kept so readers that do not calculate still see it) }
@@ -161,7 +163,7 @@ export function buildWorkbook({ sheets = [] }) {
       ? `<pane${fc ? ` xSplit="${fc}"` : ""}${fr ? ` ySplit="${fr}"` : ""} topLeftCell="${top}" activePane="${fr && fc ? "bottomRight" : fr ? "bottomLeft" : "topRight"}" state="frozen"/><selection pane="${fr && fc ? "bottomRight" : fr ? "bottomLeft" : "topRight"}"/>`
       : "";
     const mergeXml = merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : "";
-    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet ${NS}><sheetViews><sheetView workbookViewId="0">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>${colsXml}<sheetData>${rowXml}</sheetData>${mergeXml}</worksheet>`;
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet ${NS}><sheetViews><sheetView${grid === false ? ' showGridLines="0"' : ""} workbookViewId="0">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>${colsXml}<sheetData>${rowXml}</sheetData>${mergeXml}</worksheet>`;
   });
 
   const stylesXml =
@@ -171,10 +173,15 @@ export function buildWorkbook({ sheets = [] }) {
     `<fills count="${2 + fills.length}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fills
       .map((f) => `<fill><patternFill patternType="solid"><fgColor rgb="FF${f}"/><bgColor indexed="64"/></patternFill></fill>`)
       .join("")}</fills>` +
-    `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
+    `<borders count="${styles.some((s) => s.border) ? 2 : 1}"><border><left/><right/><top/><bottom/><diagonal/></border>${
+      styles.some((s) => s.border) ? '<border><left style="thin"><color rgb="FF000000"/></left><right style="thin"><color rgb="FF000000"/></right><top style="thin"><color rgb="FF000000"/></top><bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/></border>' : ""
+    }</borders>` +
     `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
     `<cellXfs count="${styles.length}">${styles
-      .map((s) => `<xf numFmtId="${s.fmt}" fontId="${s.bold}" fillId="${s.fill}" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/>`)
+      .map((s) => {
+        const head = `<xf numFmtId="${s.fmt}" fontId="${s.bold}" fillId="${s.fill}" borderId="${s.border}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"${s.border ? ' applyBorder="1"' : ""}`;
+        return s.center ? `${head} applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` : `${head}/>`;
+      })
       .join("")}</cellXfs>` +
     `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 

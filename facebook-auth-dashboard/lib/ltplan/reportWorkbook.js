@@ -7,13 +7,15 @@ import { buildWorkbook } from "../xlsxWriter";
 // so readers that do not calculate still show numbers. `report` is what buildMetaLtReport returns.
 
 const FMT = { money: "#,##0.00", count: "#,##0", rate: "0.00%", ratio: "0.00" };
-const HEAD = "D9E2F3", SUB = "F2F2F2";
+const HEAD = "D9E2F3", SUB = "F2F2F2", TOTAL = "C9DAF8";
 const KIND = Object.fromEntries(METRICS.map((m) => [m.key, m.kind]));
 const col = (i) => { let n = i + 1, s = ""; while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
 const num = (v) => (v == null || !Number.isFinite(v) ? null : v);
 const n = (v, kind, extra = {}) => ({ v: num(v), fmt: FMT[kind], ...extra });
 /** A formula cell: its text and the number it works out to. */
 const f = (formula, v, kind, extra = {}) => ({ f: formula, v: num(v), fmt: FMT[kind], ...extra });
+/** A table cell in the report look: centred, in a thin box. Empty spacer cells (null) stay bare. */
+const boxed = (c) => (c == null ? null : { ...(typeof c === "object" ? c : { v: c }), center: true, border: true });
 const h = (v, fill = HEAD) => ({ v, bold: true, fill });
 const monthLabel = (key) => new Date(`${key}-01T00:00:00Z`).toLocaleString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
 const dateLabel = (iso) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "");
@@ -83,7 +85,7 @@ export function reportSheets(report) {
   const labelCells = (l) => [l.labels.objective || "", l.labels.platform || "", l.labels.targeting || "", l.labels.month || monthLabel(report.month)];
   const planRows = [
     [],
-    [null, h("Meta Media Plan", HEAD)],
+    [null, h("Meta Media Plan", HEAD), h("", HEAD)],
     [null, ...planHead.map((x) => h(x))],
     ...lines.map((l, i) => {
       const r = 4 + i;
@@ -93,7 +95,7 @@ export function reportSheets(report) {
         return ff && l.follows[m.key] ? f(ff(r), l.planned[m.key], m.kind) : n(l.planned[m.key], m.kind);
       })];
     }),
-    [null, { v: "Total", bold: true }, "", "", "", ...METRICS.map((m) => {
+    [null, { v: "Total", bold: true, fill: TOTAL }, "", "", "", ...METRICS.map((m) => {
       const first = MP[m.key] + "4", last = MP[m.key] + (3 + lines.length);
       if (SUMS.has(m.key)) return f(`SUM(${first}:${last})`, P[m.key], m.kind, { bold: true });
       const tf = TOTAL_FORMULAS[m.key];
@@ -105,7 +107,7 @@ export function reportSheets(report) {
   const rHead1 = ["Objective", "Platform", "Targeting", "Month", "Start date", "End date"];
   const group = METRICS.flatMap((m) => [h(m.key === "cost" ? "Total cost" : m.label), h("")]);
   const sub = METRICS.flatMap(() => [h("Planned", SUB), h("Delivered", SUB)]);
-  const merges = METRICS.map((_, i) => `${col(MR_FIRST + i * 2)}1:${col(MR_FIRST + i * 2 + 1)}1`);
+  const merges = [...rHead1.map((_, i) => `${col(i)}1:${col(i)}2`), ...METRICS.map((_, i) => `${col(MR_FIRST + i * 2)}1:${col(MR_FIRST + i * 2 + 1)}1`)];
   const dateCells = [dateLabel(range.since), dateLabel(range.through || range.until)];
   // planned = the Media Plan sheet's cell; delivered amounts are numbers, delivered ratios are formulas
   const rowFor = (labels, planRow, delivered, sheetRow, bold) => [
@@ -122,7 +124,7 @@ export function reportSheets(report) {
   ];
   const reportRows = [
     [...rHead1.map((x) => h(x)), ...group],
-    [...rHead1.map(() => h("", SUB)), ...sub],
+    [...rHead1.map(() => h("", HEAD)), ...sub],
     ...lines.map((l, i) => rowFor(l.labels, { values: l.planned, row: 4 + i }, l.delivered || null, 3 + i, false)),
     ...(many ? [rowFor({ objective: "Total" }, { values: P, row: mpTotalRow }, Dv, mrTotalRow, true)] : []),
   ];
@@ -145,7 +147,7 @@ export function reportSheets(report) {
   };
   const summaryRows = [
     [],
-    [null, h(`${report.accountName} Media Summary`, HEAD), h("", HEAD)],
+    [null, h(`${report.accountName} Media Summary`, HEAD), h("", HEAD), h("", HEAD), h("", HEAD)],
     [null, h("Account"), h("Planned budget"), h("Orders"), h("CPO")],
     [null, "Meta", f(MPT("cost"), summary.plannedBudget, "money"), f(MPT("purchases"), summary.plannedOrders, "count"), f("C4/D4", summary.plannedCpo, "money")],
     [null, { v: "Total", bold: true }, f("SUM(C4)", summary.plannedBudget, "money", { bold: true }), f("SUM(D4)", summary.plannedOrders, "count", { bold: true }), f("C5/D5", summary.plannedCpo, "money", { bold: true })],
@@ -158,11 +160,14 @@ export function reportSheets(report) {
     ]),
   ];
 
-  return [
-    { name: "Summary", rows: summaryRows, widths: [3, 22, 18, 18, 14, 4, 4, 4, 4, 22, 16] },
-    { name: "Media Plan", rows: planRows, widths: [3, 14, 12, 34, 12, ...METRICS.map(() => 14)], freeze: { rows: 3 } },
-    { name: "Meta Report", rows: reportRows, widths: [14, 12, 34, 12, 13, 13, ...METRICS.flatMap(() => [14, 14])], merges, freeze: { rows: 2, cols: 4 } },
+  // The look of the Studio Bagru workbook: every filled cell of a table is centred in a thin black box, the Total label spans B:E, gridlines are off
+  const mpMerges = ["B2:C2", `B${mpTotalRow}:E${mpTotalRow}`];
+  const sheets = [
+    { name: "Summary", rows: summaryRows, widths: [6, 22, 18, 18, 14, 6, 6, 6, 6, 22, 16], merges: ["B2:E2"] },
+    { name: "Media Plan", rows: planRows, widths: [6, 16, 12, 41, 10, 13, ...METRICS.slice(1).map((m) => (m.key === "icToPur" || m.key === "cpp" ? 20 : 12))], merges: mpMerges, freeze: { rows: 3 } },
+    { name: "Meta Report", rows: reportRows, widths: [11, 10, 41, 11, 12, 12, ...METRICS.flatMap((m) => (m.key === "icToPur" || m.key === "cpp" || m.key === "atcToIc" ? [11, 11] : [10, 10]))], merges, freeze: { rows: 2, cols: 4 } },
   ];
+  return sheets.map((sh) => ({ ...sh, grid: false, rows: sh.rows.map((row) => row.map(boxed)) }));
 }
 
 // what a calculated plan column should equal given the others (used to decide whether its formula still holds)
