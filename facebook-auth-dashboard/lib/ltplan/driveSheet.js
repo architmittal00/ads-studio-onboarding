@@ -45,15 +45,17 @@ function accessToken() {
     const client = window.google.accounts.oauth2.initTokenClient({
       client_id: CLIENT_ID, scope: SCOPE,
       callback: (r) => {
-        if (!r?.access_token) return reject(new Error(r?.error === "access_denied" ? "Google Drive access was not allowed." : "Could not sign in to Google."));
+        if (!r?.access_token) return reject(new Error(r?.error === "access_denied" ? "Google Drive access was not allowed." : `Could not sign in to Google${r?.error ? ` (${r.error}${r.error_description ? `: ${String(r.error_description).slice(0, 120)}` : ""})` : ""}.`));
         cached = { token: r.access_token, until: Date.now() + Math.max(60, (Number(r.expires_in) || 3600) - 120) * 1000 };
         resolve(r.access_token);
       },
-      error_callback: (e) => reject(new Error(e?.type === "popup_closed" ? "cancelled" : "Could not sign in to Google.")),
+      error_callback: (e) => reject(new Error(e?.type === "popup_closed" ? "cancelled" : e?.type === "popup_failed_to_open" ? "Your browser blocked Google's sign-in pop-up. Allow pop-ups for this site (the icon in the address bar) and press the button again." : `Could not sign in to Google${e?.type ? ` (${e.type})` : ""}.`)),
     });
     client.requestAccessToken({ prompt: "" });
   });
 }
+/** True when a Google token is already held, so a click can open another tab and still leave Google's sign-in pop-up out of it. */
+export const hasDriveToken = () => !!cached && cached.until > Date.now();
 /** Asks for Google access now (call it straight from a click) so a batch of sheets can follow without another pop-up. Throws Error("cancelled") if they close it. */
 export async function driveSignIn() { await loadGoogleSignIn(); await accessToken(); }
 
