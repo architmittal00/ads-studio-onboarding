@@ -15,7 +15,7 @@ import { METRICS, formatValue } from "@/lib/ltplan/metrics";
 import { REPORT_TYPES } from "@/lib/ltplan/report";
 import { reportWorkbookBytes, reportFileName } from "@/lib/ltplan/reportWorkbook";
 import { downloadXlsx } from "@/lib/xlsxWriter";
-import { createSheetInMyDrive, updateSheetInMyDrive, loadGoogleSignIn, sheetDriveConfigured } from "@/lib/ltplan/driveSheet";
+import { createSheetInMyDrive, updateSheetInMyDrive, loadGoogleSignIn, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "@/lib/ltplan/driveSheet";
 import styles from "@/styles/Home.module.css";
 
 // Media Plan (new): upload a Meta media plan (Excel or CSV) for an ad account and a month, check that every number was understood (type
@@ -299,7 +299,7 @@ const dayText = (iso) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString(
 const EMAIL_OK = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
 
 // After a report: look at it in Google Sheets, and send it by email to the people who follow this ad account. The list is shared by everyone who uses the account.
-function ShareCard({ report, accountId, month, type, accountName }) {
+function ShareCard({ report, accountId, month, type, accountName, onClose }) {
   const [list, setList] = useState({ loading: true, items: [], error: "" });
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
@@ -311,6 +311,8 @@ function ShareCard({ report, accountId, month, type, accountName }) {
   const [sheetUrl, setSheetUrl] = useState("");
   const [saved, setSaved] = useState(null);      // the Google Sheet already made for this account and month, if any
   const [askUpdate, setAskUpdate] = useState(false);
+  const [shareNote, setShareNote] = useState(""); // who the sheet was shared with
+  const [copied, setCopied] = useState(false);
   const [stale, setStale] = useState("");        // why the saved sheet could not be updated
 
   useEffect(() => {
@@ -344,27 +346,41 @@ function ShareCard({ report, accountId, month, type, accountName }) {
   // A real Google Sheet in the person's own Drive (same Google keys as Launch Ad's "Choose from Google Drive"); without the keys, or if Google fails, the Excel is
   // downloaded and a blank Google Sheet opened to import it into.
   function download() { downloadXlsx(reportFileName(report), reportWorkbookBytes(report)); }
+  // Browsers block a tab opened after a wait (Google's sign-in, the upload), which is why the sheet never opened by itself. So the tab is opened empty at the click,
+  // while it still counts as the person's own action, and pointed at the sheet when it is ready. If even that is blocked, the link is shown below.
+  function blankTab() { try { const w = window.open("about:blank", "_blank"); if (w) w.opener = null; return w || null; } catch { return null; } }
+  const goTo = (w, url) => { try { if (w && !w.closed) { w.location.href = url; return true; } } catch { /* fall through */ } return false; };
+  const closeTab = (w) => { try { w?.close(); } catch { /* nothing to close */ } };
+  const gotSheet = (out, w) => {
+    setSheetUrl(out.url); setStale("");
+    setShareNote(out.shared?.length ? `Shared with ${out.shared.join(", ")} (can edit).` : out.failed?.length ? `Could not share it with ${out.failed.join(", ")} (it may be your own address, or Google refused).` : "");
+    return goTo(w, out.url);
+  };
   async function openSheets() {
-    setBusy(true); setError(""); setSheetHint(false); setSheetUrl("");
+    setBusy(true); setError(""); setSheetHint(false); setSheetUrl(""); setShareNote("");
     if (!sheetDriveConfigured()) { download(); window.open("https://sheets.new", "_blank", "noopener"); setSheetHint(true); track("lt_report_opened_in_sheets", { type, real: false }); setBusy(false); return; }
+    const w = blankTab();
     try {
       const out = await createSheetInMyDrive({ name: reportFileName(report).replace(/\.xlsx$/, ""), bytes: reportWorkbookBytes(report) });
-      setSheetUrl(out.url); window.open(out.url, "_blank", "noopener"); setStale(""); await remember(out, true);
+      gotSheet(out, w); await remember(out, true);
       track("lt_report_opened_in_sheets", { type, real: true });
     } catch (e) {
+      closeTab(w);
       if (e.message !== "cancelled") { setError(e.message); download(); setSheetHint(true); track("lt_report_opened_in_sheets", { type, real: false }); }
     }
     setBusy(false);
   }
+  const copyLink = (url) => { try { navigator.clipboard.writeText(url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }, () => {}); } catch { /* the link is also shown as text */ } };
 
   // Updates the sheet made earlier: same file and link, content replaced with this report's numbers.
   async function updateSheet() {
-    setBusy(true); setError(""); setStale("");
+    setBusy(true); setError(""); setStale(""); setShareNote("");
+    const w = blankTab();
     try {
       const out = await updateSheetInMyDrive({ id: saved.sheetId, bytes: reportWorkbookBytes(report) });
-      setAskUpdate(false); setSheetUrl(out.url); window.open(out.url, "_blank", "noopener"); await remember(out, false); track("lt_report_sheet_updated", { type });
+      setAskUpdate(false); gotSheet(out, w); await remember(out, false); track("lt_report_sheet_updated", { type });
     } catch (e) {
-      setAskUpdate(false);
+      closeTab(w); setAskUpdate(false);
       if (e.message === "missing") setStale(`That sheet could not be updated: it was made by ${saved.createdBy} (or has been deleted). Make a new one instead; it will replace the saved link for everyone.`);
       else if (e.message !== "cancelled") setError(e.message);
     }
@@ -373,15 +389,18 @@ function ShareCard({ report, accountId, month, type, accountName }) {
 
   return (
     <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div>
-        <strong>Review and share</strong>
-        <div className={styles.muted} style={{ fontSize: 12 }}>Look at it in Google Sheets first, then send it to the people who follow {accountName}.</div>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start" }}>
+        <div>
+          <strong>Review and share</strong>
+          <div className={styles.muted} style={{ fontSize: 12 }}>Look at it in Google Sheets first, then send it to the people who follow {accountName}. Every sheet is shared (can edit) with {DEFAULT_SHEET_SHARE.join(", ")}.</div>
+        </div>
+        {onClose && <button type="button" className={styles.btnSecondary} onClick={onClose} aria-label="Close">Close</button>}
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {saved && sheetDriveConfigured() && (
           <div style={{ border: "1px solid var(--border)", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ fontSize: 13 }}>A Google Sheet for this report already exists, made by {saved.createdBy}{saved.updatedAt ? ` and last updated ${new Date(saved.updatedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} by ${saved.updatedBy}` : ""}. <a href={saved.url} target="_blank" rel="noopener noreferrer">Open it</a></div>
+            <div style={{ fontSize: 13 }}>A Google Sheet for this report already exists, made by {saved.createdBy}{saved.updatedAt ? ` and last updated ${new Date(saved.updatedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} by ${saved.updatedBy}` : ""}.</div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button type="button" className={styles.btnPrimary} disabled={busy} onClick={() => { setAskUpdate(true); setError(""); setStale(""); }}>Update the existing sheet</button>
               <button type="button" className={styles.btnSecondary} disabled={busy} onClick={openSheets}>{busy ? "Making the Google Sheet…" : "Make a new Google Sheet instead"}</button>
@@ -390,7 +409,17 @@ function ShareCard({ report, accountId, month, type, accountName }) {
         )}
         {stale && <div className={styles.error}>{stale}</div>}
         {!(saved && sheetDriveConfigured()) && <div><button type="button" className={styles.btnSecondary} disabled={busy} onClick={openSheets}>{busy ? "Making the Google Sheet…" : "Open in Google Sheets"}</button></div>}
-        {sheetUrl && <div style={{ fontSize: 13 }}>✓ Made in your Google Drive. <a href={sheetUrl} target="_blank" rel="noopener noreferrer">Open the sheet</a> if it did not open by itself.</div>}
+        {(sheetUrl || saved?.url) && (
+          <div style={{ border: "1px solid var(--border)", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ fontSize: 13 }}>{sheetUrl ? "✓ The Google Sheet is ready. If it did not open in a new tab, use the link:" : "Google Sheet link:"}</div>
+            <a href={sheetUrl || saved.url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, wordBreak: "break-all" }}>{sheetUrl || saved.url}</a>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <a className={styles.btnSecondary} href={sheetUrl || saved.url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: "none" }}>Open the sheet</a>
+              <button type="button" className={styles.btnSecondary} onClick={() => copyLink(sheetUrl || saved.url)}>{copied ? "Copied" : "Copy link"}</button>
+            </div>
+            {shareNote && <div className={styles.muted} style={{ fontSize: 12 }}>{shareNote}</div>}
+          </div>
+        )}
         {sheetHint && <div className={styles.muted} style={{ fontSize: 12 }}>Google Sheets could not be reached from here, so the Excel file was downloaded instead. In a blank Google Sheet (sheets.new) choose <b>File → Import → Upload</b> and pick the file. The Summary, Media Plan and Meta Report sheets come as tabs.</div>}
       </div>
 
@@ -458,6 +487,7 @@ function ReportTab({ account, accountId, refreshKey }) {
   const [month, setMonth] = useState("");
   const [type, setType] = useState(REPORT_TYPES[0].id);
   const [rep, setRep] = useState({ loading: false, data: null, error: "" });
+  const [shareOpen, setShareOpen] = useState(false);
 
   useEffect(() => {
     setRep({ loading: false, data: null, error: "" });
@@ -468,7 +498,7 @@ function ReportTab({ account, accountId, refreshKey }) {
   }, [accountId, refreshKey]);
 
   async function generate() {
-    setRep({ loading: true, data: null, error: "" });
+    setRep({ loading: true, data: null, error: "" }); setShareOpen(false);
     try { const d = await api(`/api/lt-plan/report?accountId=${accountId}&month=${month}&type=${type}`); setRep({ loading: false, data: d, error: "" }); track("lt_report_made", { type }); }
     catch (e) { setRep({ loading: false, data: null, error: e.message }); }
   }
@@ -506,7 +536,10 @@ function ReportTab({ account, accountId, refreshKey }) {
                   {d.uploadedBy ? ` · plan saved by ${d.uploadedBy}` : ""}
                 </div>
               </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" className={styles.btnPrimary} onClick={() => { setShareOpen(true); track("lt_report_share_opened", { type: d.type }); }}>Review and share</button>
               <button type="button" className={styles.btnSecondary} onClick={() => { downloadXlsx(reportFileName(d), reportWorkbookBytes(d)); track("lt_report_downloaded", { type: d.type }); }}>Download Excel</button>
+              </div>
             </div>
             <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
               {(d.hasPlan === false ? [
@@ -550,7 +583,13 @@ function ReportTab({ account, accountId, refreshKey }) {
             </div>
             <span className={styles.muted} style={{ fontSize: 11 }}>Delivered is the whole ad account (all campaigns) for the days above, from Meta: link clicks, landing page views, add to cart, checkouts initiated and purchases as the account's pixel records them.</span>
           </section>
-          <ShareCard report={d} accountId={accountId} month={d.month} type={d.type} accountName={d.accountName} />
+          {shareOpen && (
+            <div onClick={() => setShareOpen(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 800, padding: 16 }}>
+              <div role="dialog" aria-label="Review and share" onClick={(e) => e.stopPropagation()} style={{ background: "var(--bg)", color: "var(--t1)", width: "min(720px, 100%)", maxHeight: "90vh", overflowY: "auto", borderRadius: 14 }}>
+                <ShareCard report={d} accountId={accountId} month={d.month} type={d.type} accountName={d.accountName} onClose={() => setShareOpen(false)} />
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

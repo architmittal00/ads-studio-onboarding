@@ -19,7 +19,7 @@ import { parseValue } from "../../ltplan/metrics";
 import { buildMetaLtReport, reportRange, deliveredMetrics } from "../../ltplan/report";
 import { reportSheets } from "../../ltplan/reportWorkbook";
 import { reportEmail, EMAIL_RE, sendMail, mailConfigured } from "../../ltplan/mail";
-import { driveUploadBody, sheetDriveConfigured } from "../../ltplan/driveSheet";
+import { driveUploadBody, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "../../ltplan/driveSheet";
 import { suggestFromTotals, suggestRange, previousMonth } from "../../ltplan/suggest";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName, reviewPlan, executePlan } from "../launchPlan";
@@ -819,6 +819,7 @@ export async function runLaunchTests() {
     // Google Sheet in the person's own Drive: the upload body Drive wants
     const mp = Buffer.from(await driveUploadBody({ name: "n", mimeType: "application/vnd.google-apps.spreadsheet" }, new Uint8Array([80, 75, 3, 4]), "BND").arrayBuffer()).toString("latin1");
     ok("the Drive upload converts the Excel into a Google Sheet", /^--BND\r\n/.test(mp) && /"mimeType":"application\/vnd.google-apps.spreadsheet"/.test(mp) && /spreadsheetml.sheet\r\n\r\nPK\u0003\u0004\r\n--BND--$/.test(mp), JSON.stringify(mp.slice(-120)));
+    ok("every report sheet is shared by default with archit.mittal@pickrr.com", DEFAULT_SHEET_SHARE.includes("archit.mittal@pickrr.com"), JSON.stringify(DEFAULT_SHEET_SHARE));
     ok("without the Google client id the sheet is not attempted (the page falls back to the download)", !sheetDriveConfigured());
     // typing the plan in, and filling it from last month
     const typedIn = reinterpretLine({ raw: {}, labels: { objective: "Conversion" } }, { cost: 1000000, ctr: 0.0535, cpc: 4.3, clickToLpv: 0.925, clickToAtc: 0.1112, atcToIc: 0.209, icToPur: 0.536, aov: 1670 });
