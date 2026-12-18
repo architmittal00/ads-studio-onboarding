@@ -73,7 +73,9 @@ export function extractMetaPlan(rows) {
       for (const l of LABELS) if (labelCols[l.key] != null && text(row[labelCols[l.key]])) labels[l.key] = text(row[labelCols[l.key]]);
       if (/^total/i.test(first) || (!Object.keys(labels).length && !tag)) { sheetTotal = { row: q + 1, raw }; if (blockLines.length) break; continue; }
       // a leftover row (a few ratios, no cost, no impressions or clicks) is not a plan line
-      if (raw.cost == null && raw.impressions == null && raw.clicks == null) { warnings.push(`Sheet row ${q + 1} has no planned cost, impressions or clicks, so it was skipped.`); continue; }
+      // (a template row often holds formulas that show 0 for clicks and the like, so only a number above zero counts)
+      const positive = (k) => { const p = raw[k] ? parseValue(raw[k].raw, "count") : null; return !!p && p.value > 0; };
+      if (!positive("cost") && !positive("impressions") && !positive("clicks")) { warnings.push(`Sheet row ${q + 1} (${[labels.objective, labels.targeting].filter(Boolean).join(", ") || kind}) has no planned cost, impressions or clicks, so it was skipped as an empty row.`); continue; }
       const kind = tag || sectionTag || "conversion";
       if (kind !== "conversion") labels.objective = OBJECTIVE_LABEL[kind];
       else if (!labels.objective) labels.objective = OBJECTIVE_LABEL.conversion;
