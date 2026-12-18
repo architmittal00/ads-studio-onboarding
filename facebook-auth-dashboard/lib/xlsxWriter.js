@@ -219,3 +219,16 @@ export function downloadXlsx(filename, bytes) {
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
+
+/** Several files in one .zip download: files = [{ name, data: Uint8Array }]. */
+export function downloadZip(filename, files) {
+  const blob = new Blob([zipStored(files)], { type: "application/zip" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
