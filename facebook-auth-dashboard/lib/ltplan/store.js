@@ -84,3 +84,25 @@ export async function logSend({ accountId, month, type, by, recipients, subject,
   await ensureShare(sql);
   await sql`insert into lt_report_sends (account_id, month, report_type, sent_by, recipients, subject, status, error) values (${accountId}, ${month}, ${type}, ${by}, ${recipients.join(", ")}, ${subject}, ${status}, ${error || null})`;
 }
+
+// ── the Google Sheet made for a report: one per ad account, month and report type, shared like the recipient list, so the next report can update that same file ──
+let readySheet = null;
+async function ensureSheet(sql) {
+  readySheet ||= sql`create table if not exists lt_report_sheets (account_id text not null, month text not null, report_type text not null, sheet_id text not null, url text not null, created_by text not null, updated_by text not null, created_at timestamptz not null default now(), updated_at timestamptz not null default now(), primary key (account_id, month, report_type))`;
+  await readySheet;
+}
+export async function getReportSheet(accountId, month, type) {
+  const sql = db();
+  if (!sql) return null;
+  await ensureSheet(sql);
+  const r = (await sql`select sheet_id, url, created_by, updated_by, created_at, updated_at from lt_report_sheets where account_id = ${accountId} and month = ${month} and report_type = ${type}`)[0];
+  return r ? { sheetId: r.sheet_id, url: r.url, createdBy: r.created_by, updatedBy: r.updated_by, createdAt: r.created_at, updatedAt: r.updated_at } : null;
+}
+/** Remembers the sheet. `fresh` (a new file was made) starts it over under the new owner; otherwise only who updated it and when change. */
+export async function saveReportSheet({ accountId, month, type, sheetId, url, by, fresh }) {
+  const sql = db();
+  if (!sql) throw new Error("The database is not configured here.");
+  await ensureSheet(sql);
+  await sql`insert into lt_report_sheets (account_id, month, report_type, sheet_id, url, created_by, updated_by) values (${accountId}, ${month}, ${type}, ${sheetId}, ${url}, ${by}, ${by})
+    on conflict (account_id, month, report_type) do update set sheet_id = excluded.sheet_id, url = excluded.url, updated_by = excluded.updated_by, updated_at = now(), created_by = case when ${!!fresh} then excluded.created_by else lt_report_sheets.created_by end, created_at = case when ${!!fresh} then now() else lt_report_sheets.created_at end`;
+}

@@ -146,6 +146,7 @@ The endpoint lists come from a grep of the code and are a guide, not a guarantee
 - **2026-12-15** — Added `audience_created` (`categories`, `estimate`: an audience was sent to the pipeline from the Audience Builder) and `audience_data_uploaded` (`files`: an admin uploaded the audience data); new page `/audience-builder`.
 - **2026-12-16** — Added `lt_plan_suggested` (`partial`: the plan numbers were filled from last month); `lt_plan_saved` now carries `mode` (manual / file).
 - **2026-12-16** — `lt_report_opened_in_sheets` now also carries `real` (true = a real Google Sheet was made, false = the download fallback).
+- **2026-12-18** — Added `lt_report_sheet_updated` (`type`): someone updated the existing Google Sheet of a report instead of making a new one.
 - **2026-12-16** — Added `lt_report_emailed` (`people`) and `lt_report_opened_in_sheets` (`type`) on the Media Plan (new) report.
 - **2026-12-16** — Added `lt_plan_read` (`lines`, `missing`: a media plan file was read), `lt_plan_saved` (`replaced`, `lines`), `lt_report_made` (`type`) and `lt_report_downloaded` (`type`); new page `/media-plan-new`.
 - **2026-12-16** — Added `audience_chat_asked` (`hasUrl`: a message sent to the Audience Builder chat) and `audiences_created_from_chat` (`count`, `failed`: audiences created together from the chat suggestions); new page `/audience-admin` (the audience data upload now lives there).
