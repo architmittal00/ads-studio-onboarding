@@ -1,4 +1,4 @@
-import { METRICS, METRIC_BY_KEY } from "./metrics";
+import { METRICS, METRIC_BY_KEY, lineKind, OBJECTIVE_LABEL } from "./metrics";
 import { totalPlan } from "../mediaPlan";
 
 // The "Meta reporting for LT" report: what the saved media plan promised for a month next to what Meta delivered so far. Pure functions.
@@ -72,9 +72,50 @@ export function buildMetaLtReport({ plan: savedPlan, delivered, range, accountNa
   };
 }
 
+const sumOf = (list, k) => { const v = list.map((x) => x[k]).filter((x) => typeof x === "number" && Number.isFinite(x)); return v.length ? v.reduce((t, x) => t + x, 0) : null; };
+const ratio = (a, b) => (a != null && b > 0 ? a / b : null);
+/** The planned side of a TOF or MOF group: amounts added over its lines, ratios worked out again from the sums. */
+export function reachTotals(list) {
+  const cost = sumOf(list, "cost"), impressions = sumOf(list, "impressions"), clicks = sumOf(list, "clicks"), lpv = sumOf(list, "lpv"), reach = sumOf(list, "reach");
+  return { cost, impressions, clicks, ctr: ratio(clicks, impressions), cpc: ratio(cost, clicks), cpm: impressions > 0 ? (cost / impressions) * 1000 : null, lpv, clickToLpv: ratio(lpv, clicks), reach, frequency: ratio(impressions, reach) };
+}
+/** The delivered side of a TOF or MOF group, from raw totals. */
+export function reachDelivered(t) {
+  const m = deliveredMetrics(t);
+  return m ? { cost: m.cost, impressions: m.impressions, clicks: m.clicks, ctr: m.ctr, cpc: m.cpc, cpm: m.cpm, lpv: m.lpv, clickToLpv: m.clickToLpv } : null;
+}
+
+/**
+ * The MTD report (Shesha Ayurveda - MTD report): the conversion plan against the delivered numbers of every campaign WITHOUT TOF / MOF in its name, and apart from
+ * it the TOF and MOF plan lines against the campaigns that carry those letters. `delivered` is { conversion, tof, mof, daily? } (fetchDeliveredBuckets).
+ * It keeps the fields the page already reads (lines, total, summary, hasPlan, range) for the conversion side and adds `reach` (TOF / MOF groups) and `daily`.
+ */
+export function buildMtdReport({ plan, delivered, range, accountName, month, dod = false }) {
+  const all = plan?.lines || [];
+  const conv = all.filter((l) => lineKind(l) === "conversion");
+  const base = buildMetaLtReport({ plan: conv.length ? { ...plan, lines: conv } : null, delivered: delivered?.conversion || null, range, accountName, month });
+  const groups = ["tof", "mof"].map((kind) => {
+    const ls = all.filter((l) => lineKind(l) === kind);
+    const d = delivered?.[kind];
+    if (!ls.length && !(d && d.spend > 0)) return null;
+    return { kind, label: OBJECTIVE_LABEL[kind], lines: ls.map((l) => ({ labels: l.labels || {}, planned: l.values })), planned: ls.length ? reachTotals(ls.map((l) => l.values)) : null, delivered: d ? reachDelivered(d) : null };
+  }).filter(Boolean);
+  const tofMofPlanned = sumOf(groups.map((g) => g.planned || {}), "cost");
+  const tofMofDelivered = groups.length && delivered ? groups.reduce((t, g) => t + (g.delivered?.cost || 0), 0) : null;
+  return {
+    ...base, type: dod ? "meta_mtd_dod" : "meta_mtd", title: dod ? "Meta MTD report (day on day)" : "Meta MTD report", dod,
+    hasPlan: all.length > 0, hasConversionPlan: base.hasPlan,
+    summary: { ...base.summary, tofMofPlanned, tofMofDelivered },
+    reach: { groups },
+    daily: dod ? (delivered?.daily || []) : null,
+  };
+}
+
 /** The report types a person can choose. One today; each says which plan it reads and builds its own report and workbook. */
 export const REPORT_TYPES = [
   { id: "meta_lt", label: "Meta reporting for LT", platform: "meta", description: "Planned vs delivered for a month: Summary, Media Plan and Meta Report sheets. Without a saved plan: delivered numbers only." },
+  { id: "meta_mtd", label: "Meta MTD report (with TOF / MOF)", platform: "meta", mtd: true, dod: false, description: "Summary, Media Plan and Meta Report sheets, with TOF and MOF campaigns (told by their name) reported apart from conversion campaigns." },
+  { id: "meta_mtd_dod", label: "Meta MTD report + day on day", platform: "meta", mtd: true, dod: true, description: "The MTD report plus a Meta Funnel sheet with the conversion campaigns' numbers for every day (slower to make)." },
 ];
 export const reportType = (id) => REPORT_TYPES.find((t) => t.id === id) || null;
 export { METRICS, METRIC_BY_KEY };

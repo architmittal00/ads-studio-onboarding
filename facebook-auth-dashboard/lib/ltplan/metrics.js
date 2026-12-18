@@ -25,6 +25,28 @@ export const METRICS = [
 ];
 export const METRIC_BY_KEY = Object.fromEntries(METRICS.map((m) => [m.key, m]));
 
+// A TOF / MOF line is a reach plan (top / middle of the funnel): cost, impressions, clicks, CTR, CPC, CPM, LP views, click to LPV, plus frequency and reach.
+// A person types cost, CPM and CTR (and, when they have them, click to LPV and frequency); the rest follows. `optional` ones may stay blank.
+export const REACH_METRICS = [
+  { key: "cost", label: "Planned cost", kind: "money", input: true, aliases: [] },
+  { key: "impressions", label: "Impressions", kind: "count", aliases: [] },
+  { key: "clicks", label: "Clicks", kind: "count", aliases: [] },
+  { key: "ctr", label: "CTR", kind: "rate", input: true, aliases: [] },
+  { key: "cpc", label: "CPC", kind: "money", aliases: [] },
+  { key: "cpm", label: "CPM", kind: "money", input: true, aliases: [] },
+  { key: "lpv", label: "LP views", kind: "count", optional: true, aliases: [] },
+  { key: "clickToLpv", label: "Click to LPV", kind: "rate", input: true, optional: true, aliases: [] },
+  { key: "frequency", label: "Frequency", kind: "ratio", input: true, optional: true, aliases: ["frequency", "freq", "avg frequency"] },
+  { key: "reach", label: "Reach", kind: "count", optional: true, aliases: ["reach", "planned reach"] },
+];
+
+/** What a plan line is: "conversion" | "tof" | "mof". A TOF / MOF line is told by those letters standing alone in a cell (TOF, MOF, "BAU - TOF", "TOF_Reach"), not by "tofu". */
+const TAG = /(^|[^a-z])(tof|mof)([^a-z]|$)/i;
+export const funnelTag = (text) => { const m = TAG.exec(String(text ?? "")); return m ? m[2].toLowerCase() : null; };
+export const lineKind = (line) => funnelTag(line?.labels?.objective) || line?.kind || "conversion";
+export const metricsFor = (kind) => (kind === "tof" || kind === "mof" ? REACH_METRICS : METRICS);
+export const OBJECTIVE_LABEL = { conversion: "Conversion", tof: "TOF", mof: "MOF" };
+
 // text columns that describe the line (kept with the plan, never used as numbers)
 export const LABELS = [
   { key: "objective", label: "Objective", aliases: ["objective"] },
@@ -38,6 +60,7 @@ export const LABELS = [
 const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const ALIAS = new Map();
 for (const m of METRICS) for (const a of [m.label, ...m.aliases]) ALIAS.set(norm(a), { type: "metric", key: m.key });
+for (const m of REACH_METRICS) if (m.aliases.length) for (const a of [m.label, ...m.aliases]) ALIAS.set(norm(a), { type: "metric", key: m.key });
 for (const l of LABELS) for (const a of [l.label, ...l.aliases]) ALIAS.set(norm(a), { type: "label", key: l.key });
 
 /** What a header cell means: { type: "metric" | "label", key } or null. */

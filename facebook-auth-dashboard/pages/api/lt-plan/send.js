@@ -1,9 +1,9 @@
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]";
 import { accountFor, VALID_MONTH } from "@/lib/ltplan/access";
-import { getPlan, listRecipients, logSend } from "@/lib/ltplan/store";
-import { fetchDelivered } from "@/lib/ltplan/delivered";
-import { buildMetaLtReport, reportRange, reportType } from "@/lib/ltplan/report";
+import { listRecipients, logSend } from "@/lib/ltplan/store";
+import { makeReport } from "@/lib/ltplan/service";
+import { reportType } from "@/lib/ltplan/report";
 import { reportWorkbookBytes, reportFileName } from "@/lib/ltplan/reportWorkbook";
 import { mailConfigured, reportEmail, sendMail } from "@/lib/ltplan/mail";
 
@@ -30,10 +30,7 @@ export default async function handler(req, res) {
   try {
     const recipients = (await listRecipients(accountId)).map((r) => r.email);
     if (!recipients.length) return res.status(400).json({ error: "Add at least one email address first." });
-    const plan = await getPlan(accountId, month, reportType(type).platform);
-    const range = reportRange(month);
-    const delivered = range.state === "not_started" ? null : await fetchDelivered(accountId, session.accessToken, range.since, range.through);
-    const report = buildMetaLtReport({ plan: plan ? { ...plan, month } : null, delivered, range, accountName: acc.name, month });
+    const report = await makeReport({ accountId, token: session.accessToken, accountName: acc.name, month, type });
     const monthLabel = `${MONTHS[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`;
     const mail = reportEmail({ report, monthLabel, senderName: session.user?.name, senderEmail: me, note: String(note || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 500) });
     const out = await sendMail({ to: recipients, ...mail, replyTo: me, fromName: `${session.user?.name || me} via Sentinel`, attachments: [{ filename: reportFileName(report), bytes: reportWorkbookBytes(report) }] });
