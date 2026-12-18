@@ -15,9 +15,10 @@ import { accountInAllowedBm } from "../../audience/createAudience";
 import { buildWorkbook } from "../../xlsxWriter";
 import { readXlsx, parseCsv } from "../../ltplan/xlsxReader";
 import { interpretWorkbook, reinterpretLine } from "../../ltplan/interpret";
-import { parseValue } from "../../ltplan/metrics";
-import { buildMetaLtReport, reportRange, deliveredMetrics } from "../../ltplan/report";
-import { reportSheets } from "../../ltplan/reportWorkbook";
+import { parseValue, funnelTag, lineKind } from "../../ltplan/metrics";
+import { buildMetaLtReport, buildMtdReport, reportRange, deliveredMetrics } from "../../ltplan/report";
+import { bucketRows, bucketOf } from "../../ltplan/delivered";
+import { reportSheets, reportFileName } from "../../ltplan/reportWorkbook";
 import { reportEmail, EMAIL_RE, sendMail, mailConfigured } from "../../ltplan/mail";
 import { planBudget, overviewRows } from "../../ltplan/overview";
 import { driveUploadBody, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "../../ltplan/driveSheet";
@@ -848,17 +849,18 @@ export async function runLaunchTests() {
       const memo = new Map(); let count = 0; const bad = [];
       const val = (sheet, ref) => { const key = `${sheet}!${ref}`; if (memo.has(key)) return memo.get(key); const cell = grid[sheet]?.[ref]; const out = !cell ? null : cell.f !== undefined ? calc(cell.f, sheet) : cell.v ?? null; memo.set(key, out); return out; };
       const calc = (src, sheet) => {
-        const toks = []; const re = /\s*(?:('(?:[^']|'')+'!)?([A-Z]+\d+)(?::([A-Z]+\d+))?|(\d+\.?\d*)|([A-Z]+)\(|("[^"]*")|(.))/y; let m;
+        const toks = []; const re = /\s*(?:((?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_]*)!)?(\$?[A-Z]+\$?\d+)(?::(\$?[A-Z]+\$?\d+))?|(\d+\.?\d*%?)|([A-Z]+)\(|("[^"]*")|(.))/y; let m;
         while (re.lastIndex < src.length && (m = re.exec(src))) toks.push(m);
         let p = 0; const peek = () => toks[p]; const op = (c) => peek() && peek()[7] === c;
         const num = (x) => (x == null || x === "" ? 0 : x);
-        const refs = (m2) => { const sh = m2[1] ? m2[1].slice(1, -2).replace(/''/g, "'") : sheet; if (!m2[3]) return [val(sh, m2[2])]; const [, c1, r1] = /([A-Z]+)(\d+)/.exec(m2[2]); const [, c2, r2] = /([A-Z]+)(\d+)/.exec(m2[3]); const out = []; for (let c = colIdx(c1); c <= colIdx(c2); c++) for (let r = Number(r1); r <= Number(r2); r++) out.push(val(sh, `${colL(c)}${r}`)); return out; };
+        const refs = (m2) => { const sh = m2[1] ? m2[1].slice(0, -1).replace(/^'|'$/g, "").replace(/''/g, "'") : sheet; const A = m2[2].replace(/\$/g, ""); if (!m2[3]) return [val(sh, A)]; const [, c1, r1] = /([A-Z]+)(\d+)/.exec(A); const [, c2, r2] = /([A-Z]+)(\d+)/.exec(m2[3].replace(/\$/g, "")); const out = []; for (let c = colIdx(c1); c <= colIdx(c2); c++) for (let r = Number(r1); r <= Number(r2); r++) out.push(val(sh, `${colL(c)}${r}`)); return out; };
         const factor = () => {
           const t = peek(); p++;
           if (t[7] === "(") { const v = expr(); p++; return v; }
           if (t[7] === "-") return -num(factor());
-          if (t[4] !== undefined) return Number(t[4]);
+          if (t[4] !== undefined) return t[4].endsWith("%") ? Number(t[4].slice(0, -1)) / 100 : Number(t[4]);
           if (t[6] !== undefined) return t[6].slice(1, -1);
+          if (t[5] === "SUMIF") { const r1 = peek(); p++; p++; const crit = peek()[6].slice(1, -1); p++; p++; const r3 = peek(); p++; p++; const a = refs(r1), b = refs(r3); return a.reduce((t2, x, i) => t2 + (x === crit && typeof b[i] === "number" ? b[i] : 0), 0); }
           if (t[5] !== undefined) { const args = []; while (!op(")")) { if (op(",")) { p++; continue; } const save = p; try { args.push({ v: expr() }); } catch (e) { args.push({ err: e }); if (p === save) p++; while (!op(",") && !op(")")) p++; } } p++; if (t[5] === "IFERROR") return args[0].err ? args[1].v : args[0].v; if (t[5] === "SUM") return args.reduce((a, x) => a + num(x.v), 0); throw new Error(`function ${t[5]}`); }
           if (t[2]) { if (t[3]) return refs(t).reduce((a, x) => a + (typeof x === "number" ? x : 0), 0); return refs(t)[0]; }
           throw new Error(`token ${t[0]}`);
@@ -885,6 +887,67 @@ export async function runLaunchTests() {
     const c4 = checkFormulas(reportSheets(buildMetaLtReport({ plan: typedOver, delivered: null, range, accountName: "Studio" })));
     const planSheet = reportSheets(buildMetaLtReport({ plan: typedOver, delivered: null, range, accountName: "Studio" }))[1];
     ok("a plan value the person typed over keeps its number instead of a formula that would undo it", c4.bad.length === 0 && planSheet.rows[3][6].f === undefined && planSheet.rows[3][6].v === 5000000 && planSheet.rows[3][7].f !== undefined);
+    // ── the MTD report: TOF / MOF plan lines, campaigns split by name, the four-sheet workbook
+    ok("TOF and MOF are told by the letters standing alone, not by words that contain them", funnelTag("TOF") === "tof" && funnelTag("BAU - mof") === "mof" && funnelTag("SR1503_Shesha_TOF_Reach_CORE") === "tof" && funnelTag("Tofu recipes") === null && funnelTag("Stoffel") === null && funnelTag("Conversion") === null && lineKind({ labels: { objective: "MOF" } }) === "mof" && lineKind({ labels: {} }) === "conversion");
+    const HEAD_C = ["Ad Unit", "Objective", "Platform", "Targeting", "Product", "Location", "Month", "Start Date", "End Date", "Planned Cost", "Impressions", "Clicks", "CTR", "CPC", "CPM", "LP View", "Click to LPV", "ATC", "Click To ATC", "Checkout Initiated", "ATC to IC", "IC to Pur", "Purchases", "Revenue", "ROAS", "CPP", "AOV", "CVR"];
+    const HEAD_R = ["Ad Unit", "Objective", "Platform", "Targeting", "Product", "Location", "Month", "Start Date", "End Date", "Planned Cost", "Impressions", "Clicks", "CTR", "CPC", "CPM", "LP View", "Click to LPV", "Frequency", "Reach"];
+    const convRow = ["Display", "Conversion", "Meta BFRS", "Advantage+", "", "Pan India", "Dec", "", "", 18000000, null, null, 0.011, null, 77, null, 0.6, null, 0.15, null, 0.37, 0.46, null, null, null, null, 670, null];
+    const reachRows = (tagCol) => [
+      ["Display", "TOF", "Meta", "BAU", "Skin", "", "Dec", "", "", 100000, null, null, 0.03, null, 23, null, null, 3, null],
+      ["Display", "MOF", "Meta", "Retarget", "Skin", "", "Dec", "", "", 400000, null, null, 0.05, null, 22, null, 0.55, 3, null],
+    ].map((r) => r);
+    const planRows = [["Meta-Media Plan- (Conversion)-BFRS"], HEAD_C, convRow, ["Total"], [], [], ["Meta-Media Plan "], HEAD_R, ...reachRows(), ["Total"], [], ["Google Media Plan"], ["Ad Unit", "Placement", "Platform", "Buy Type", "Total Cost", "Impressions", "Clicks", "CTR", "CPC"], ["SERP", "Brand", "Search", "CPC", 1000000, 100, 10, 0.1, 5]];
+    const iw = interpretWorkbook([{ name: "Media Plan", rows: planRows }]);
+    ok("an upload with a Conversion block and a TOF / MOF block gives one conversion line, one TOF, one MOF; the Google block is left out", !iw.error && iw.lines.map((l) => l.kind).join() === "conversion,tof,mof" && iw.lines[1].labels.objective === "TOF" && iw.lines[2].labels.objective === "MOF", JSON.stringify(iw.error || iw.lines.map((l) => [l.kind, l.row])));
+    const vv = (l, k) => l.fields.find((x) => x.key === k)?.value;
+    ok("a TOF line is read and worked out with the reach formulae (impressions = cost / CPM x 1000, clicks = impressions x CTR, reach = impressions / frequency); LP views stay optional when not planned", Math.abs(vv(iw.lines[1], "impressions") - 4347826.087) < 1 && Math.abs(vv(iw.lines[1], "clicks") - 130434.78) < 1 && Math.abs(vv(iw.lines[1], "reach") - 1449275.36) < 1 && iw.lines[1].missing.length === 0 && iw.lines[1].fields.find((x) => x.key === "lpv").status === "optional" && iw.lines[1].fields.length === 10, JSON.stringify(iw.lines[1].fields.map((x) => [x.key, x.status])));
+    ok("the conversion line still works out all 19 columns (impressions from CPM, purchases from the funnel, revenue from AOV)", iw.lines[0].fields.length === 19 && Math.abs(vv(iw.lines[0], "purchases") - 65648.57) < 1 && iw.lines[0].missing.length === 0, JSON.stringify(iw.lines[0].missing));
+    // TOF / MOF can sit in any column or in a label row above the lines
+    const inAnyCol = interpretWorkbook([{ name: "Media Plan", rows: [HEAD_R.concat(["Note"]), ["Display", "Reach", "Meta", "BAU", "Skin", "", "Dec", "", "", 100000, null, null, 0.03, null, 23, null, null, 3, null, "TOF campaign"], ["Display", "Reach", "Meta", "Retarget", "Skin", "", "Dec", "", "", 400000, null, null, 0.05, null, 22, null, null, 3, null, "plain"]] }]);
+    ok("TOF written in any column of the row (even one with no heading) marks the line TOF; a line without it is a conversion line", !inAnyCol.error && inAnyCol.lines.map((l) => l.kind).join() === "tof,conversion", JSON.stringify(inAnyCol.error || inAnyCol.lines.map((l) => l.kind)));
+    const labelRow = interpretWorkbook([{ name: "Media Plan", rows: [HEAD_R, ["TOF"], ["Display", "", "Meta", "A", "Skin", "", "Dec", "", "", 100000, null, null, 0.03, null, 23, null, null, 3, null], ["MOF"], ["Display", "", "Meta", "B", "Skin", "", "Dec", "", "", 400000, null, null, 0.05, null, 22, null, null, 3, null]] }]);
+    ok("a label row such as TOF / MOF above the lines tags the lines under it", !labelRow.error && labelRow.lines.map((l) => l.kind).join() === "tof,mof", JSON.stringify(labelRow.error || labelRow.lines.map((l) => l.kind)));
+    ok("a single-block conversion plan (the older format) reads exactly as before", (() => { const o = interpretWorkbook([{ name: "Meta Media Plan", rows: [["Meta Media Plan"], HEAD_C, convRow] }]); return !o.error && o.lines.length === 1 && o.lines[0].kind === "conversion" && o.lines[0].fields.length === 19; })());
+    // delivered numbers split by campaign name
+    const insightRows = [
+      { campaign_name: "SR1503_Shesha_A+_Sales_CORE", spend: "1000", impressions: "100000", inline_link_clicks: "1000", actions: [{ action_type: "landing_page_view", value: "600" }, { action_type: "omni_add_to_cart", value: "100" }, { action_type: "omni_purchase", value: "10" }], action_values: [{ action_type: "omni_purchase", value: "5000" }], date_start: "2026-12-01" },
+      { campaign_name: "SR_TOF_Reach_Dec", spend: "200", impressions: "50000", inline_link_clicks: "500", actions: [{ action_type: "landing_page_view", value: "300" }], date_start: "2026-12-01" },
+      { campaign_name: "SR_MOF_Retarget", spend: "300", impressions: "30000", inline_link_clicks: "900", actions: [{ action_type: "landing_page_view", value: "700" }], date_start: "2026-12-02" },
+      { campaign_name: "Tofu_Recipes_Sales", spend: "50", impressions: "5000", inline_link_clicks: "50", actions: [], date_start: "2026-12-02" },
+    ];
+    const bk = bucketRows(insightRows, true);
+    ok("campaigns are split by name: TOF, MOF, and everything else is conversion (tofu is not TOF); the day-by-day rows are the conversion campaigns only", bucketOf("A_TOF_B") === "tof" && bk.conversion.spend === 1050 && bk.tof.spend === 200 && bk.mof.spend === 300 && bk.mof.linkClicks === 900 && bk.daily.length === 2 && bk.daily[0].spend === 1000 && bk.daily[1].spend === 50 && bk.conversion.purchases === 10 && bk.conversion.revenue === 5000, JSON.stringify(bk));
+    const mtdLines = iw.lines.map((l) => ({ labels: l.labels, values: Object.fromEntries(l.fields.map((x) => [x.key, x.value])) }));
+    const mtdRange = reportRange("2026-12", new Date("2026-12-14T08:00:00Z"));
+    const mtdDelivered = { conversion: { spend: 7553000, impressions: 106210000, linkClicks: 1188200, lpv: 685100, atc: 173550, ic: 63310, purchases: 29055, revenue: 20670000, addPayment: 1200 }, tof: bk.tof, mof: { spend: 30780.02, impressions: 1755902, linkClicks: 40000, lpv: 22000, atc: 0, ic: 0, purchases: 0, revenue: 0, addPayment: 0 },
+      daily: Array.from({ length: 13 }, (_, i) => ({ date: `2026-12-${String(i + 1).padStart(2, "0")}`, spend: 580000 + i * 1000, revenue: 1590000, lpv: 52700, atc: 13350, ic: 4870, purchases: 2235, linkClicks: 91400, impressions: 8170000, addPayment: 90 })) };
+    mtdDelivered.conversion = mtdDelivered.daily.reduce((t, d) => { for (const k of Object.keys(t)) t[k] += d[k] || 0; return t; }, { spend: 0, impressions: 0, linkClicks: 0, lpv: 0, atc: 0, ic: 0, purchases: 0, revenue: 0, addPayment: 0 });
+    const mtd = buildMtdReport({ plan: { month: "2026-12", lines: mtdLines }, delivered: mtdDelivered, range: mtdRange, accountName: "Shesha", month: "2026-12", dod: false });
+    const mtdDod = buildMtdReport({ plan: { month: "2026-12", lines: mtdLines }, delivered: mtdDelivered, range: mtdRange, accountName: "Shesha", month: "2026-12", dod: true });
+    ok("the MTD report keeps the conversion plan apart from TOF / MOF: conversion total, a TOF and a MOF group, TOF / MOF planned spend", mtd.type === "meta_mtd" && mtd.hasPlan && mtd.lines.length === 1 && mtd.total.planned.cost === 18000000 && mtd.reach.groups.map((g) => g.label).join() === "TOF,MOF" && mtd.reach.groups[1].planned.cost === 400000 && mtd.summary.tofMofPlanned === 500000 && Math.abs(mtd.summary.tofMofDelivered - (30780.02 + 200)) < 0.01 && mtd.daily === null && mtdDod.daily.length === 13, JSON.stringify(mtd.summary));
+    const mSheets = reportSheets(mtd), dSheets = reportSheets(mtdDod);
+    ok("the MTD workbook has Summary, Media Plan and Meta_Report; the day-on-day type adds Meta Funnel", mSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report" && dSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report,Meta Funnel" && reportFileName(mtd).startsWith("Meta MTD report - Shesha"));
+    for (const [label, sheets] of [["MTD", mSheets], ["day-on-day", dSheets]]) {
+      const cf = checkFormulas(sheets);
+      ok(`every formula in the ${label} workbook (Summary, Media Plan, Meta_Report${label === "MTD" ? "" : ", Meta Funnel"}) works out to the value stored beside it`, cf.count > 150 && cf.bad.length === 0, `${cf.count} formulas; ${cf.bad.slice(0, 5).join(" | ")}`);
+    }
+    const mrSheet = mSheets[2].rows;
+    ok("Meta_Report: the conversion row's planned side points at the Media Plan total, TOF / MOF planned amounts are SUMIFs on the objective column, delivered ratios are formulas", /^'Media Plan'!K6$/.test(mrSheet[5][10].f) && /SUMIF\('Media Plan'!\$C\$11:\$C\$12,"TOF"/.test(mrSheet[10][10].f) && /^IFERROR\(P6\/N6/.test(mrSheet[5][17].f), JSON.stringify([mrSheet[5][10].f, mrSheet[10][10].f, mrSheet[5][17].f]));
+    ok("the Summary's Spends are the conversion row (TOF / MOF spend sits on its own row) and Conv Rate is purchases over clicks", mSheets[0].rows[8][11].f === "Meta_Report!K6" && /Meta_Report!L13/.test(mSheets[0].rows[9][12].f) && /^IFERROR\(L17\/L14/.test(mSheets[0].rows[21][11].f), JSON.stringify([mSheets[0].rows[8][11].f, mSheets[0].rows[9][12].f, mSheets[0].rows[21][11].f]));
+    const funnel = dSheets[3].rows;
+    ok("Meta Funnel: a total row on top, one row per day of the month, ratios as formulas (ROAS, CPM, CTR, CPC, LPV%, ATC%, IC to purchase)", funnel.length === 33 && /^SUM\(B3:B33\)$/.test(funnel[1][1].f) && /^IFERROR\(C3\/B3/.test(funnel[2][3].f) && funnel[2][1].v === 580000 && funnel[20][1].v === null && funnel[0][0].v === "Date", JSON.stringify([funnel.length, funnel[1][1].f, funnel[2][3].f]));
+    // no plan at all: delivered only
+    const mtdNo = buildMtdReport({ plan: null, delivered: mtdDelivered, range: mtdRange, accountName: "Shesha", month: "2026-12", dod: true });
+    const noSheets = reportSheets(mtdNo); const noText = JSON.stringify(noSheets);
+    ok("an MTD report without a plan is delivered numbers only (no Media Plan sheet, nothing planned), still with TOF / MOF rows and the Funnel", mtdNo.hasPlan === false && noSheets.map((x) => x.name).join() === "Summary,Meta_Report,Meta Funnel" && !/Planned/.test(noText) && /MOF/.test(noText), noSheets.map((x) => x.name).join());
+    const ncf = checkFormulas(noSheets);
+    ok("and its formulas agree with their stored numbers", ncf.count > 40 && ncf.bad.length === 0, `${ncf.count}; ${ncf.bad.slice(0, 3).join(" | ")}`);
+    // a plan that has only TOF / MOF lines still reports (conversion side empty)
+    const reachOnly = buildMtdReport({ plan: { month: "2026-12", lines: mtdLines.slice(1) }, delivered: mtdDelivered, range: mtdRange, accountName: "Shesha", month: "2026-12", dod: false });
+    const rcf = checkFormulas(reportSheets(reachOnly));
+    ok("a plan with only TOF / MOF lines still makes a report (no conversion block, no #DIV/0!)", reachOnly.hasPlan && !reachOnly.hasConversionPlan && rcf.bad.length === 0 && reportSheets(reachOnly)[1].rows.flat().some((c) => c && c.v === "Meta-Media Plan "), rcf.bad.slice(0, 3).join(" | "));
+    ok("the basic report ignores TOF / MOF lines and old plans without a kind still count as conversion", lineKind({ labels: { objective: "Conversion " }, values: {} }) === "conversion");
+    ok("the MTD workbook opens as a valid xlsx with every sheet", (await readXlsx(buildWorkbook({ sheets: dSheets }))).length === 4);
     ok("the file asks Excel to recalculate on opening", Buffer.from(buildWorkbook({ sheets: reportSheets(rep) })).toString("latin1").includes("fullCalcOnLoad"));
     ok("delivered numbers of nothing are not invented", deliveredMetrics(null) === null && deliveredMetrics({ spend: 0, impressions: 0, linkClicks: 0, lpv: 0, atc: 0, ic: 0, purchases: 0, revenue: 0 }).roas === null);
   }

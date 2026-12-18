@@ -1,5 +1,6 @@
 import { METRICS } from "./metrics";
 import { buildWorkbook } from "../xlsxWriter";
+import { mtdSheets } from "./mtdWorkbook";
 
 // The Excel file of a Meta reporting for LT report: the three sheets of the Studio Bagru workbook (Summary, Media Plan, Meta Report), built with live
 // formulas the way that workbook is: the plan's calculated columns work out from the eight typed-in ones, the Meta Report's planned side points at the
@@ -105,6 +106,7 @@ function deliveredOnlySheets(report) {
 }
 
 export function reportSheets(report) {
+  if (report.type === "meta_mtd" || report.type === "meta_mtd_dod") return mtdSheets(report);
   if (report.hasPlan === false) return deliveredOnlySheets(report);
   const { range } = report;
   const Dv = report.total.delivered;
@@ -226,4 +228,4 @@ function formulaValue(key, v) {
 }
 
 export const reportWorkbookBytes = (report) => buildWorkbook({ sheets: reportSheets(report) });
-export const reportFileName = (report) => `Meta reporting for LT - ${report.accountName} - ${report.month}.xlsx`.replace(/[\\/:*?"<>|]/g, " ");
+export const reportFileName = (report) => `${report.type === "meta_mtd" || report.type === "meta_mtd_dod" ? "Meta MTD report" : "Meta reporting for LT"} - ${report.accountName} - ${report.month}.xlsx`.replace(/[\\/:*?"<>|]/g, " ");

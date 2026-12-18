@@ -11,7 +11,7 @@ import { useAccounts } from "@/components/AccountProvider";
 import { track } from "@/lib/analytics";
 import { readSheets } from "@/lib/ltplan/xlsxReader";
 import { interpretWorkbook, reinterpretLine } from "@/lib/ltplan/interpret";
-import { METRICS, formatValue } from "@/lib/ltplan/metrics";
+import { METRICS, REACH_METRICS, formatValue, metricsFor, OBJECTIVE_LABEL } from "@/lib/ltplan/metrics";
 import { REPORT_TYPES } from "@/lib/ltplan/report";
 import { reportWorkbookBytes, reportFileName } from "@/lib/ltplan/reportWorkbook";
 import { downloadXlsx, downloadZip } from "@/lib/xlsxWriter";
@@ -56,14 +56,16 @@ const CHIP = {
   calculated: { bg: "rgba(59,130,246,.16)", label: () => "Calculated" },
   entered: { bg: "rgba(245,158,11,.2)", label: () => "You entered" },
   missing: { bg: "rgba(239,68,68,.18)", label: () => "Needs your input" },
+  optional: { bg: "rgba(148,163,184,.22)", label: () => "Optional" },
 };
 
 function ReviewLine({ line, index, entered, onEdit, many, readOnly = false, title }) {
+  const kindName = OBJECTIVE_LABEL[line.kind || "conversion"];
   const labels = Object.entries(line.labels || {}).map(([k, v]) => `${k[0].toUpperCase()}${k.slice(1)}: ${v}`).join("  ·  ");
   return (
     <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div>
-        <strong>{title || (many ? `Plan line ${index + 1}` : "Plan")}</strong>
+        <strong>{title || (many ? `Plan line ${index + 1}` : "Plan")} · {kindName}</strong>
         <div className={styles.muted} style={{ fontSize: 12 }}>{labels || "No objective / targeting columns found"}{line.row ? `  ·  sheet row ${line.row}` : ""}</div>
       </div>
       {line.warnings.map((w) => <div key={w} className={styles.error} style={{ fontSize: 12 }}>{w}</div>)}
@@ -87,7 +89,7 @@ function ReviewLine({ line, index, entered, onEdit, many, readOnly = false, titl
                     <span className={styles.muted} style={{ marginLeft: 8, fontSize: 12 }}>{f.value != null ? `= ${formatValue(f.value, f.kind)}` : ""}</span>
                   </td>
                   <td style={{ padding: "6px 8px" }}><span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: chip.bg, whiteSpace: "nowrap" }}>{chip.label(f)}</span></td>
-                  <td className={styles.muted} style={{ padding: "6px 8px", fontSize: 12 }}>{f.status === "calculated" ? f.how : f.status === "missing" ? "Could not be read or worked out." : f.how}</td>
+                  <td className={styles.muted} style={{ padding: "6px 8px", fontSize: 12 }}>{f.status === "calculated" ? f.how : f.status === "missing" ? "Could not be read or worked out." : f.status === "optional" ? "Not planned; leave blank or type it." : f.how}</td>
                 </tr>
               );
             })}
@@ -99,6 +101,14 @@ function ReviewLine({ line, index, entered, onEdit, many, readOnly = false, titl
 }
 
 // The eight numbers a person types into a plan; everything else follows from them (lib/ltplan/interpret.js runs the sheet's formulae).
+const INPUTS_REACH = [
+  { key: "cost", label: "Planned cost", kind: "money", hint: "₹ for the month" },
+  { key: "cpm", label: "CPM", kind: "money", hint: "₹ per 1,000 impressions" },
+  { key: "ctr", label: "CTR", kind: "rate", hint: "% of impressions that click" },
+  { key: "clickToLpv", label: "Click to LPV (optional)", kind: "rate", hint: "% of clicks that load the page" },
+  { key: "frequency", label: "Frequency (optional)", kind: "ratio", hint: "times a person sees the ad" },
+];
+const inputsFor = (kind) => (kind === "tof" || kind === "mof" ? INPUTS_REACH : INPUTS);
 const INPUTS = [
   { key: "cost", label: "Planned cost", kind: "money", hint: "₹ for the month" },
   { key: "ctr", label: "CTR", kind: "rate", hint: "% of impressions that click" },
@@ -117,7 +127,7 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const [typed, setTyped] = useState({});         // { lineIndex: { key: "display string" } }
-  const [targeting, setTargeting] = useState(""); // manual mode: what the plan targets (optional text)
+  const [manual, setManual] = useState([{ kind: "conversion", targeting: "" }]); // manual mode: the lines typed in (Conversion, TOF or MOF), each with optional targeting text
   const [suggest, setSuggest] = useState({ loading: false, data: null, error: "", used: false });
   const [month, setMonth] = useState(monthOptions()[3]);
   useEffect(() => { if (presetMonth && monthOptions().includes(presetMonth)) { setMonth(presetMonth); setOk(false); } }, [presetMonth]);
@@ -126,10 +136,10 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
   const [replace, setReplace] = useState(null);   // { uploadedBy, uploadedAt, fileName } | null
   const [saved, setSaved] = useState(null);
 
-  const manualParsed = useMemo(() => ({ lines: [{ row: null, labels: { objective: "Conversion", platform: "Meta", ...(targeting.trim() ? { targeting: targeting.trim() } : {}) }, raw: {} }] }), [targeting]);
+  const manualParsed = useMemo(() => ({ lines: manual.map((l) => ({ row: null, kind: l.kind, labels: { objective: OBJECTIVE_LABEL[l.kind], platform: "Meta", ...(l.targeting.trim() ? { targeting: l.targeting.trim() } : {}) }, raw: {} })) }), [manual]);
   const eff = mode === "manual" ? manualParsed : parsed;
 
-  function switchMode(m) { setMode(m); setOk(false); setSaved(null); setError(""); setTyped({}); setSuggest({ loading: false, data: null, error: "", used: false }); }
+  function switchMode(m) { setMode(m); setOk(false); setSaved(null); setError(""); setTyped({}); setManual([{ kind: "conversion", targeting: "" }]); setSuggest({ loading: false, data: null, error: "", used: false }); }
 
   async function onFile(file) {
     if (!file) return;
@@ -154,7 +164,8 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
     try {
       const d = await api(`/api/lt-plan/suggest?accountId=${accountId}&month=${month}`);
       if (d.empty) { setSuggest({ loading: false, data: null, error: d.reason, used: false }); return; }
-      setTyped((t) => ({ ...t, 0: Object.fromEntries(INPUTS.filter((i) => d.values[i.key] != null).map((i) => [i.key, toDisplay(d.values[i.key], i.kind)])) }));
+      const ci = Math.max(0, manual.findIndex((x) => x.kind === "conversion"));
+      setTyped((t) => ({ ...t, [ci]: Object.fromEntries(INPUTS.filter((i) => d.values[i.key] != null).map((i) => [i.key, toDisplay(d.values[i.key], i.kind)])) }));
       setSuggest({ loading: false, data: d, error: "", used: true });
       track("lt_plan_suggested", { partial: !!d.partial });
     } catch (e) { setSuggest({ loading: false, data: null, error: e.message, used: false }); }
@@ -163,12 +174,12 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
   // every line again with what the person typed over it
   const lines = useMemo(() => (eff ? eff.lines.map((l, i) => {
     const entered = {};
-    for (const [k, str] of Object.entries(typed[i] || {})) { const m = METRICS.find((x) => x.key === k); const v = fromDisplay(str, m.kind); if (v != null) entered[k] = v; }
+    for (const [k, str] of Object.entries(typed[i] || {})) { const m = metricsFor(l.kind || "conversion").find((x) => x.key === k); const v = m ? fromDisplay(str, m.kind) : null; if (v != null) entered[k] = v; }
     return reinterpretLine(l, entered);
   }) : []), [eff, typed]);
 
   const onEdit = (i, key, str) => { setOk(false); setTyped((t) => ({ ...t, [i]: { ...(t[i] || {}), [key]: str } })); };
-  const missing = lines.reduce((t, l) => t + l.fields.filter((f) => f.value == null).length, 0);
+  const missing = lines.reduce((t, l) => t + l.fields.filter((f) => f.status === "missing").length, 0);
   const monthName = mode === "file" ? parsed?.lines[0]?.labels?.month : null;
   const monthMismatch = monthName && monthFromName(monthName) && monthFromName(monthName) !== Number(month.slice(5));
   const canSave = !!eff && !!accountId && missing === 0 && ok && !saving;
@@ -180,7 +191,7 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
       const payload = lines.map((l) => ({ labels: l.labels, values: Object.fromEntries(l.fields.map((f) => [f.key, f.value])) }));
       const source = mode === "manual" ? (suggest.used ? "Typed in (suggested from last month)" : "Typed in") : fileName;
       const j = await api("/api/lt-plan/save", { method: "POST", body: { accountId, month, fileName: source, lines: payload, overwrite } });
-      setSaved({ ...j, month }); setReplace(null); track("lt_plan_saved", { replaced: !!j.replaced, lines: payload.length, mode });
+      setSaved({ ...j, month }); setReplace(null); track("lt_plan_saved", { replaced: !!j.replaced, lines: payload.length, mode, reach_lines: lines.filter((l) => l.kind === "tof" || l.kind === "mof").length });
       onSaved?.(month);
     } catch (e) {
       if (e.status === 409 && e.json?.exists) setReplace(e.json.exists); else setError(e.message);
@@ -206,7 +217,7 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
 
         {mode === "file" && (
           <>
-            <div className={styles.muted} style={{ fontSize: 13 }}>An Excel file with a sheet named like “Media Plan” (the Meta plan is picked out of it; the Google plan is ignored for now), or a CSV of the Meta plan.</div>
+            <div className={styles.muted} style={{ fontSize: 13 }}>An Excel file with a sheet named like “Media Plan” (the Meta plan is picked out of it; the Google plan is ignored for now), or a CSV of the Meta plan. Lines marked TOF or MOF (in any column, or on a label row above them) are read as TOF / MOF plans; the rest as Conversion.</div>
             <input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => onFile(e.target.files?.[0])} />
             {reading && <Loader inline label="Reading the file…" />}
           </>
@@ -214,30 +225,46 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
 
         {mode === "manual" && (
           <>
-            <div className={styles.muted} style={{ fontSize: 13 }}>Type these eight numbers and the rest of the plan (impressions, clicks, LP views, add to carts, checkouts, purchases, revenue, ROAS, CPP, CVR) is worked out for you. Or fill them from last month.</div>
-            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-              <button type="button" className={styles.btnSecondary} disabled={!accountId || suggest.loading} onClick={suggestFromLastMonth}>{suggest.loading ? "Looking at last month…" : `Fill from last month (${monthLabel(suggest.data?.basisMonth || previousKey(month))})`}</button>
-              {sug && <span className={styles.muted} style={{ fontSize: 12 }}>From {monthLabel(sug.basisMonth)}{sug.partial ? ` up to ${sug.through}` : ""}: spent {formatValue(sug.facts.spend, "money")}, {formatValue(sug.facts.purchases, "count")} purchases, ROAS {sug.facts.roas != null ? sug.facts.roas.toFixed(2) : "—"}. Change anything you like.</span>}
-            </div>
-            {suggest.error && <div className={styles.muted} style={{ fontSize: 12 }}>{suggest.error}</div>}
-            {sug?.partial && <div className={styles.muted} style={{ fontSize: 12 }}>That month is still running, so checkout to purchase may read low (purchases keep arriving for days).</div>}
-            <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))" }}>
-              {INPUTS.map((i) => (
-                <label key={i.key} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>{i.label}
-                  <input className={styles.select} inputMode="decimal" value={typed[0]?.[i.key] ?? ""} placeholder={i.kind === "rate" ? "e.g. 5.35" : "type a number"} onChange={(e) => onEdit(0, i.key, e.target.value)} />
-                  <span className={styles.muted} style={{ fontSize: 11, fontWeight: 400 }}>{i.hint}</span>
+            <div className={styles.muted} style={{ fontSize: 13 }}>Type a few numbers per line and the rest of the plan is worked out for you. A plan can have a Conversion line and TOF / MOF lines (reach plans for top and middle of the funnel; the report finds their campaigns by “TOF” or “MOF” in the campaign name).</div>
+            {manual.map((ml, li) => (
+              <div key={li} style={{ border: "1px solid var(--border)", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: 13 }}>Line {li + 1} · {OBJECTIVE_LABEL[ml.kind]}</strong>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    {ml.kind === "conversion" && (
+                      <>
+                        <button type="button" className={styles.btnSecondary} disabled={!accountId || suggest.loading} onClick={suggestFromLastMonth}>{suggest.loading ? "Looking at last month…" : `Fill from last month (${monthLabel(suggest.data?.basisMonth || previousKey(month))})`}</button>
+                      </>
+                    )}
+                    {manual.length > 1 && <button type="button" className={styles.btnSecondary} onClick={() => { setManual((m) => m.filter((_, k) => k !== li)); setTyped((t) => { const n = {}; Object.entries(t).forEach(([k, v]) => { const kk = Number(k); if (kk < li) n[kk] = v; else if (kk > li) n[kk - 1] = v; }); return n; }); setOk(false); }}>Remove</button>}
+                  </div>
+                </div>
+                {ml.kind === "conversion" && sug && <span className={styles.muted} style={{ fontSize: 12 }}>From {monthLabel(sug.basisMonth)}{sug.partial ? ` up to ${sug.through}` : ""}: spent {formatValue(sug.facts.spend, "money")}, {formatValue(sug.facts.purchases, "count")} purchases, ROAS {sug.facts.roas != null ? sug.facts.roas.toFixed(2) : "—"}. Change anything you like.{sug.partial ? " That month is still running, so checkout to purchase may read low." : ""}</span>}
+                {ml.kind === "conversion" && suggest.error && <div className={styles.muted} style={{ fontSize: 12 }}>{suggest.error}</div>}
+                <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))" }}>
+                  {inputsFor(ml.kind).map((i) => (
+                    <label key={i.key} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>{i.label}
+                      <input className={styles.select} inputMode="decimal" value={typed[li]?.[i.key] ?? ""} placeholder={i.kind === "rate" ? "e.g. 5.35" : "type a number"} onChange={(e) => onEdit(li, i.key, e.target.value)} />
+                      <span className={styles.muted} style={{ fontSize: 11, fontWeight: 400 }}>{i.hint}</span>
+                    </label>
+                  ))}
+                </div>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Targeting (optional, for the report)
+                  <input className={styles.select} value={ml.targeting} maxLength={200} onChange={(e) => setManual((m) => m.map((x, k) => (k === li ? { ...x, targeting: e.target.value } : x)))} placeholder={ml.kind === "conversion" ? "e.g. Advantage+, Lookalike, Detailed Interest-Based" : "e.g. BAU North, Against negative PR"} />
                 </label>
+              </div>
+            ))}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {[["conversion", "+ Add a Conversion line"], ["tof", "+ Add a TOF line"], ["mof", "+ Add a MOF line"]].map(([k, label]) => (
+                <button key={k} type="button" className={styles.btnSecondary} onClick={() => { setManual((m) => [...m, { kind: k, targeting: "" }]); setOk(false); }}>{label}</button>
               ))}
             </div>
-            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Targeting (optional, for the report)
-              <input className={styles.select} value={targeting} maxLength={200} onChange={(e) => setTargeting(e.target.value)} placeholder="e.g. Advantage+, Lookalike, Detailed Interest-Based" />
-            </label>
           </>
         )}
         {error && <div className={styles.error}>{error}</div>}
       </section>
 
-      {eff && (mode === "manual" ? INPUTS.some((i) => typed[0]?.[i.key]) : true) && (
+      {eff && (mode === "manual" ? manual.some((ml, li) => inputsFor(ml.kind).some((i) => typed[li]?.[i.key])) : true) && (
         <>
           <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <strong>2. {mode === "manual" ? "Check what the numbers add up to" : "Check that we understood it"}</strong>
@@ -247,11 +274,11 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
                 {parsed.note && <div className={styles.muted} style={{ fontSize: 12 }}>{parsed.note}</div>}
                 {parsed.unknownHeaders?.length > 0 && <div className={styles.muted} style={{ fontSize: 12 }}>Columns I did not use: {parsed.unknownHeaders.join(", ")}.</div>}
               </>
-            ) : <div className={styles.muted} style={{ fontSize: 13 }}>Worked out from your eight numbers with the media plan formulae. Change a number above and this follows, or type over any value below (it then shows as “You entered”).</div>}
+            ) : <div className={styles.muted} style={{ fontSize: 13 }}>Worked out from the numbers you typed with the media plan formulae. Change a number above and this follows, or type over any value below (it then shows as “You entered”).</div>}
             {monthMismatch && <div className={styles.error} style={{ fontSize: 12 }}>The sheet says “{monthName}” but you chose {monthLabel(month)}. Check the month above.</div>}
             {missing > 0 && <div className={styles.error} style={{ fontSize: 12 }}>{mode === "manual" ? `Fill the remaining numbers above (${missing} value${missing > 1 ? "s" : ""} still cannot be worked out).` : `${missing} value${missing > 1 ? "s" : ""} could not be read or worked out. Fill the red rows.`}</div>}
           </section>
-          {lines.map((l, i) => <ReviewLine key={i} line={l} index={i} entered={typed[i] || {}} onEdit={onEdit} many={lines.length > 1} title={mode === "manual" ? "The plan" : undefined} />)}
+          {lines.map((l, i) => <ReviewLine key={i} line={l} index={i} entered={typed[i] || {}} onEdit={onEdit} many={lines.length > 1} title={mode === "manual" ? `Line ${i + 1}` : undefined} />)}
           <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <strong>3. Save</strong>
             <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
@@ -511,6 +538,7 @@ const whenText = (t) => new Date(t).toLocaleString("en-IN", { day: "numeric", mo
 
 function OverviewTab({ onGo, refreshKey }) {
   const [month, setMonth] = useState(() => overviewMonths()[1]);
+  const [type, setType] = useState(REPORT_TYPES[0].id);
   const [data, setData] = useState({ loading: true, rows: [], error: "" });
   const [onlyPlans, setOnlyPlans] = useState(true);
   const [find, setFind] = useState("");
@@ -522,8 +550,8 @@ function OverviewTab({ onGo, refreshKey }) {
 
   useEffect(() => {
     setData((d) => ({ ...d, loading: true, error: "" })); setSel(new Set());
-    api(`/api/lt-plan/overview?month=${month}`).then((j) => setData({ loading: false, rows: j.rows || [], error: "" })).catch((e) => setData({ loading: false, rows: [], error: e.message }));
-  }, [month, refreshKey, reload]);
+    api(`/api/lt-plan/overview?month=${month}&type=${type}`).then((j) => setData({ loading: false, rows: j.rows || [], error: "" })).catch((e) => setData({ loading: false, rows: [], error: e.message }));
+  }, [month, type, refreshKey, reload]);
 
   const withPlan = data.rows.filter((r) => r.hasPlan).length;
   const shown = data.rows.filter((r) => (!onlyPlans || r.hasPlan) && (!find.trim() || `${r.name} ${r.accountId}`.toLowerCase().includes(find.trim().toLowerCase())));
@@ -552,7 +580,7 @@ function OverviewTab({ onGo, refreshKey }) {
       const t = todo[i];
       patch(i, { state: "working", step: "Reading this month's numbers from Meta…" });
       try {
-        const rep = await api(`/api/lt-plan/report?accountId=${t.accountId}&month=${month}&type=meta_lt`);
+        const rep = await api(`/api/lt-plan/report?accountId=${t.accountId}&month=${month}&type=${type}`);
         const bytes = reportWorkbookBytes(rep);
         if (excel) {
           let name = reportFileName(rep);
@@ -570,7 +598,7 @@ function OverviewTab({ onGo, refreshKey }) {
         if (!out) patch(i, { step: "Making the Google Sheet and sharing it…" });
         if (!out) out = await createSheetInMyDrive({ name: reportFileName(rep).replace(/\.xlsx$/, ""), bytes });
         patch(i, { step: "Saving the link…" });
-        await api("/api/lt-plan/sheet", { method: "POST", body: { accountId: t.accountId, month, type: "meta_lt", sheetId: out.id, url: out.url, fresh } }).catch(() => {});
+        await api("/api/lt-plan/sheet", { method: "POST", body: { accountId: t.accountId, month, type, sheetId: out.id, url: out.url, fresh } }).catch(() => {});
         patch(i, { state: "done", url: out.url, how: !fresh ? "Sheet updated" : t.old ? "Sheet made new" : "Sheet created", noPlan: rep.hasPlan === false }); made++;
       } catch (e) {
         if (e.message === "cancelled") { stop = true; patch(i, { state: "failed", error: "Google sign-in was closed." }); return; }
@@ -582,7 +610,7 @@ function OverviewTab({ onGo, refreshKey }) {
     const zipName = `Meta reporting for LT - ${monthLabel(month)}.zip`;
     if (excel && files.length) saveFiles(files, zipName);
     setRun((r) => ({ ...r, finished: true, files: excel ? files : null, zipName }));
-    track("lt_reports_bulk_made", { accounts: todo.length, made, kind });
+    track("lt_reports_bulk_made", { accounts: todo.length, made, kind, report: type });
     if (!excel) setReload((n) => n + 1);
   }
   const saveFiles = (files, zipName) => (files.length === 1 ? downloadXlsx(files[0].name, files[0].data) : downloadZip(zipName, files));
@@ -609,6 +637,9 @@ function OverviewTab({ onGo, refreshKey }) {
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Month
               <select className={styles.select} value={month} onChange={(e) => setMonth(e.target.value)} disabled={busy}>{overviewMonths().map((k) => <option key={k} value={k}>{monthLabel(k)}</option>)}</select>
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Type of report
+              <select className={styles.select} value={type} onChange={(e) => setType(e.target.value)} disabled={busy}>{REPORT_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Find an account
               <input className={styles.select} value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name or id" style={{ width: 200 }} />
@@ -754,6 +785,7 @@ function ReportTab({ account, accountId, refreshKey, presetMonth }) {
             <button type="button" className={styles.btnPrimary} disabled={!month || rep.loading} onClick={generate}>{rep.loading ? "Making the report…" : "Make the report"}</button>
           </div>
         )}
+        {months.list.length > 0 && <span className={styles.muted} style={{ fontSize: 12 }}>{REPORT_TYPES.find((t) => t.id === type)?.description}</span>}
         {months.list.length > 0 && month && !months.list.find((x) => x.month === month)?.saved && <span className={styles.muted} style={{ fontSize: 12 }}>There is no media plan for {monthLabel(month)}, so the report will show delivered numbers only. That is fine for a first month or when you just want to share the raw numbers.</span>}
         {rep.error && <div className={styles.error}>{rep.error}</div>}
       </section>
@@ -794,6 +826,7 @@ function ReportTab({ account, accountId, refreshKey, presetMonth }) {
                 </div>
               ))}
             </div>
+            {d.reach?.groups?.length > 0 && <div className={styles.muted} style={{ fontSize: 12 }}>TOF / MOF campaigns (found by those letters in the campaign name) are reported apart: planned {formatValue(d.summary.tofMofPlanned, "money")}, spent {d.summary.tofMofDelivered != null ? formatValue(d.summary.tofMofDelivered, "money") : "—"}. The numbers above are the conversion campaigns only.</div>}
             {d.summary.projectedSpend != null && <div className={styles.muted} style={{ fontSize: 12 }}>At this pace the month ends near {formatValue(d.summary.projectedSpend, "money")} of spend (budget {formatValue(d.summary.plannedBudget, "money")}).</div>}
           </section>
 
@@ -814,8 +847,30 @@ function ReportTab({ account, accountId, refreshKey, presetMonth }) {
                 </tbody>
               </table>
             </div>
-            <span className={styles.muted} style={{ fontSize: 11 }}>Delivered is the whole ad account (all campaigns) for the days above, from Meta: link clicks, landing page views, add to cart, checkouts initiated and purchases as the account's pixel records them.</span>
+            <span className={styles.muted} style={{ fontSize: 11 }}>{d.type === "meta_lt" ? "Delivered is the whole ad account (all campaigns)" : "Delivered is every campaign WITHOUT TOF or MOF in its name"} for the days above, from Meta: link clicks, landing page views, add to cart, checkouts initiated and purchases as the account's pixel records them.</span>
           </section>
+          {d.reach?.groups?.length > 0 && (
+            <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <strong>TOF / MOF campaigns</strong>
+              <span className={styles.muted} style={{ fontSize: 12 }}>Campaigns with TOF or MOF in their name, planned (the reach plan) against delivered. They are not counted in the table above.</span>
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ textAlign: "left" }}><th style={{ padding: "6px 8px" }}>Metric</th>{d.reach.groups.map((g) => <th key={g.kind} colSpan={2} style={{ padding: "6px 8px", textAlign: "center" }}>{g.label}</th>)}</tr>
+                    <tr style={{ textAlign: "right" }}><th /> {d.reach.groups.map((g) => [<th key={`${g.kind}p`} style={{ padding: "2px 8px", fontWeight: 500 }}>Planned</th>, <th key={`${g.kind}d`} style={{ padding: "2px 8px", fontWeight: 500 }}>Delivered</th>])}</tr>
+                  </thead>
+                  <tbody>
+                    {REACH_METRICS.filter((m) => !["frequency", "reach"].includes(m.key)).map((m) => (
+                      <tr key={m.key} style={{ borderTop: "1px solid var(--border)" }}>
+                        <td style={{ padding: "6px 8px", fontWeight: 600 }}>{m.key === "cost" ? "Spend" : m.label}</td>
+                        {d.reach.groups.map((g) => [<td key={`${g.kind}p`} style={{ padding: "6px 8px", textAlign: "right" }}>{g.planned ? formatValue(g.planned[m.key], m.kind) : "—"}</td>, <td key={`${g.kind}d`} style={{ padding: "6px 8px", textAlign: "right" }}>{g.delivered ? formatValue(g.delivered[m.key], m.kind) : "—"}</td>])}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
           {shareOpen && (
             <div onClick={() => setShareOpen(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 800, padding: 16 }}>
               <div role="dialog" aria-label="Review and share" onClick={(e) => e.stopPropagation()} style={{ background: "var(--bg)", color: "var(--t1)", width: "min(720px, 100%)", maxHeight: "90vh", overflowY: "auto", borderRadius: 14 }}>

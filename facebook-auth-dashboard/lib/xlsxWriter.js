@@ -4,8 +4,9 @@
 //
 // buildXlsx({ sheetName, widths, rows }) → Uint8Array
 //   widths: column widths in characters (optional)
-//   rows:   array of rows; a cell is a string, a number, null, or { v, fmt?, fill?, bold?, center?, border? }
-//           fmt = an Excel number-format code ("#,##0.00"), fill = "RRGGBB", center = centred both ways, border = thin black box.
+//   rows:   array of rows; a cell is a string, a number, null, or { v, fmt?, fill?, bold?, center?, border?, font?, size?, color?, align?, wrap? }
+//           fmt = an Excel number-format code ("#,##0.00"), fill = "RRGGBB", center = centred both ways, border = thin black box,
+//           font = a font name (default Calibri), size = points (default 11), color = text colour "RRGGBB", align = "left" | "right" | "center", wrap = wrap text.
 
 const encoder = new TextEncoder();
 
@@ -112,16 +113,20 @@ export function buildWorkbook({ sheets = [] }) {
   // Every distinct (number format, fill, bold) combination is one cell style (shared by all sheets).
   const numFmts = []; // format codes, ids from 164
   const fills = []; // "RRGGBB"
-  const styles = [{ fmt: 0, fill: 0, bold: 0, center: 0, border: 0 }]; // index 0 = plain
-  const styleIndex = new Map([["0|0|0|0|0", 0]]);
+  const fonts = [{ b: 0, name: "Calibri", sz: 11, color: "" }, { b: 1, name: "Calibri", sz: 11, color: "" }]; // 0 = plain, 1 = bold
+  const styles = [{ fmt: 0, fill: 0, font: 0, center: 0, border: 0, al: "" }]; // index 0 = plain
+  const styleIndex = new Map([["0|0|0|0|0|", 0]]);
   function styleFor(cell) {
     const fmtId = cell.fmt ? 164 + (numFmts.includes(cell.fmt) ? numFmts.indexOf(cell.fmt) : numFmts.push(cell.fmt) - 1) : 0;
     const fillId = cell.fill ? 2 + (fills.includes(cell.fill) ? fills.indexOf(cell.fill) : fills.push(cell.fill) - 1) : 0;
-    const bold = cell.bold ? 1 : 0;
+    const f = { b: cell.bold ? 1 : 0, name: cell.font || "Calibri", sz: cell.size || 11, color: cell.color || "" };
+    let font = fonts.findIndex((x) => x.b === f.b && x.name === f.name && x.sz === f.sz && x.color === f.color);
+    if (font < 0) font = fonts.push(f) - 1;
     const center = cell.center ? 1 : 0;
     const border = cell.border ? 1 : 0;
-    const key = `${fmtId}|${fillId}|${bold}|${center}|${border}`;
-    if (!styleIndex.has(key)) styleIndex.set(key, styles.push({ fmt: fmtId, fill: fillId, bold, center, border }) - 1);
+    const al = `${cell.align || ""}${cell.wrap ? "w" : ""}`;
+    const key = `${fmtId}|${fillId}|${font}|${center}|${border}|${al}`;
+    if (!styleIndex.has(key)) styleIndex.set(key, styles.push({ fmt: fmtId, fill: fillId, font, center, border, al }) - 1);
     return styleIndex.get(key);
   }
 
@@ -134,7 +139,7 @@ export function buildWorkbook({ sheets = [] }) {
           .map((raw, c) => {
             const cell = raw !== null && typeof raw === "object" ? raw : { v: raw };
             const ref = `${columnName(c)}${r + 1}`;
-            const s = cell.fmt || cell.fill || cell.bold || cell.center || cell.border ? styleFor(cell) : 0;
+            const s = cell.fmt || cell.fill || cell.bold || cell.center || cell.border || cell.font || cell.size || cell.color || cell.align || cell.wrap ? styleFor(cell) : 0;
             const attr = s ? ` s="${s}"` : "";
             const v = cell.v;
             // a formula cell: { f: "H4/I4", v: the value it works out to (kept so readers that do not calculate still see it) }
@@ -169,7 +174,7 @@ export function buildWorkbook({ sheets = [] }) {
   const stylesXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet ${NS}>` +
     (numFmts.length ? `<numFmts count="${numFmts.length}">${numFmts.map((f, i) => `<numFmt numFmtId="${164 + i}" formatCode="${xmlEscape(f)}"/>`).join("")}</numFmts>` : "") +
-    `<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>` +
+    `<fonts count="${fonts.length}">${fonts.map((x) => `<font>${x.b ? "<b/>" : ""}<sz val="${x.sz}"/>${x.color ? `<color rgb="FF${x.color}"/>` : ""}<name val="${xmlEscape(x.name)}"/></font>`).join("")}</fonts>` +
     `<fills count="${2 + fills.length}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fills
       .map((f) => `<fill><patternFill patternType="solid"><fgColor rgb="FF${f}"/><bgColor indexed="64"/></patternFill></fill>`)
       .join("")}</fills>` +
@@ -179,8 +184,11 @@ export function buildWorkbook({ sheets = [] }) {
     `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
     `<cellXfs count="${styles.length}">${styles
       .map((s) => {
-        const head = `<xf numFmtId="${s.fmt}" fontId="${s.bold}" fillId="${s.fill}" borderId="${s.border}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"${s.border ? ' applyBorder="1"' : ""}`;
-        return s.center ? `${head} applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` : `${head}/>`;
+        const head = `<xf numFmtId="${s.fmt}" fontId="${s.font}" fillId="${s.fill}" borderId="${s.border}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"${s.border ? ' applyBorder="1"' : ""}`;
+        const wrap = s.al.endsWith("w") ? ' wrapText="1"' : "";
+        const horizontal = s.center ? "center" : s.al.replace(/w$/, "");
+        if (s.center) return `${head} applyAlignment="1"><alignment horizontal="center" vertical="center"${wrap}/></xf>`;
+        return horizontal || wrap ? `${head} applyAlignment="1"><alignment${horizontal ? ` horizontal="${horizontal}"` : ""}${wrap}/></xf>` : `${head}/>`;
       })
       .join("")}</cellXfs>` +
     `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
