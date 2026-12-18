@@ -19,6 +19,7 @@ import { parseValue } from "../../ltplan/metrics";
 import { buildMetaLtReport, reportRange, deliveredMetrics } from "../../ltplan/report";
 import { reportSheets } from "../../ltplan/reportWorkbook";
 import { reportEmail, EMAIL_RE, sendMail, mailConfigured } from "../../ltplan/mail";
+import { planBudget, overviewRows } from "../../ltplan/overview";
 import { driveUploadBody, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "../../ltplan/driveSheet";
 import { suggestFromTotals, suggestRange, previousMonth } from "../../ltplan/suggest";
 import { runOperator } from "../operator";
@@ -820,6 +821,14 @@ export async function runLaunchTests() {
     const mp = Buffer.from(await driveUploadBody({ name: "n", mimeType: "application/vnd.google-apps.spreadsheet" }, new Uint8Array([80, 75, 3, 4]), "BND").arrayBuffer()).toString("latin1");
     ok("the Drive upload converts the Excel into a Google Sheet", /^--BND\r\n/.test(mp) && /"mimeType":"application\/vnd.google-apps.spreadsheet"/.test(mp) && /spreadsheetml.sheet\r\n\r\nPK\u0003\u0004\r\n--BND--$/.test(mp), JSON.stringify(mp.slice(-120)));
     ok("every report sheet is shared by default with archit.mittal@pickrr.com", DEFAULT_SHEET_SHARE.includes("archit.mittal@pickrr.com"), JSON.stringify(DEFAULT_SHEET_SHARE));
+    // the Overview: every account the person can use, with plan and sheet status
+    const ov = overviewRows({
+      accounts: [{ id: "act_2", name: "Zed" }, { id: "act_1", name: "Alpha" }, { id: "act_3", name: "Beta" }],
+      plans: [{ accountId: "act_2", lines: [{ values: { cost: 100 } }], uploadedBy: "a@x.com", uploadedAt: "2026-12-01", fileName: null }],
+      sheets: [{ accountId: "act_1", sheetId: "s1", url: "https://docs.google.com/spreadsheets/d/s1", createdBy: "a@x.com", updatedBy: "a@x.com", updatedAt: "2026-12-02" }],
+    });
+    ok("overview: accounts with a plan come first, then by name; each row says plan and sheet", ov.map((r) => r.accountId).join() === "act_2,act_1,act_3" && ov[0].hasPlan && ov[0].plan.budget === 100 && !ov[1].hasPlan && ov[1].sheet.sheetId === "s1" && ov[2].sheet === null, JSON.stringify(ov.map((r) => [r.accountId, r.hasPlan])));
+    ok("overview: the planned budget of two lines is their total; an empty plan has none", planBudget([{ values: { cost: 100 } }, { values: { cost: 50 } }]) === 150 && planBudget([]) === null);
     ok("without the Google client id the sheet is not attempted (the page falls back to the download)", !sheetDriveConfigured());
     // typing the plan in, and filling it from last month
     const typedIn = reinterpretLine({ raw: {}, labels: { objective: "Conversion" } }, { cost: 1000000, ctr: 0.0535, cpc: 4.3, clickToLpv: 0.925, clickToAtc: 0.1112, atcToIc: 0.209, icToPur: 0.536, aov: 1670 });

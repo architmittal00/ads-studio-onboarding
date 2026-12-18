@@ -15,7 +15,7 @@ import { METRICS, formatValue } from "@/lib/ltplan/metrics";
 import { REPORT_TYPES } from "@/lib/ltplan/report";
 import { reportWorkbookBytes, reportFileName } from "@/lib/ltplan/reportWorkbook";
 import { downloadXlsx } from "@/lib/xlsxWriter";
-import { createSheetInMyDrive, updateSheetInMyDrive, loadGoogleSignIn, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "@/lib/ltplan/driveSheet";
+import { createSheetInMyDrive, updateSheetInMyDrive, loadGoogleSignIn, driveSignIn, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "@/lib/ltplan/driveSheet";
 import styles from "@/styles/Home.module.css";
 
 // Media Plan (new): upload a Meta media plan (Excel or CSV) for an ad account and a month, check that every number was understood (type
@@ -110,7 +110,7 @@ const INPUTS = [
   { key: "aov", label: "AOV", kind: "money", hint: "₹ average order value" },
 ];
 
-function UploadTab({ account, accountId, onSaved }) {
+function UploadTab({ account, accountId, onSaved, presetMonth }) {
   const [mode, setMode] = useState("manual");     // "manual" (type the numbers) | "file" (upload a plan)
   const [parsed, setParsed] = useState(null);     // interpretWorkbook output (file mode)
   const [fileName, setFileName] = useState("");
@@ -120,6 +120,7 @@ function UploadTab({ account, accountId, onSaved }) {
   const [targeting, setTargeting] = useState(""); // manual mode: what the plan targets (optional text)
   const [suggest, setSuggest] = useState({ loading: false, data: null, error: "", used: false });
   const [month, setMonth] = useState(monthOptions()[3]);
+  useEffect(() => { if (presetMonth && monthOptions().includes(presetMonth)) { setMonth(presetMonth); setOk(false); } }, [presetMonth]);
   const [ok, setOk] = useState(false);
   const [saving, setSaving] = useState(false);
   const [replace, setReplace] = useState(null);   // { uploadedBy, uploadedAt, fileName } | null
@@ -498,7 +499,170 @@ function ShareCard({ report, accountId, month, type, accountName, onClose }) {
   );
 }
 
-function ReportTab({ account, accountId, refreshKey }) {
+// The home of the page: every ad account the person can use, with whether it has a media plan for the chosen month and the Google Sheet made for its report.
+// Several accounts can be ticked and their reports made as Google Sheets in one go (plans are still added one account at a time).
+function overviewMonths() {
+  const now = new Date(), out = [];
+  for (let i = -1; i < 12; i++) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`); }
+  return out;
+}
+const rupees = (v) => (v == null ? "—" : formatValue(v, "money"));
+const whenText = (t) => new Date(t).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+function OverviewTab({ onGo, refreshKey }) {
+  const [month, setMonth] = useState(() => overviewMonths()[1]);
+  const [data, setData] = useState({ loading: true, rows: [], error: "" });
+  const [onlyPlans, setOnlyPlans] = useState(true);
+  const [find, setFind] = useState("");
+  const [sel, setSel] = useState(() => new Set());
+  const [updateOld, setUpdateOld] = useState(true);
+  const [run, setRun] = useState(null);   // { items: [{ accountId, name, state: waiting|working|done|failed, url, how, error }], finished, error }
+  const [copied, setCopied] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    setData((d) => ({ ...d, loading: true, error: "" })); setSel(new Set());
+    api(`/api/lt-plan/overview?month=${month}`).then((j) => setData({ loading: false, rows: j.rows || [], error: "" })).catch((e) => setData({ loading: false, rows: [], error: e.message }));
+  }, [month, refreshKey, reload]);
+
+  const withPlan = data.rows.filter((r) => r.hasPlan).length;
+  const shown = data.rows.filter((r) => (!onlyPlans || r.hasPlan) && (!find.trim() || `${r.name} ${r.accountId}`.toLowerCase().includes(find.trim().toLowerCase())));
+  const allTicked = shown.length > 0 && shown.every((r) => sel.has(r.accountId));
+  const toggle = (id) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const toggleAll = () => setSel((s) => { const n = new Set(s); shown.forEach((r) => (allTicked ? n.delete(r.accountId) : n.add(r.accountId))); return n; });
+  const picked = data.rows.filter((r) => sel.has(r.accountId));
+  const busy = !!run && !run.finished;
+
+  const patch = (i, p) => setRun((r) => ({ ...r, items: r.items.map((it, k) => (k === i ? { ...it, ...p } : it)) }));
+  async function makeAll() {
+    if (!picked.length || busy) return;
+    if (!sheetDriveConfigured()) { setRun({ finished: true, items: [], error: "Google Sheets is not set up on this site, so reports can only be downloaded one at a time from the Reports tab." }); return; }
+    const todo = picked.map((r) => ({ accountId: r.accountId, name: r.name, old: r.sheet, state: "waiting" }));
+    setRun({ finished: false, items: todo });
+    try { await driveSignIn(); }
+    catch (e) { setRun(e.message === "cancelled" ? null : { finished: true, items: [], error: e.message }); return; }
+    let made = 0;
+    for (let i = 0; i < todo.length; i++) {
+      const t = todo[i];
+      patch(i, { state: "working" });
+      try {
+        const rep = await api(`/api/lt-plan/report?accountId=${t.accountId}&month=${month}&type=meta_lt`);
+        const bytes = reportWorkbookBytes(rep);
+        let out = null, fresh = true;
+        if (updateOld && t.old) {
+          try { out = await updateSheetInMyDrive({ id: t.old.sheetId, bytes }); fresh = false; }
+          catch (e) { if (e.message !== "missing") throw e; }   // made by someone else, or deleted: a new one is made below
+        }
+        if (!out) out = await createSheetInMyDrive({ name: reportFileName(rep).replace(/\.xlsx$/, ""), bytes });
+        await api("/api/lt-plan/sheet", { method: "POST", body: { accountId: t.accountId, month, type: "meta_lt", sheetId: out.id, url: out.url, fresh } }).catch(() => {});
+        patch(i, { state: "done", url: out.url, how: !fresh ? "updated" : t.old ? "made a new one" : "created", noPlan: rep.hasPlan === false }); made++;
+      } catch (e) {
+        if (e.message === "cancelled") { patch(i, { state: "failed", error: "Google sign-in was closed." }); break; }
+        patch(i, { state: "failed", error: e.message });
+      }
+    }
+    setRun((r) => ({ ...r, finished: true }));
+    track("lt_reports_bulk_made", { accounts: todo.length, made });
+    setReload((n) => n + 1);
+  }
+  const doneLinks = run?.items.filter((x) => x.state === "done") || [];
+  const copyLinks = () => { try { navigator.clipboard.writeText(doneLinks.map((x) => `${x.name}: ${x.url}`).join("\n")).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }, () => {}); } catch { /* the links are listed on screen */ } };
+
+  const cell = { padding: "10px 8px", verticalAlign: "top" };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Month
+              <select className={styles.select} value={month} onChange={(e) => setMonth(e.target.value)} disabled={busy}>{overviewMonths().map((k) => <option key={k} value={k}>{monthLabel(k)}</option>)}</select>
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Find an account
+              <input className={styles.select} value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name or id" style={{ width: 200 }} />
+            </label>
+            <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13, paddingBottom: 8 }}><input type="checkbox" checked={onlyPlans} onChange={(e) => setOnlyPlans(e.target.checked)} />Only accounts with a plan</label>
+          </div>
+          {!data.loading && !data.error && <div style={{ fontSize: 13 }}><b>{withPlan}</b> of {data.rows.length} accounts have a plan for {monthLabel(month)}</div>}
+        </div>
+        {data.loading && <Loader inline label="Looking at your ad accounts…" />}
+        {data.error && <div className={styles.error}>{data.error}</div>}
+        {!data.loading && !data.error && shown.length === 0 && <span className={styles.muted} style={{ fontSize: 13 }}>{onlyPlans && data.rows.length ? `None of your accounts has a plan for ${monthLabel(month)} yet. Untick “Only accounts with a plan” to see all of them and add one.` : "No ad accounts found."}</span>}
+        {shown.length > 0 && (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+              <thead><tr style={{ textAlign: "left" }}>
+                <th style={{ ...cell, width: 28 }}><input type="checkbox" aria-label="Select all shown" checked={allTicked} onChange={toggleAll} disabled={busy} /></th>
+                <th style={cell}>Ad account</th><th style={cell}>Media plan</th><th style={cell}>Google Sheet</th><th style={{ ...cell, textAlign: "right" }}>Open</th>
+              </tr></thead>
+              <tbody>
+                {shown.map((r) => (
+                  <tr key={r.accountId} style={{ borderTop: "1px solid var(--border)", background: sel.has(r.accountId) ? "var(--card)" : "transparent" }}>
+                    <td style={cell}><input type="checkbox" aria-label={`Select ${r.name}`} checked={sel.has(r.accountId)} onChange={() => toggle(r.accountId)} disabled={busy} /></td>
+                    <td style={cell}><div style={{ fontWeight: 600 }}>{r.name}</div><div className={styles.muted} style={{ fontSize: 11 }}>{r.accountId}</div></td>
+                    <td style={cell}>{r.hasPlan
+                      ? <><div><span style={{ color: "#16a34a", fontWeight: 700 }}>● Added</span> · budget {rupees(r.plan.budget)}</div><div className={styles.muted} style={{ fontSize: 11 }}>by {r.plan.uploadedBy} · {whenText(r.plan.uploadedAt)}{r.plan.lines > 1 ? ` · ${r.plan.lines} lines` : ""}</div></>
+                      : <><div style={{ color: "#b45309", fontWeight: 700 }}>○ No plan yet</div><div className={styles.muted} style={{ fontSize: 11 }}>a report will show delivered numbers only</div></>}</td>
+                    <td style={cell}>{r.sheet
+                      ? <><a href={r.sheet.url} target="_blank" rel="noopener noreferrer">Open sheet ↗</a><div className={styles.muted} style={{ fontSize: 11 }}>updated {whenText(r.sheet.updatedAt)} by {r.sheet.updatedBy}</div></>
+                      : <span className={styles.muted}>Not made yet</span>}</td>
+                    <td style={{ ...cell, textAlign: "right", whiteSpace: "nowrap" }}>
+                      <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => onGo(r.accountId, "upload", month)}>{r.hasPlan ? "Edit plan" : "Add plan"}</button>{" "}
+                      <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => onGo(r.accountId, "reports", month)}>Report</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {(picked.length > 0 || run) && (
+        <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12, position: "sticky", bottom: 12, boxShadow: "0 8px 24px rgba(0,0,0,.18)" }}>
+          {!run && (
+            <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+              <div>
+                <strong>{picked.length} account{picked.length === 1 ? "" : "s"} selected</strong>
+                <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, marginTop: 4 }}><input type="checkbox" checked={updateOld} onChange={(e) => setUpdateOld(e.target.checked)} />Update the sheet that already exists instead of making a new one ({picked.filter((r) => r.sheet).length} of {picked.length} have one)</label>
+                {picked.some((r) => !r.hasPlan) && <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>{picked.filter((r) => !r.hasPlan).length} without a plan will get delivered numbers only.</div>}
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button type="button" className={styles.btnSecondary} onClick={() => setSel(new Set())}>Clear</button>
+                <button type="button" className={styles.btnPrimary} onClick={makeAll}>Make {picked.length} Google Sheet{picked.length === 1 ? "" : "s"}</button>
+              </div>
+            </div>
+          )}
+          {run && (
+            <>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+                <strong>{run.error ? "Could not start" : run.finished ? `Done: ${doneLinks.length} of ${run.items.length} sheets ready` : `Making ${run.items.length} sheets… ${doneLinks.length} done`}</strong>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {doneLinks.length > 0 && <button type="button" className={styles.btnSecondary} onClick={copyLinks}>{copied ? "Copied" : "Copy all links"}</button>}
+                  {run.finished && <button type="button" className={styles.btnPrimary} onClick={() => { setRun(null); setSel(new Set()); }}>Close</button>}
+                </div>
+              </div>
+              {run.error && <div className={styles.error}>{run.error}</div>}
+              {!run.finished && <div className={styles.muted} style={{ fontSize: 12 }}>Keep this page open until it finishes. Each sheet is made in your Google Drive and shared (can edit) with {DEFAULT_SHEET_SHARE.join(", ")}.</div>}
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 260, overflowY: "auto" }}>
+                {run.items.map((it) => (
+                  <div key={it.accountId} style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 13 }}>
+                    <span style={{ width: 18, textAlign: "center" }}>{it.state === "working" ? <span className={`${styles.spinner} ${styles.spinnerSm}`} /> : it.state === "done" ? <span style={{ color: "#16a34a" }}>✓</span> : it.state === "failed" ? <span style={{ color: "#dc2626" }}>✕</span> : <span className={styles.muted}>·</span>}</span>
+                    <span style={{ fontWeight: 600 }}>{it.name}</span>
+                    {it.state === "done" && <><span className={styles.muted}>{it.how}{it.noPlan ? " · delivered only" : ""}</span><a href={it.url} target="_blank" rel="noopener noreferrer">Open ↗</a></>}
+                    {it.state === "failed" && <span style={{ color: "#dc2626" }}>{it.error}</span>}
+                    {it.state === "working" && <span className={styles.muted}>working…</span>}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function ReportTab({ account, accountId, refreshKey, presetMonth }) {
   const [months, setMonths] = useState({ loading: false, list: [], error: "" });
   const [month, setMonth] = useState("");
   const [type, setType] = useState(REPORT_TYPES[0].id);
@@ -509,9 +673,9 @@ function ReportTab({ account, accountId, refreshKey }) {
     setRep({ loading: false, data: null, error: "" });
     if (!accountId) { setMonths({ loading: false, list: [], error: "" }); return; }
     setMonths((m) => ({ ...m, loading: true, error: "" }));
-    api(`/api/lt-plan/months?accountId=${accountId}`).then((j) => { const list = reportMonths(j.months || []); setMonths({ loading: false, list, error: "" }); setMonth((cur) => list.some((x) => x.month === cur) ? cur : (list.find((x) => x.saved) || list.find((x) => x.current) || list[0])?.month || ""); })
+    api(`/api/lt-plan/months?accountId=${accountId}`).then((j) => { const list = reportMonths(j.months || []); setMonths({ loading: false, list, error: "" }); setMonth((cur) => presetMonth && list.some((x) => x.month === presetMonth) ? presetMonth : list.some((x) => x.month === cur) ? cur : (list.find((x) => x.saved) || list.find((x) => x.current) || list[0])?.month || ""); })
       .catch((e) => setMonths({ loading: false, list: [], error: e.message }));
-  }, [accountId, refreshKey]);
+  }, [accountId, refreshKey, presetMonth]);
 
   async function generate() {
     setRep({ loading: true, data: null, error: "" }); setShareOpen(false);
@@ -614,8 +778,10 @@ function ReportTab({ account, accountId, refreshKey }) {
 
 export default function MediaPlanNewPage() {
   const { adAccounts, accountsLoading, selectedAccountId, setSelectedAccountId } = useAccounts();
-  const [tab, setTab] = useState("upload");
+  const [tab, setTab] = useState("overview");
   const [refresh, setRefresh] = useState(0);
+  const [presetMonth, setPresetMonth] = useState("");
+  const goTo = (accountId, to, month) => { setSelectedAccountId(accountId); setPresetMonth(month); setTab(to); window.scrollTo?.({ top: 0 }); };
   const account = adAccounts.find((a) => a.id === selectedAccountId);
   return (
     <Layout>
@@ -634,12 +800,13 @@ export default function MediaPlanNewPage() {
             </div>
           </div>
           <div role="tablist" style={{ display: "flex", gap: 8 }}>
-            {[["upload", "Create a plan"], ["reports", "Reports"]].map(([k, label]) => (
+            {[["overview", "Overview"], ["upload", "Create a plan"], ["reports", "Reports"]].map(([k, label]) => (
               <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={tab === k ? `${styles.tab} ${styles.tabActive}` : styles.tab} style={{ margin: 0, padding: "8px 16px", fontWeight: 700 }}>{label}</button>
             ))}
           </div>
-          <div hidden={tab !== "upload"}><UploadTab account={account} accountId={selectedAccountId} onSaved={() => setRefresh((n) => n + 1)} /></div>
-          {tab === "reports" && <ReportTab account={account} accountId={selectedAccountId} refreshKey={refresh} />}
+          <div hidden={tab !== "upload"}><UploadTab account={account} accountId={selectedAccountId} onSaved={() => setRefresh((n) => n + 1)} presetMonth={presetMonth} /></div>
+          {tab === "overview" && <OverviewTab onGo={goTo} refreshKey={refresh} />}
+          {tab === "reports" && <ReportTab account={account} accountId={selectedAccountId} refreshKey={refresh} presetMonth={presetMonth} />}
         </main>
       </div>
     </Layout>
