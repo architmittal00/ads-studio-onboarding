@@ -11,7 +11,7 @@ import { useAccounts } from "@/components/AccountProvider";
 import { track } from "@/lib/analytics";
 import { readSheets } from "@/lib/ltplan/xlsxReader";
 import { interpretWorkbook, reinterpretLine } from "@/lib/ltplan/interpret";
-import { METRICS, REACH_METRICS, formatValue, metricsFor, OBJECTIVE_LABEL } from "@/lib/ltplan/metrics";
+import { METRICS, REACH_METRICS, formatValue, metricsFor, lineKind, OBJECTIVE_LABEL } from "@/lib/ltplan/metrics";
 import { REPORT_TYPES } from "@/lib/ltplan/report";
 import { reportWorkbookBytes, reportFileName } from "@/lib/ltplan/reportWorkbook";
 import { downloadXlsx, downloadZip } from "@/lib/xlsxWriter";
@@ -141,8 +141,35 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
   const [saving, setSaving] = useState(false);
   const [replace, setReplace] = useState(null);   // { uploadedBy, uploadedAt, fileName } | null
   const [saved, setSaved] = useState(null);
+  const [existing, setExisting] = useState(null);   // the plan already saved for this account and month: { uploadedBy, uploadedAt, fileName, lines }
+  const [loadedKey, setLoadedKey] = useState("");   // which account|month's saved plan is in the form (or was set aside), so it is not loaded again
 
-  const manualParsed = useMemo(() => ({ lines: manual.map((l) => ({ row: null, kind: l.kind, labels: { objective: OBJECTIVE_LABEL[l.kind], platform: "Meta", ...(l.targeting.trim() ? { targeting: l.targeting.trim() } : {}) }, raw: {} })) }), [manual]);
+  // a different ad account is a different plan: start the form over
+  useEffect(() => { setManual([{ kind: "conversion", targeting: "" }]); setTyped({}); setOk(false); setSaved(null); setError(""); setSuggest({ loading: false, data: null, error: "", used: false }); setLoadedKey(""); }, [accountId]);
+  // the plan saved for this account and month, if any
+  useEffect(() => {
+    setExisting(null);
+    if (!accountId) return;
+    let live = true;
+    api(`/api/lt-plan/months?accountId=${accountId}&month=${month}`).then((j) => { if (live) setExisting(j.exists || null); }).catch(() => {});
+    return () => { live = false; };
+  }, [accountId, month, saved]);
+  // puts a saved plan into the form: every line (Conversion, TOF, MOF) with the numbers that are typed in, so a person edits what is really saved
+  function loadSaved(ex) {
+    const ms = ex.lines.map((l) => ({ kind: lineKind(l), targeting: l.labels?.targeting || "", labels: l.labels || {} }));
+    const t = {};
+    ex.lines.forEach((l, i) => {
+      const kind = ms[i].kind; const disp = {}; const entered = {};
+      for (const inp of inputsFor(kind)) if (l.values?.[inp.key] != null) { disp[inp.key] = toDisplay(l.values[inp.key], inp.kind); entered[inp.key] = fromDisplay(disp[inp.key], inp.kind); }
+      // a number that was typed over its formula when the plan was saved is shown as saved, not worked out again
+      const re = reinterpretLine({ row: null, kind, labels: {}, raw: {} }, entered);
+      for (const f of re.fields) { const sv = l.values?.[f.key]; if (sv != null && disp[f.key] == null && f.value != null && Math.abs(sv - f.value) > 0.005 * Math.max(Math.abs(sv), 1e-9)) disp[f.key] = toDisplay(sv, f.kind); }
+      t[i] = disp;
+    });
+    setManual(ms); setTyped(t); setOk(false); setSaved(null); setError(""); setLoadedKey(`${accountId}|${month}`);
+  }
+
+  const manualParsed = useMemo(() => ({ lines: manual.map((l) => ({ row: null, kind: l.kind, labels: (() => { const lab = { ...(l.labels || {}), objective: OBJECTIVE_LABEL[l.kind], platform: l.labels?.platform || "Meta" }; if (l.targeting.trim()) lab.targeting = l.targeting.trim(); else delete lab.targeting; return lab; })(), raw: {} })) }), [manual]);
   const eff = mode === "manual" ? manualParsed : parsed;
 
   function switchMode(m) { setMode(m); setOk(false); setSaved(null); setError(""); setTyped({}); setManual([{ kind: "conversion", targeting: "" }]); setSuggest({ loading: false, data: null, error: "", used: false }); }
@@ -189,6 +216,8 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
     return reinterpretLine(l, entered);
   }) : []), [eff, typed]);
 
+  const pristine = Object.keys(typed).length === 0 && manual.length === 1 && manual[0].kind === "conversion" && !manual[0].targeting;
+  useEffect(() => { if (mode === "manual" && existing && pristine && loadedKey !== `${accountId}|${month}`) loadSaved(existing); }, [existing, mode, pristine, loadedKey, accountId, month]); // eslint-disable-line react-hooks/exhaustive-deps
   const onEdit = (i, key, str) => { setOk(false); setTyped((t) => ({ ...t, [i]: { ...(t[i] || {}), [key]: str } })); };
   const missing = lines.reduce((t, l) => t + l.fields.filter((f) => f.status === "missing").length, 0);
   const monthName = mode === "file" ? parsed?.lines[0]?.labels?.month : null;
@@ -236,6 +265,18 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
 
         {mode === "manual" && (
           <>
+            {existing && (
+              <div style={{ border: "1px solid var(--border)", borderRadius: 12, padding: 12, display: "flex", gap: 12, justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", background: "var(--card)" }}>
+                <div style={{ fontSize: 13 }}>
+                  <b>{monthLabel(month)} already has a saved plan</b> for {account?.name || "this account"}: {existing.lines.length} line{existing.lines.length === 1 ? "" : "s"} ({existing.lines.map((l) => OBJECTIVE_LABEL[lineKind(l)]).join(", ")}), by {existing.uploadedBy}{existing.uploadedAt ? ` on ${new Date(existing.uploadedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}{existing.fileName ? ` (${existing.fileName})` : ""}.
+                  <div className={styles.muted} style={{ fontSize: 12 }}>{loadedKey === `${accountId}|${month}` && !pristine ? "Its numbers are in the form below. Change what you need and save: that replaces the saved plan (the old one is kept in the history)." : "Load it to see its numbers and edit them."}</div>
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="button" className={styles.btnSecondary} onClick={() => loadSaved(existing)}>Show the saved plan</button>
+                  <button type="button" className={styles.btnSecondary} onClick={() => { setManual([{ kind: "conversion", targeting: "" }]); setTyped({}); setOk(false); setLoadedKey(`${accountId}|${month}`); }}>Start from blank</button>
+                </div>
+              </div>
+            )}
             <div className={styles.muted} style={{ fontSize: 13 }}>Type a few numbers per line and the rest of the plan is worked out for you. A plan can have a Conversion line and TOF / MOF lines (reach plans for top and middle of the funnel; the report finds their campaigns by “TOF” or “MOF” in the campaign name).</div>
             {manual.map((ml, li) => (
               <div key={li} style={{ border: "1px solid var(--border)", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
