@@ -14,7 +14,7 @@ import { interpretWorkbook, reinterpretLine } from "@/lib/ltplan/interpret";
 import { METRICS, formatValue } from "@/lib/ltplan/metrics";
 import { REPORT_TYPES } from "@/lib/ltplan/report";
 import { reportWorkbookBytes, reportFileName } from "@/lib/ltplan/reportWorkbook";
-import { downloadXlsx } from "@/lib/xlsxWriter";
+import { downloadXlsx, downloadZip } from "@/lib/xlsxWriter";
 import { createSheetInMyDrive, updateSheetInMyDrive, loadGoogleSignIn, driveSignIn, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "@/lib/ltplan/driveSheet";
 import styles from "@/styles/Home.module.css";
 
@@ -534,21 +534,33 @@ function OverviewTab({ onGo, refreshKey }) {
   const busy = !!run && !run.finished;
 
   const patch = (i, p) => setRun((r) => ({ ...r, items: r.items.map((it, k) => (k === i ? { ...it, ...p } : it)) }));
-  async function makeAll() {
+  // kind "sheets": a Google Sheet per account (one Google sign-in). kind "excel": the Excel files only, saved together as one .zip (a single file when one account).
+  async function makeAll(kind = "sheets") {
     if (!picked.length || busy) return;
-    if (!sheetDriveConfigured()) { setRun({ finished: true, items: [], error: "Google Sheets is not set up on this site, so reports can only be downloaded one at a time from the Reports tab." }); return; }
+    const excel = kind === "excel";
+    if (!excel && !sheetDriveConfigured()) { setRun({ finished: true, items: [], kind, error: "Google Sheets is not set up on this site. Use “Download Excel files” instead, or the Reports tab." }); return; }
     const todo = picked.map((r) => ({ accountId: r.accountId, name: r.name, old: r.sheet, state: "waiting" }));
-    setRun({ finished: false, items: todo, phase: "google" });
-    try { await driveSignIn(); }
-    catch (e) { setRun(e.message === "cancelled" ? null : { finished: true, items: [], error: e.message }); return; }
-    let made = 0;
-    setRun((r) => ({ ...r, phase: "" }));
-    for (let i = 0; i < todo.length; i++) {
+    setRun({ finished: false, items: todo, kind, phase: excel ? "" : "google" });
+    if (!excel) {
+      try { await driveSignIn(); }
+      catch (e) { setRun(e.message === "cancelled" ? null : { finished: true, items: [], kind, error: e.message }); return; }
+      setRun((r) => ({ ...r, phase: "" }));
+    }
+    const files = [];
+    let made = 0, stop = false, next = 0;
+    const one = async (i) => {
       const t = todo[i];
       patch(i, { state: "working", step: "Reading this month's numbers from Meta…" });
       try {
         const rep = await api(`/api/lt-plan/report?accountId=${t.accountId}&month=${month}&type=meta_lt`);
         const bytes = reportWorkbookBytes(rep);
+        if (excel) {
+          let name = reportFileName(rep);
+          if (files.some((f) => f.name === name)) name = name.replace(/\.xlsx$/, ` (${t.accountId}).xlsx`);
+          files.push({ name, data: bytes });
+          patch(i, { state: "done", how: "Excel file ready", noPlan: rep.hasPlan === false }); made++;
+          return;
+        }
         patch(i, { step: updateOld && t.old ? "Updating the existing Google Sheet…" : "Making the Google Sheet and sharing it…" });
         let out = null, fresh = true;
         if (updateOld && t.old) {
@@ -559,19 +571,34 @@ function OverviewTab({ onGo, refreshKey }) {
         if (!out) out = await createSheetInMyDrive({ name: reportFileName(rep).replace(/\.xlsx$/, ""), bytes });
         patch(i, { step: "Saving the link…" });
         await api("/api/lt-plan/sheet", { method: "POST", body: { accountId: t.accountId, month, type: "meta_lt", sheetId: out.id, url: out.url, fresh } }).catch(() => {});
-        patch(i, { state: "done", url: out.url, how: !fresh ? "updated" : t.old ? "made a new one" : "created", noPlan: rep.hasPlan === false }); made++;
+        patch(i, { state: "done", url: out.url, how: !fresh ? "Sheet updated" : t.old ? "Sheet made new" : "Sheet created", noPlan: rep.hasPlan === false }); made++;
       } catch (e) {
-        if (e.message === "cancelled") { patch(i, { state: "failed", error: "Google sign-in was closed." }); break; }
+        if (e.message === "cancelled") { stop = true; patch(i, { state: "failed", error: "Google sign-in was closed." }); return; }
         patch(i, { state: "failed", error: e.message });
       }
-    }
-    setRun((r) => ({ ...r, finished: true }));
-    track("lt_reports_bulk_made", { accounts: todo.length, made });
-    setReload((n) => n + 1);
+    };
+    // a few at a time: much faster than one by one, and still gentle on Meta's rate limits
+    await Promise.all(Array.from({ length: Math.min(3, todo.length) }, async () => { while (!stop && next < todo.length) await one(next++); }));
+    const zipName = `Meta reporting for LT - ${monthLabel(month)}.zip`;
+    if (excel && files.length) saveFiles(files, zipName);
+    setRun((r) => ({ ...r, finished: true, files: excel ? files : null, zipName }));
+    track("lt_reports_bulk_made", { accounts: todo.length, made, kind });
+    if (!excel) setReload((n) => n + 1);
   }
-  const doneLinks = run?.items.filter((x) => x.state === "done") || [];
+  const saveFiles = (files, zipName) => (files.length === 1 ? downloadXlsx(files[0].name, files[0].data) : downloadZip(zipName, files));
+  // Opens every link in its own tab. Browsers may let only the first through, so say what happened.
+  const [openMsg, setOpenMsg] = useState("");
+  function openAll(urls) {
+    let opened = 0;
+    for (const u of urls) { try { if (window.open(u, "_blank", "noopener")) opened++; } catch { /* blocked */ } }
+    setOpenMsg(opened < urls.length ? `Your browser opened ${opened} of ${urls.length} tabs. Allow pop-ups for this site (the icon in the address bar) and press the button again.` : "");
+    track("lt_reports_bulk_opened", { links: urls.length, opened });
+  }
+  const doneItems = run?.items.filter((x) => x.state === "done") || [];
+  const doneLinks = doneItems.filter((x) => x.url);
   const failedCount = run?.items.filter((x) => x.state === "failed").length || 0;
-  const doneCount = doneLinks.length + failedCount;
+  const doneCount = doneItems.length + failedCount;
+  const noun = run?.kind === "excel" ? "Excel files" : "Google Sheets";
   const copyLinks = () => { try { navigator.clipboard.writeText(doneLinks.map((x) => `${x.name}: ${x.url}`).join("\n")).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }, () => {}); } catch { /* the links are listed on screen */ } };
 
   const cell = { padding: "10px 8px", verticalAlign: "top" };
@@ -630,31 +657,38 @@ function OverviewTab({ onGo, refreshKey }) {
               <div>
                 <strong>{picked.length} account{picked.length === 1 ? "" : "s"} selected</strong>
                 <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, marginTop: 4 }}><input type="checkbox" checked={updateOld} onChange={(e) => setUpdateOld(e.target.checked)} />Update the sheet that already exists instead of making a new one ({picked.filter((r) => r.sheet).length} of {picked.length} have one)</label>
+                {openMsg && <div style={{ color: "#b45309", fontSize: 12, marginTop: 2 }}>{openMsg}</div>}
                 {picked.some((r) => !r.hasPlan) && <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>{picked.filter((r) => !r.hasPlan).length} without a plan will get delivered numbers only.</div>}
               </div>
-              <div style={{ display: "flex", gap: 8 }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button type="button" className={styles.btnSecondary} onClick={() => setSel(new Set())}>Clear</button>
-                <button type="button" className={styles.btnPrimary} onClick={makeAll}>Make {picked.length} Google Sheet{picked.length === 1 ? "" : "s"}</button>
+                <button type="button" className={styles.btnSecondary} onClick={() => makeAll("excel")}>Download {picked.length} Excel file{picked.length === 1 ? "" : "s"}</button>
+                {picked.some((r) => r.sheet) && <button type="button" className={styles.btnSecondary} onClick={() => openAll(picked.filter((r) => r.sheet).map((r) => r.sheet.url))}>Open {picked.filter((r) => r.sheet).length} existing sheet{picked.filter((r) => r.sheet).length === 1 ? "" : "s"}</button>}
+                <button type="button" className={styles.btnPrimary} onClick={() => makeAll("sheets")}>Make {picked.length} Google Sheet{picked.length === 1 ? "" : "s"}</button>
               </div>
             </div>
           )}
           {run && (
             <>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-                <strong>{run.error ? "Could not start" : run.finished ? `Done: ${doneLinks.length} of ${run.items.length} sheets ready` : `Making ${run.items.length} Google Sheet${run.items.length === 1 ? "" : "s"}…`}</strong>
+                <strong>{run.error ? "Could not start" : run.finished ? `Done: ${doneItems.length} of ${run.items.length} ${noun} ready` : `Making ${run.items.length} ${run.kind === "excel" ? "Excel file" : "Google Sheet"}${run.items.length === 1 ? "" : "s"}…`}</strong>
                 <div style={{ display: "flex", gap: 8 }}>
+                  {run.files?.length > 0 && <button type="button" className={styles.btnSecondary} onClick={() => saveFiles(run.files, run.zipName)}>Download again</button>}
                   {doneLinks.length > 0 && <button type="button" className={styles.btnSecondary} onClick={copyLinks}>{copied ? "Copied" : "Copy all links"}</button>}
+                  {doneLinks.length > 0 && run.finished && <button type="button" className={styles.btnPrimary} onClick={() => openAll(doneLinks.map((x) => x.url))}>Open all {doneLinks.length}</button>}
                   {run.finished && <button type="button" className={styles.btnPrimary} onClick={() => { setRun(null); setSel(new Set()); }}>Close</button>}
                 </div>
               </div>
               {run.error && <div className={styles.error}>{run.error}</div>}
+              {openMsg && <div style={{ color: "#b45309", fontSize: 12 }}>{openMsg}</div>}
+              {run.files?.length > 1 && <div className={styles.muted} style={{ fontSize: 12 }}>Saved as one zip file: {run.zipName}</div>}
               {!run.error && (
                 <div>
                   <div style={{ height: 8, borderRadius: 999, background: "var(--border)", overflow: "hidden" }} role="progressbar" aria-valuemin={0} aria-valuemax={run.items.length} aria-valuenow={doneCount}>
                     <div style={{ height: "100%", width: `${run.items.length ? Math.max(run.finished ? 100 : 4, (doneCount / run.items.length) * 100) : 0}%`, background: failedCount && run.finished ? "#f59e0b" : "var(--purple, #6d4aff)", transition: "width .4s ease" }} />
                   </div>
                   <div className={styles.muted} style={{ fontSize: 12, marginTop: 6 }}>
-                    {run.phase === "google" ? "Waiting for you to allow Google Drive in the pop-up…" : run.finished ? `${doneCount} of ${run.items.length} finished${failedCount ? `, ${failedCount} failed` : ""}.` : `${doneCount} of ${run.items.length} finished. Keep this page open; each sheet takes a few seconds. Sheets are shared (can edit) with ${DEFAULT_SHEET_SHARE.join(", ")}.`}
+                    {run.phase === "google" ? "Waiting for you to allow Google Drive in the pop-up…" : run.finished ? `${doneCount} of ${run.items.length} finished${failedCount ? `, ${failedCount} failed` : ""}.` : `${doneCount} of ${run.items.length} finished. Keep this page open; three are made at a time. Sheets are shared (can edit) with ${DEFAULT_SHEET_SHARE.join(", ")}.`}
                   </div>
                 </div>
               )}
@@ -666,7 +700,7 @@ function OverviewTab({ onGo, refreshKey }) {
                       <div style={{ fontWeight: 600 }}>{it.name}</div>
                       {it.state === "waiting" && <div className={styles.muted} style={{ fontSize: 12 }}>{run.phase === "google" ? "Waiting for Google" : "Waiting its turn"}</div>}
                       {it.state === "working" && <div className={styles.muted} style={{ fontSize: 12 }}>{it.step}</div>}
-                      {it.state === "done" && <div className={styles.muted} style={{ fontSize: 12 }}>Sheet {it.how}{it.noPlan ? " · delivered numbers only" : ""}</div>}
+                      {it.state === "done" && <div className={styles.muted} style={{ fontSize: 12 }}>{it.how}{it.noPlan ? " · delivered numbers only" : ""}</div>}
                       {it.state === "failed" && <div style={{ color: "#dc2626", fontSize: 12 }}>{it.error}</div>}
                     </div>
                     {it.state === "done" && <a href={it.url} target="_blank" rel="noopener noreferrer" style={{ whiteSpace: "nowrap" }}>Open ↗</a>}
