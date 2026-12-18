@@ -15,7 +15,7 @@ import { METRICS, formatValue } from "@/lib/ltplan/metrics";
 import { REPORT_TYPES } from "@/lib/ltplan/report";
 import { reportWorkbookBytes, reportFileName } from "@/lib/ltplan/reportWorkbook";
 import { downloadXlsx } from "@/lib/xlsxWriter";
-import { createSheetInMyDrive, loadGoogleSignIn, sheetDriveConfigured } from "@/lib/ltplan/driveSheet";
+import { createSheetInMyDrive, updateSheetInMyDrive, loadGoogleSignIn, sheetDriveConfigured } from "@/lib/ltplan/driveSheet";
 import styles from "@/styles/Home.module.css";
 
 // Media Plan (new): upload a Meta media plan (Excel or CSV) for an ad account and a month, check that every number was understood (type
@@ -309,11 +309,20 @@ function ShareCard({ report, accountId, month, type, accountName }) {
   const [error, setError] = useState("");
   const [sheetHint, setSheetHint] = useState(false);
   const [sheetUrl, setSheetUrl] = useState("");
+  const [saved, setSaved] = useState(null);      // the Google Sheet already made for this account and month, if any
+  const [askUpdate, setAskUpdate] = useState(false);
+  const [stale, setStale] = useState("");        // why the saved sheet could not be updated
 
   useEffect(() => {
     setList({ loading: true, items: [], error: "" });
     api(`/api/lt-plan/recipients?accountId=${accountId}`).then((j) => setList({ loading: false, items: j.recipients || [], error: "" })).catch((e) => setList({ loading: false, items: [], error: e.message }));
   }, [accountId]);
+
+  useEffect(() => {
+    setSaved(null); setStale(""); setSheetUrl("");
+    api(`/api/lt-plan/sheet?accountId=${accountId}&month=${month}&type=${type}`).then((j) => setSaved(j.sheet || null)).catch(() => {});
+  }, [accountId, month, type]);
+  const remember = (out, fresh) => api("/api/lt-plan/sheet", { method: "POST", body: { accountId, month, type, sheetId: out.id, url: out.url, fresh } }).then((j) => setSaved(j.sheet || null)).catch(() => {});
 
   async function change(method, addr) {
     setBusy(true); setError("");
@@ -340,10 +349,24 @@ function ShareCard({ report, accountId, month, type, accountName }) {
     if (!sheetDriveConfigured()) { download(); window.open("https://sheets.new", "_blank", "noopener"); setSheetHint(true); track("lt_report_opened_in_sheets", { type, real: false }); setBusy(false); return; }
     try {
       const out = await createSheetInMyDrive({ name: reportFileName(report).replace(/\.xlsx$/, ""), bytes: reportWorkbookBytes(report) });
-      setSheetUrl(out.url); window.open(out.url, "_blank", "noopener");
+      setSheetUrl(out.url); window.open(out.url, "_blank", "noopener"); setStale(""); await remember(out, true);
       track("lt_report_opened_in_sheets", { type, real: true });
     } catch (e) {
       if (e.message !== "cancelled") { setError(e.message); download(); setSheetHint(true); track("lt_report_opened_in_sheets", { type, real: false }); }
+    }
+    setBusy(false);
+  }
+
+  // Updates the sheet made earlier: same file and link, content replaced with this report's numbers.
+  async function updateSheet() {
+    setBusy(true); setError(""); setStale("");
+    try {
+      const out = await updateSheetInMyDrive({ id: saved.sheetId, bytes: reportWorkbookBytes(report) });
+      setAskUpdate(false); setSheetUrl(out.url); window.open(out.url, "_blank", "noopener"); await remember(out, false); track("lt_report_sheet_updated", { type });
+    } catch (e) {
+      setAskUpdate(false);
+      if (e.message === "missing") setStale(`That sheet could not be updated: it was made by ${saved.createdBy} (or has been deleted). Make a new one instead; it will replace the saved link for everyone.`);
+      else if (e.message !== "cancelled") setError(e.message);
     }
     setBusy(false);
   }
@@ -356,7 +379,17 @@ function ShareCard({ report, accountId, month, type, accountName }) {
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <div><button type="button" className={styles.btnSecondary} disabled={busy} onClick={openSheets}>{busy ? "Making the Google Sheet…" : "Open in Google Sheets"}</button></div>
+        {saved && sheetDriveConfigured() && (
+          <div style={{ border: "1px solid var(--border)", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ fontSize: 13 }}>A Google Sheet for this report already exists, made by {saved.createdBy}{saved.updatedAt ? ` and last updated ${new Date(saved.updatedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} by ${saved.updatedBy}` : ""}. <a href={saved.url} target="_blank" rel="noopener noreferrer">Open it</a></div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" className={styles.btnPrimary} disabled={busy} onClick={() => { setAskUpdate(true); setError(""); setStale(""); }}>Update the existing sheet</button>
+              <button type="button" className={styles.btnSecondary} disabled={busy} onClick={openSheets}>{busy ? "Making the Google Sheet…" : "Make a new Google Sheet instead"}</button>
+            </div>
+          </div>
+        )}
+        {stale && <div className={styles.error}>{stale}</div>}
+        {!(saved && sheetDriveConfigured()) && <div><button type="button" className={styles.btnSecondary} disabled={busy} onClick={openSheets}>{busy ? "Making the Google Sheet…" : "Open in Google Sheets"}</button></div>}
         {sheetUrl && <div style={{ fontSize: 13 }}>✓ Made in your Google Drive. <a href={sheetUrl} target="_blank" rel="noopener noreferrer">Open the sheet</a> if it did not open by itself.</div>}
         {sheetHint && <div className={styles.muted} style={{ fontSize: 12 }}>Google Sheets could not be reached from here, so the Excel file was downloaded instead. In a blank Google Sheet (sheets.new) choose <b>File → Import → Upload</b> and pick the file. The Summary, Media Plan and Meta Report sheets come as tabs.</div>}
       </div>
@@ -382,6 +415,21 @@ function ShareCard({ report, accountId, month, type, accountName }) {
         <div><button type="button" className={styles.btnPrimary} disabled={busy || !list.items.length} onClick={() => { setAsk(true); setError(""); setSent(null); }}>{list.items.length ? `Send to ${list.items.length} ${list.items.length > 1 ? "people" : "person"}` : "Send"}</button></div>
         {sent && <div style={{ fontSize: 13 }}>✓ Sent to {sent.join(", ")}. The Excel file is attached, and replies come back to you.</div>}
       </div>
+
+      {askUpdate && saved && (
+        <div onClick={busy ? undefined : () => setAskUpdate(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 900, padding: 16 }}>
+          <div role="dialog" aria-label="Update the Google Sheet" onClick={(e) => e.stopPropagation()} style={{ background: "var(--bg)", color: "var(--t1)", border: "1px solid var(--border)", borderRadius: 14, padding: 22, width: "min(520px, 100%)", display: "flex", flexDirection: "column", gap: 12 }}>
+            <strong style={{ fontSize: 16 }}>Update the existing sheet?</strong>
+            <span style={{ fontSize: 13 }}>Everything in <a href={saved.url} target="_blank" rel="noopener noreferrer">the sheet</a> is replaced with this report ({monthLabel(month)}, delivered up to {report.range.through ? dayText(report.range.through) : "—"}). The link stays the same, so anyone who has it sees the new numbers.</span>
+            <span className={styles.muted} style={{ fontSize: 12 }}>Changes made by hand inside the sheet (extra columns, notes, formatting) will be lost. Google keeps the old version under File → Version history.</span>
+            {error && <div className={styles.error}>{error}</div>}
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+              <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => setAskUpdate(false)}>Cancel</button>
+              <button type="button" className={styles.btnPrimary} disabled={busy} onClick={updateSheet}>{busy ? "Updating…" : "Update the sheet"}</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {ask && (
         <div onClick={busy ? undefined : () => setAsk(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 900, padding: 16 }}>
