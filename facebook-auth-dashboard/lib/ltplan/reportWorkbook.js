@@ -69,7 +69,43 @@ function totalsOf(list) {
   return t;
 }
 
+// A report with no media plan (a brand's first month, or someone who only wants the raw numbers): Delivered only, no Planned columns and no Media Plan sheet.
+// Meta Report is one row: Platform, Month, Start date, End date, then one column per metric; its ratio columns work out from the amounts beside them, and the
+// Summary points at that row.
+function deliveredOnlySheets(report) {
+  const { range } = report;
+  const Dv = report.total.delivered;
+  const FIRST = 4;
+  const C = Object.fromEntries(METRICS.map((m, i) => [m.key, col(FIRST + i)]));
+  const at = (k) => `${C[k]}2`;
+  const RATIO = {
+    ctr: `${at("clicks")}/${at("impressions")}`, cpc: `${at("cost")}/${at("clicks")}`, cpm: `${at("cost")}/${at("impressions")}*1000`, clickToLpv: `${at("lpv")}/${at("clicks")}`,
+    clickToAtc: `${at("atc")}/${at("clicks")}`, atcToIc: `${at("ic")}/${at("atc")}`, icToPur: `${at("purchases")}/${at("ic")}`, roas: `${at("revenue")}/${at("cost")}`,
+    cpp: `${at("cost")}/${at("purchases")}`, aov: `${at("revenue")}/${at("purchases")}`, cvr: `${at("purchases")}/${at("clicks")}`,
+  };
+  const reportRows = [
+    [h("Platform"), h("Month"), h("Start date"), h("End date"), ...METRICS.map((m) => h(m.key === "cost" ? "Total cost" : m.label))],
+    ["Meta", monthLabel(report.month), dateLabel(range.since), dateLabel(range.through || range.until),
+      ...METRICS.map((m) => (!Dv ? n(null, m.kind) : RATIO[m.key] ? f(`IFERROR(${RATIO[m.key]},"")`, Dv[m.key], m.kind) : n(Dv[m.key], m.kind)))],
+  ];
+  const SUMMARY_ROWS = [["Spends", "cost", "money"], ["Platform revenue", "revenue", "money"], ["Impressions", "impressions", "count"], ["Clicks", "clicks", "count"],
+    ["CPM", "cpm", "money"], ["CTR", "ctr", "rate"], ["Purchases", "purchases", "count"], ["AOV", "aov", "money"], ["CPP", "cpp", "money"], ["ROAS", "roas", "ratio"], ["Conv rate", "cvr", "rate"]];
+  const summaryRows = [
+    [],
+    [null, h(`${report.accountName} Media Summary`, HEAD), h("", HEAD)],
+    [],
+    [null, h("Metrics"), h("Delivered"), null, null, null, null, null, null, h("Report till date", SUB), { v: range.through ? dateLabel(range.through) : "Not started" }],
+    ...SUMMARY_ROWS.map(([label, key, kind]) => [null, label, Dv ? f(`'Meta Report'!${C[key]}2`, Dv[key], kind) : n(null, kind)]),
+  ];
+  const sheets = [
+    { name: "Summary", rows: summaryRows, widths: [6, 22, 18, 6, 6, 6, 6, 6, 6, 22, 16], merges: ["B2:C2"] },
+    { name: "Meta Report", rows: reportRows, widths: [11, 12, 13, 13, ...METRICS.map((m) => (m.key === "icToPur" || m.key === "cpp" ? 22 : 14))], freeze: { rows: 1, cols: 4 } },
+  ];
+  return sheets.map((sh) => ({ ...sh, grid: false, rows: sh.rows.map((row) => row.map(boxed)) }));
+}
+
 export function reportSheets(report) {
+  if (report.hasPlan === false) return deliveredOnlySheets(report);
   const { range } = report;
   const Dv = report.total.delivered;
   const cons = report.lines.map((l) => consistent(l.planned));

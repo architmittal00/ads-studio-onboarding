@@ -805,6 +805,12 @@ export async function runLaunchTests() {
     const boxedAll = look.every((sh) => sh.grid === false && sh.rows.every((r) => r.every((c) => c == null || (c.center && c.border))));
     const xl = Buffer.from(buildWorkbook({ sheets: look })).toString("latin1");
     ok("the Excel look follows the Studio Bagru workbook: gridlines off, every table cell centred in a thin box, the Total label merged across B:E, label headers merged down two rows", boxedAll && /showGridLines="0"/.test(xl) && /horizontal="center"/.test(xl) && /<left style="thin">/.test(xl) && look[2].merges.includes("A1:A2") && look[2].merges.includes("F1:F2") && look[1].merges.includes("B5:E5") && look[0].merges.includes("B2:E2") && look[1].rows[4][1].fill === "C9DAF8");
+    const noPlan = buildMetaLtReport({ plan: null, delivered: { spend: 138108.24, impressions: 978189, linkClicks: 16791, lpv: 16142, atc: 1669, ic: 504, purchases: 309, revenue: 390723.52 }, range, accountName: "Studio", month: "2026-11" });
+    const npSheets = reportSheets(noPlan);
+    const npText = JSON.stringify(npSheets.map((x) => x.rows));
+    ok("a report with no media plan is delivered-only: two sheets (Summary, Meta Report), nothing planned anywhere, ratios still formulas, Summary points at the row", noPlan.hasPlan === false && noPlan.total.planned === null && npSheets.map((x) => x.name).join() === "Summary,Meta Report" && !/Planned|Media Plan/.test(npText) && /IFERROR\(/.test(npText) && /'Meta Report'!/.test(npText) && (await readXlsx(buildWorkbook({ sheets: npSheets }))).length === 2, npText.slice(0, 200));
+    const npMail = reportEmail({ report: noPlan, monthLabel: "November 2026", senderName: "Archit", senderEmail: "archit@example.com", note: "" });
+    ok("the email for a report without a plan gives delivered numbers and says there is no plan", /delivered numbers only/.test(npMail.text) && !/Planned budget/.test(npMail.text) && !/of plan/.test(npMail.text), npMail.text);
     // sharing the report by email
     const mail = reportEmail({ report: rep, monthLabel: "November 2026", senderName: "Archit", senderEmail: "archit@example.com", note: "Spends are ahead." });
     ok("the report email names the account and month, gives spend vs plan and orders, the sender's note, and says replies go to the sender", /Meta report - Studio - November 2026/.test(mail.subject) && /44\.3% of the budget/.test(mail.text) && /Spends are ahead/.test(mail.text) && /Reply to this email to reach them/.test(mail.text) && /<div/.test(mail.html), mail.text);
@@ -856,6 +862,8 @@ export async function runLaunchTests() {
     };
     const c1 = checkFormulas(reportSheets(rep));
     ok("every formula in the Excel export (single plan line, with delivered) works out to the value stored beside it", c1.count > 80 && c1.bad.length === 0, `${c1.count} formulas; ${c1.bad.slice(0, 4).join(" | ")}`);
+    const npc = checkFormulas(npSheets);
+    ok("the delivered-only workbook's formulas agree with their stored numbers", npc.count > 10 && npc.bad.length === 0, `${npc.count} formulas; ${npc.bad.slice(0, 3).join(" | ")}`);
     const second = reinterpretLine({ raw: {}, labels: { objective: "Conversion", targeting: "Interest" } }, { cost: 500000, ctr: 0.04, cpc: 5, clickToLpv: 0.9, clickToAtc: 0.1, atcToIc: 0.25, icToPur: 0.5, aov: 1500 });
     const two = buildMetaLtReport({ plan: { month: "2026-11", lines: [stored.lines[0], { labels: second.labels, values: Object.fromEntries(second.fields.map((x) => [x.key, x.value])) }] }, delivered: { spend: 442654.44, impressions: 1772459, linkClicks: 82747, lpv: 76911, atc: 6844, ic: 2089, purchases: 1026, revenue: 1806983.64 }, range, accountName: "Studio" });
     const c2 = checkFormulas(reportSheets(two));

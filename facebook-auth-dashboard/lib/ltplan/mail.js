@@ -35,12 +35,14 @@ export function reportEmail({ report, monthLabel, senderName, senderEmail, note 
     ``,
     `${senderName || senderEmail} has shared the Meta media report for ${report.accountName} (${monthLabel}).`,
     note ? `\nNote from ${senderName || senderEmail}: ${note}\n` : ``,
-    `Planned budget: ${inr(s.plannedBudget)}`,
+    ...(report.hasPlan === false
+      ? [`Spent so far: ${inr(d?.cost)}`, `Revenue: ${inr(d?.revenue)}`, `Orders: ${s.deliveredOrders != null ? Math.round(s.deliveredOrders).toLocaleString("en-IN") : "—"}`, ``, `There is no media plan for this month, so the report shows delivered numbers only (Summary and Meta Report sheets). It is attached as an Excel file.`]
+      : [`Planned budget: ${inr(s.plannedBudget)}`,
     `Spent so far: ${inr(d?.cost)} (${pct(s.budgetConsumed)} of the budget)`,
     `Revenue achieved: ${pct(s.revenueAchieved)} of plan`,
     `Orders: ${s.plannedOrders != null ? Math.round(s.plannedOrders).toLocaleString("en-IN") : "—"} planned, ${s.deliveredOrders != null ? Math.round(s.deliveredOrders).toLocaleString("en-IN") : "—"} delivered`,
     ``,
-    `The full report (Summary, Media Plan and Meta Report sheets) is attached as an Excel file.`,
+    `The full report (Summary, Media Plan and Meta Report sheets) is attached as an Excel file.`]),
     ``,
     `Sent from Sentinel on behalf of ${senderEmail}. Reply to this email to reach them.`,
   ];
