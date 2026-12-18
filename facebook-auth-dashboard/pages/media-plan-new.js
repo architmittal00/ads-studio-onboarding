@@ -538,22 +538,26 @@ function OverviewTab({ onGo, refreshKey }) {
     if (!picked.length || busy) return;
     if (!sheetDriveConfigured()) { setRun({ finished: true, items: [], error: "Google Sheets is not set up on this site, so reports can only be downloaded one at a time from the Reports tab." }); return; }
     const todo = picked.map((r) => ({ accountId: r.accountId, name: r.name, old: r.sheet, state: "waiting" }));
-    setRun({ finished: false, items: todo });
+    setRun({ finished: false, items: todo, phase: "google" });
     try { await driveSignIn(); }
     catch (e) { setRun(e.message === "cancelled" ? null : { finished: true, items: [], error: e.message }); return; }
     let made = 0;
+    setRun((r) => ({ ...r, phase: "" }));
     for (let i = 0; i < todo.length; i++) {
       const t = todo[i];
-      patch(i, { state: "working" });
+      patch(i, { state: "working", step: "Reading this month's numbers from Meta…" });
       try {
         const rep = await api(`/api/lt-plan/report?accountId=${t.accountId}&month=${month}&type=meta_lt`);
         const bytes = reportWorkbookBytes(rep);
+        patch(i, { step: updateOld && t.old ? "Updating the existing Google Sheet…" : "Making the Google Sheet and sharing it…" });
         let out = null, fresh = true;
         if (updateOld && t.old) {
           try { out = await updateSheetInMyDrive({ id: t.old.sheetId, bytes }); fresh = false; }
           catch (e) { if (e.message !== "missing") throw e; }   // made by someone else, or deleted: a new one is made below
         }
+        if (!out) patch(i, { step: "Making the Google Sheet and sharing it…" });
         if (!out) out = await createSheetInMyDrive({ name: reportFileName(rep).replace(/\.xlsx$/, ""), bytes });
+        patch(i, { step: "Saving the link…" });
         await api("/api/lt-plan/sheet", { method: "POST", body: { accountId: t.accountId, month, type: "meta_lt", sheetId: out.id, url: out.url, fresh } }).catch(() => {});
         patch(i, { state: "done", url: out.url, how: !fresh ? "updated" : t.old ? "made a new one" : "created", noPlan: rep.hasPlan === false }); made++;
       } catch (e) {
@@ -566,6 +570,8 @@ function OverviewTab({ onGo, refreshKey }) {
     setReload((n) => n + 1);
   }
   const doneLinks = run?.items.filter((x) => x.state === "done") || [];
+  const failedCount = run?.items.filter((x) => x.state === "failed").length || 0;
+  const doneCount = doneLinks.length + failedCount;
   const copyLinks = () => { try { navigator.clipboard.writeText(doneLinks.map((x) => `${x.name}: ${x.url}`).join("\n")).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }, () => {}); } catch { /* the links are listed on screen */ } };
 
   const cell = { padding: "10px 8px", verticalAlign: "top" };
@@ -635,22 +641,35 @@ function OverviewTab({ onGo, refreshKey }) {
           {run && (
             <>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-                <strong>{run.error ? "Could not start" : run.finished ? `Done: ${doneLinks.length} of ${run.items.length} sheets ready` : `Making ${run.items.length} sheets… ${doneLinks.length} done`}</strong>
+                <strong>{run.error ? "Could not start" : run.finished ? `Done: ${doneLinks.length} of ${run.items.length} sheets ready` : `Making ${run.items.length} Google Sheet${run.items.length === 1 ? "" : "s"}…`}</strong>
                 <div style={{ display: "flex", gap: 8 }}>
                   {doneLinks.length > 0 && <button type="button" className={styles.btnSecondary} onClick={copyLinks}>{copied ? "Copied" : "Copy all links"}</button>}
                   {run.finished && <button type="button" className={styles.btnPrimary} onClick={() => { setRun(null); setSel(new Set()); }}>Close</button>}
                 </div>
               </div>
               {run.error && <div className={styles.error}>{run.error}</div>}
-              {!run.finished && <div className={styles.muted} style={{ fontSize: 12 }}>Keep this page open until it finishes. Each sheet is made in your Google Drive and shared (can edit) with {DEFAULT_SHEET_SHARE.join(", ")}.</div>}
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 260, overflowY: "auto" }}>
+              {!run.error && (
+                <div>
+                  <div style={{ height: 8, borderRadius: 999, background: "var(--border)", overflow: "hidden" }} role="progressbar" aria-valuemin={0} aria-valuemax={run.items.length} aria-valuenow={doneCount}>
+                    <div style={{ height: "100%", width: `${run.items.length ? Math.max(run.finished ? 100 : 4, (doneCount / run.items.length) * 100) : 0}%`, background: failedCount && run.finished ? "#f59e0b" : "var(--purple, #6d4aff)", transition: "width .4s ease" }} />
+                  </div>
+                  <div className={styles.muted} style={{ fontSize: 12, marginTop: 6 }}>
+                    {run.phase === "google" ? "Waiting for you to allow Google Drive in the pop-up…" : run.finished ? `${doneCount} of ${run.items.length} finished${failedCount ? `, ${failedCount} failed` : ""}.` : `${doneCount} of ${run.items.length} finished. Keep this page open; each sheet takes a few seconds. Sheets are shared (can edit) with ${DEFAULT_SHEET_SHARE.join(", ")}.`}
+                  </div>
+                </div>
+              )}
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 280, overflowY: "auto" }}>
                 {run.items.map((it) => (
-                  <div key={it.accountId} style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 13 }}>
-                    <span style={{ width: 18, textAlign: "center" }}>{it.state === "working" ? <span className={`${styles.spinner} ${styles.spinnerSm}`} /> : it.state === "done" ? <span style={{ color: "#16a34a" }}>✓</span> : it.state === "failed" ? <span style={{ color: "#dc2626" }}>✕</span> : <span className={styles.muted}>·</span>}</span>
-                    <span style={{ fontWeight: 600 }}>{it.name}</span>
-                    {it.state === "done" && <><span className={styles.muted}>{it.how}{it.noPlan ? " · delivered only" : ""}</span><a href={it.url} target="_blank" rel="noopener noreferrer">Open ↗</a></>}
-                    {it.state === "failed" && <span style={{ color: "#dc2626" }}>{it.error}</span>}
-                    {it.state === "working" && <span className={styles.muted}>working…</span>}
+                  <div key={it.accountId} style={{ display: "flex", gap: 12, alignItems: "center", fontSize: 13, padding: "8px 10px", borderRadius: 10, border: "1px solid var(--border)", background: it.state === "working" ? "var(--card)" : "transparent", opacity: it.state === "waiting" ? 0.6 : 1 }}>
+                    <span style={{ width: 22, display: "inline-flex", justifyContent: "center", flexShrink: 0, fontSize: 16 }}>{it.state === "working" ? <span className={styles.spinner} style={{ width: 18, height: 18 }} /> : it.state === "done" ? <span style={{ color: "#16a34a", fontWeight: 800 }}>✓</span> : it.state === "failed" ? <span style={{ color: "#dc2626", fontWeight: 800 }}>✕</span> : <span className={styles.muted}>○</span>}</span>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 600 }}>{it.name}</div>
+                      {it.state === "waiting" && <div className={styles.muted} style={{ fontSize: 12 }}>{run.phase === "google" ? "Waiting for Google" : "Waiting its turn"}</div>}
+                      {it.state === "working" && <div className={styles.muted} style={{ fontSize: 12 }}>{it.step}</div>}
+                      {it.state === "done" && <div className={styles.muted} style={{ fontSize: 12 }}>Sheet {it.how}{it.noPlan ? " · delivered numbers only" : ""}</div>}
+                      {it.state === "failed" && <div style={{ color: "#dc2626", fontSize: 12 }}>{it.error}</div>}
+                    </div>
+                    {it.state === "done" && <a href={it.url} target="_blank" rel="noopener noreferrer" style={{ whiteSpace: "nowrap" }}>Open ↗</a>}
                   </div>
                 ))}
               </div>
