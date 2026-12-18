@@ -15,7 +15,7 @@ import { METRICS, REACH_METRICS, formatValue, metricsFor, OBJECTIVE_LABEL } from
 import { REPORT_TYPES } from "@/lib/ltplan/report";
 import { reportWorkbookBytes, reportFileName } from "@/lib/ltplan/reportWorkbook";
 import { downloadXlsx, downloadZip } from "@/lib/xlsxWriter";
-import { createSheetInMyDrive, updateSheetInMyDrive, loadGoogleSignIn, driveSignIn, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "@/lib/ltplan/driveSheet";
+import { createSheetInMyDrive, updateSheetInMyDrive, loadGoogleSignIn, driveSignIn, hasDriveToken, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "@/lib/ltplan/driveSheet";
 import styles from "@/styles/Home.module.css";
 
 // Media Plan (new): upload a Meta media plan (Excel or CSV) for an ad account and a month, check that every number was understood (type
@@ -379,7 +379,9 @@ function ShareCard({ report, accountId, month, type, accountName, onClose }) {
   function download() { downloadXlsx(reportFileName(report), reportWorkbookBytes(report)); }
   // Browsers block a tab opened after a wait (Google's sign-in, the upload), which is why the sheet never opened by itself. So the tab is opened empty at the click,
   // while it still counts as the person's own action, and pointed at the sheet when it is ready. If even that is blocked, the link is shown below.
-  function blankTab() { try { const w = window.open("about:blank", "_blank"); if (w) w.opener = null; return w || null; } catch { return null; } }
+  // A browser lets one click open ONE pop-up. The first time (no Google token yet) that pop-up must be Google's sign-in, so no empty tab is opened then; the sheet's link is
+  // shown to press instead. With a token already held, the empty tab is opened at the click and pointed at the sheet when it is ready.
+  function blankTab() { if (sheetDriveConfigured() && !hasDriveToken()) return null; try { const w = window.open("about:blank", "_blank"); if (w) w.opener = null; return w || null; } catch { return null; } }
   const goTo = (w, url) => { try { if (w && !w.closed) { w.location.href = url; return true; } } catch { /* fall through */ } return false; };
   const closeTab = (w) => { try { w?.close(); } catch { /* nothing to close */ } };
   const gotSheet = (out, w) => {
