@@ -22,7 +22,7 @@ import { reportSheets, reportFileName } from "../../ltplan/reportWorkbook";
 import { reportEmail, EMAIL_RE, sendMail, mailConfigured } from "../../ltplan/mail";
 import { planBudget, overviewRows } from "../../ltplan/overview";
 import { driveUploadBody, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "../../ltplan/driveSheet";
-import { suggestFromTotals, suggestRange, previousMonth } from "../../ltplan/suggest";
+import { suggestFromTotals, suggestRange, previousMonth, suggestReach } from "../../ltplan/suggest";
 import { runOperator } from "../operator";
 import { cleanPlan, findByName, reviewPlan, executePlan } from "../launchPlan";
 import { buildRequest, appAction, prepareWrite, runRead } from "../appActions";
@@ -838,6 +838,8 @@ export async function runLaunchTests() {
     ok("seven of the eight leave the rest unworkable and the missing ones named", reinterpretLine({ raw: {}, labels: {} }, { cost: 1e6, ctr: 0.05, cpc: 4 }).missing.includes("aov"));
     const sg = suggestFromTotals({ spend: 400000, impressions: 8000000, linkClicks: 100000, lpv: 90000, atc: 10000, ic: 2000, purchases: 1000, revenue: 1600000 });
     ok("last month's totals become the eight numbers (CTR 1.25%, CPC 4, click to LPV 90%, AOV 1,600)", sg.values.cost === 400000 && Math.abs(sg.values.ctr - 0.0125) < 1e-9 && Math.abs(sg.values.cpc - 4) < 1e-9 && Math.abs(sg.values.clickToLpv - 0.9) < 1e-9 && Math.abs(sg.values.icToPur - 0.5) < 1e-9 && sg.values.aov === 1600, JSON.stringify(sg.values));
+    const sr = suggestReach({ spend: 100000, impressions: 4347826, linkClicks: 130435, lpv: 100000, atc: 0, ic: 0, purchases: 0, revenue: 0 });
+    ok("TOF / MOF suggestion from last month's campaigns with that tag: cost, CPM, CTR, click to LPV; nothing when they did not run", sr.values.cost === 100000 && Math.abs(sr.values.cpm - 23) < 0.01 && Math.abs(sr.values.ctr - 0.03) < 1e-4 && Math.abs(sr.values.clickToLpv - 0.7667) < 1e-3 && suggestReach({ spend: 0, impressions: 0, linkClicks: 0, lpv: 0 }) === null && suggestReach(null) === null, JSON.stringify(sr));
     ok("no delivery last month means no suggestion, not made-up numbers", suggestFromTotals({ spend: 0, impressions: 0, linkClicks: 0, lpv: 0, atc: 0, ic: 0, purchases: 0, revenue: 0 }).empty && suggestFromTotals(null).empty);
     const r1 = suggestRange("2026-12", new Date("2026-12-16T10:00:00Z")), r2 = suggestRange("2026-12", new Date("2026-11-07T10:00:00Z")), r3 = suggestRange("2026-12", new Date("2026-11-01T10:00:00Z"));
     ok("the suggestion reads the month before the plan month: all of it when over, up to yesterday while it runs, nothing before it has a complete day", previousMonth("2026-01") === "2025-12" && r1.month === "2026-11" && r1.until === "2026-11-30" && !r1.partial && r2.until === "2026-11-06" && r2.partial && r3 === null, JSON.stringify({ r1, r2, r3 }));

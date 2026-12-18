@@ -108,6 +108,12 @@ const INPUTS_REACH = [
   { key: "clickToLpv", label: "Click to LPV (optional)", kind: "rate", hint: "% of clicks that load the page" },
   { key: "frequency", label: "Frequency (optional)", kind: "ratio", hint: "times a person sees the ad" },
 ];
+/** Last month's numbers as the boxes show them, for a line of this kind (null when last month has none for it). */
+function fillFor(kind, d, first = true) {
+  if (kind === "conversion") return first && d.facts ? Object.fromEntries(INPUTS.filter((i) => d.values[i.key] != null).map((i) => [i.key, toDisplay(d.values[i.key], i.kind)])) : null;
+  const r = d.reach?.[kind];
+  return r ? Object.fromEntries(INPUTS_REACH.filter((i) => r.values[i.key] != null).map((i) => [i.key, toDisplay(r.values[i.key], i.kind)])) : null;
+}
 const inputsFor = (kind) => (kind === "tof" || kind === "mof" ? INPUTS_REACH : INPUTS);
 const INPUTS = [
   { key: "cost", label: "Planned cost", kind: "money", hint: "₹ for the month" },
@@ -164,8 +170,13 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
     try {
       const d = await api(`/api/lt-plan/suggest?accountId=${accountId}&month=${month}`);
       if (d.empty) { setSuggest({ loading: false, data: null, error: d.reason, used: false }); return; }
-      const ci = Math.max(0, manual.findIndex((x) => x.kind === "conversion"));
-      setTyped((t) => ({ ...t, [ci]: Object.fromEntries(INPUTS.filter((i) => d.values[i.key] != null).map((i) => [i.key, toDisplay(d.values[i.key], i.kind)])) }));
+      // the first Conversion line gets the conversion campaigns' numbers; every TOF / MOF line gets that tag's campaigns' numbers
+      const ci = manual.findIndex((x) => x.kind === "conversion");
+      setTyped((t) => {
+        const n = { ...t };
+        manual.forEach((ml, li) => { const f = fillFor(ml.kind, d, li === ci); if (f) n[li] = f; });
+        return n;
+      });
       setSuggest({ loading: false, data: d, error: "", used: true });
       track("lt_plan_suggested", { partial: !!d.partial });
     } catch (e) { setSuggest({ loading: false, data: null, error: e.message, used: false }); }
@@ -231,16 +242,14 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   <strong style={{ fontSize: 13 }}>Line {li + 1} · {OBJECTIVE_LABEL[ml.kind]}</strong>
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                    {ml.kind === "conversion" && (
-                      <>
-                        <button type="button" className={styles.btnSecondary} disabled={!accountId || suggest.loading} onClick={suggestFromLastMonth}>{suggest.loading ? "Looking at last month…" : `Fill from last month (${monthLabel(suggest.data?.basisMonth || previousKey(month))})`}</button>
-                      </>
-                    )}
+                    <button type="button" className={styles.btnSecondary} disabled={!accountId || suggest.loading} onClick={suggestFromLastMonth}>{suggest.loading ? "Looking at last month…" : `Fill from last month (${monthLabel(suggest.data?.basisMonth || previousKey(month))})`}</button>
                     {manual.length > 1 && <button type="button" className={styles.btnSecondary} onClick={() => { setManual((m) => m.filter((_, k) => k !== li)); setTyped((t) => { const n = {}; Object.entries(t).forEach(([k, v]) => { const kk = Number(k); if (kk < li) n[kk] = v; else if (kk > li) n[kk - 1] = v; }); return n; }); setOk(false); }}>Remove</button>}
                   </div>
                 </div>
-                {ml.kind === "conversion" && sug && <span className={styles.muted} style={{ fontSize: 12 }}>From {monthLabel(sug.basisMonth)}{sug.partial ? ` up to ${sug.through}` : ""}: spent {formatValue(sug.facts.spend, "money")}, {formatValue(sug.facts.purchases, "count")} purchases, ROAS {sug.facts.roas != null ? sug.facts.roas.toFixed(2) : "—"}. Change anything you like.{sug.partial ? " That month is still running, so checkout to purchase may read low." : ""}</span>}
-                {ml.kind === "conversion" && suggest.error && <div className={styles.muted} style={{ fontSize: 12 }}>{suggest.error}</div>}
+                {ml.kind !== "conversion" && sug && <span className={styles.muted} style={{ fontSize: 12 }}>{sug.reach?.[ml.kind] ? `From ${monthLabel(sug.basisMonth)}${sug.partial ? ` up to ${sug.through}` : ""}: the ${OBJECTIVE_LABEL[ml.kind]} campaigns spent ${formatValue(sug.reach[ml.kind].facts.spend, "money")}. Change anything you like (frequency is not filled: Meta cannot add reach across campaigns).` : `No ${OBJECTIVE_LABEL[ml.kind]} campaigns (those with ${OBJECTIVE_LABEL[ml.kind]} in the name) delivered in ${monthLabel(sug.basisMonth)}, so there is nothing to fill.`}</span>}
+                {ml.kind === "conversion" && sug && !sug.facts && <span className={styles.muted} style={{ fontSize: 12 }}>No conversion campaigns (those without TOF or MOF in the name) delivered in {monthLabel(sug.basisMonth)}.</span>}
+                {ml.kind === "conversion" && sug?.facts && <span className={styles.muted} style={{ fontSize: 12 }}>From {monthLabel(sug.basisMonth)}{sug.partial ? ` up to ${sug.through}` : ""}: spent {formatValue(sug.facts.spend, "money")}, {formatValue(sug.facts.purchases, "count")} purchases, ROAS {sug.facts.roas != null ? sug.facts.roas.toFixed(2) : "—"}. Change anything you like.{sug.partial ? " That month is still running, so checkout to purchase may read low." : ""}</span>}
+                {suggest.error && li === 0 && <div className={styles.muted} style={{ fontSize: 12 }}>{suggest.error}</div>}
                 <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))" }}>
                   {inputsFor(ml.kind).map((i) => (
                     <label key={i.key} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>{i.label}
@@ -256,7 +265,7 @@ function UploadTab({ account, accountId, onSaved, presetMonth }) {
             ))}
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               {[["conversion", "+ Add a Conversion line"], ["tof", "+ Add a TOF line"], ["mof", "+ Add a MOF line"]].map(([k, label]) => (
-                <button key={k} type="button" className={styles.btnSecondary} onClick={() => { setManual((m) => [...m, { kind: k, targeting: "" }]); setOk(false); }}>{label}</button>
+                <button key={k} type="button" className={styles.btnSecondary} onClick={() => { const at = manual.length; setManual((m) => [...m, { kind: k, targeting: "" }]); setOk(false); const f = suggest.data && k !== "conversion" ? fillFor(k, suggest.data) : null; if (f) setTyped((t) => ({ ...t, [at]: f })); }}>{label}</button>
               ))}
             </div>
           </>
