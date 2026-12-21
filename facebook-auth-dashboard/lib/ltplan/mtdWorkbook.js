@@ -287,6 +287,13 @@ export function mtdSheets(report) {
     { name: "Meta_Report", rows: mr.rows(), merges: mr.merges, widths: [30.8, 8.5, 12.8, 9.4, 35, 11.4, 10.2, 8.2, 11, 11, ...MR_LIST.flatMap(() => [11, 11])], grid: false },
   ];
   if (report.dod) sheets.push(funnelSheet(report));
+  // where the totals sit, for the combined Meta + Google Summary: { f: "Meta_Report!K6", v } per side (the conversion campaigns' row, and TOF + MOF spend)
+  const mref = (k, side) => ({ f: `Meta_Report!${MR[k][side]}${row1}`, v: (side === "p" ? Pc : Dc)?.[k] ?? null });
+  sheets.refs = {
+    hasPlan: planned, month: report.month, end,
+    conv: Object.fromEntries(["cost", "revenue", "impressions", "clicks", "purchases"].map((k) => [k, { p: planned && Pc ? mref(k, "p") : null, d: Dc ? mref(k, "d") : null }])),
+    reach: { p: planned && reachBlock ? { f: `'Media Plan'!${RC.cost}${reachBlock.total}`, v: tofPlan } : null, d: reachRows ? { f: `Meta_Report!${MR.cost.d}${reachRows.total}`, v: tofDel } : null },
+  };
   return sheets;
 }
 
@@ -366,5 +373,12 @@ function deliveredOnly(report) {
     { name: "Meta_Report", rows: mr.rows(), merges: [], widths: [28, 9, 9, 13, 13, ...MR_LIST.map(() => 12)], grid: false },
   ];
   if (report.dod) sheets.push(funnelSheet(report));
+  const cell = (k, r, v) => ({ f: `Meta_Report!${MRC_ROW(k)}${r}`, v: v ?? null });
+  const reachCells = [1, 2].filter((i) => D[kinds[i][1]]);
+  sheets.refs = {
+    hasPlan: false, month: report.month, end,
+    conv: Object.fromEntries(["cost", "revenue", "impressions", "clicks", "purchases"].map((k) => [k, { p: null, d: D.conversion ? cell(k, 4, D.conversion[k]) : null }])),
+    reach: { p: null, d: reachCells.length ? { f: reachCells.map((i) => `Meta_Report!${MRC_ROW("cost")}${4 + i}`).join("+"), v: reachCells.reduce((t, i) => t + (D[kinds[i][1]].cost || 0), 0) } : null },
+  };
   return sheets;
 }

@@ -80,9 +80,9 @@ export function plannedByUnit(lines) {
   const out = {};
   for (const l of lines || []) {
     const u = l.labels?.adUnit || "Other";
-    const a = (out[u] ||= { cost: 0, impressions: 0, clicks: 0, orders: 0, revenue: 0 });
+    const a = (out[u] ||= { cost: 0, impressions: 0, clicks: 0, orders: 0, revenue: 0, videoViews: 0, reach: 0 });
     const v = l.values || {};
-    a.cost += v.cost || 0; a.impressions += v.impressions || 0; a.clicks += v.clicks || 0; a.orders += v.orders || 0; a.revenue += v.revenue || 0;
+    a.cost += v.cost || 0; a.impressions += v.impressions || 0; a.clicks += v.clicks || 0; a.orders += v.orders || 0; a.revenue += v.revenue || 0; a.videoViews += v.videoViews || 0; a.reach += v.reach || 0;
   }
   return out;
 }

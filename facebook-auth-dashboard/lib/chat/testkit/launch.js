@@ -22,6 +22,10 @@ import { summarise } from "../../googleAds";
 import { derive, missingInputs, normaliseUnit, plannedByUnit } from "../../googlePlan/metrics";
 import { interpretGooglePlan } from "../../googlePlan/interpret";
 import { suggestLines } from "../../googlePlan/suggest";
+import { mtdSheets as mtdSheetsOf } from "../../ltplan/mtdWorkbook";
+import { googleRange, attachGoogle } from "../../ltplan/combinedFlow";
+import { suggestGoogle } from "../../ltplan/pairing";
+import { combinedSheets, combinedFileName } from "../../ltplan/combinedWorkbook";
 import { googleAdsSheets, googleAdsFileName } from "../../googleAdsWorkbook";
 import { reportSheets, reportFileName, sheetTitle } from "../../ltplan/reportWorkbook";
 import { reportEmail, EMAIL_RE, sendMail, mailConfigured } from "../../ltplan/mail";
@@ -951,8 +955,8 @@ export async function runLaunchTests() {
       const gr = { accountName: "Acme", currency: "INR", since: "2026-12-01", until: "2026-12-20", ...gs };
       const gsheets = googleAdsSheets(gr);
       ok("Google Ads workbook: Summary, Google_Report (SUMIFS over Raw_Google) and Raw_Google with a clean file name", gsheets.map((x) => x.name).join() === "Summary,Google_Report,Raw_Google" && gsheets[1].rows.flat().some((c) => c?.f && /^SUMIFS\(Raw_Google!\$H\$2:\$H\$4,/.test(c.f)) && gsheets[2].rows.length === 4 && googleAdsFileName(gr) === "Google Ads report - Acme - 2026-12-01 to 2026-12-20.xlsx");
-      const tc = gsheets[1].rows.flat().find((c) => c?.f && /^SUM\(L\d+:L\d+\)$/.test(c.f));
-      ok("Google_Report total row sums the delivered cost", !!tc && tc.v === 8000);
+      const tc = gsheets[1].rows.flat().find((c) => c?.f && /^SUM\(K\d+:K\d+\)$/.test(c.f));
+      ok("Google_Report without a plan has no Planned columns, and its total row sums the delivered cost", !!tc && tc.v === 8000 && !gsheets[1].rows.flat().some((c) => c?.v === "Planned") && gsheets.refs.hasPlan === false && !gsheets.refs.sales.cost.p);
     }
     {
       // Google media plan: the reference sheet's SERP line (cost 10,00,000, CPC 19, CTR 18%, AOV 800, ROAS 6) must work out to the same numbers
@@ -1007,6 +1011,50 @@ export async function runLaunchTests() {
     const reachOnly = buildMtdReport({ plan: { month: "2026-12", lines: mtdLines.slice(1) }, delivered: mtdDelivered, range: mtdRange, accountName: "Shesha", month: "2026-12", dod: false });
     const rcf = checkFormulas(reportSheets(reachOnly));
     ok("a plan with only TOF / MOF lines still makes a report (no conversion block, no #DIV/0!)", reachOnly.hasPlan && !reachOnly.hasConversionPlan && rcf.bad.length === 0 && reportSheets(reachOnly)[1].rows.flat().some((c) => c && c.v === "Meta-Media Plan "), rcf.bad.slice(0, 3).join(" | "));
+    {
+      // combined Meta + Google workbook: Summary links, every formula recomputed (the Google SUMIFS cells are taken as values: the checker has no SUMIFS)
+      const gRaw = [
+        { campaign: { id: "1", name: "Brand", status: "ENABLED", advertisingChannelType: "SEARCH" }, segments: { date: "2026-12-01" }, metrics: { costMicros: "1000000000", impressions: "5000", clicks: "250", conversions: 10, conversionsValue: 5000 } },
+        { campaign: { id: "2", name: "PMax", status: "ENABLED", advertisingChannelType: "PERFORMANCE_MAX" }, segments: { date: "2026-12-02" }, metrics: { costMicros: "6000000000", impressions: "40000", clicks: "800", conversions: 40, conversionsValue: 30000 } },
+        { campaign: { id: "3", name: "Reach", status: "ENABLED", advertisingChannelType: "VIDEO" }, segments: { date: "2026-12-02" }, metrics: { costMicros: "500000000", impressions: "90000", clicks: "300", videoViews: "40000" } },
+      ];
+      const gBase = { accountName: "Shesha Google", currency: "INR", since: "2026-12-01", until: "2026-12-13", ...summarise(gRaw) };
+      const mk = (kind, labels, typed) => ({ kind, labels, values: { ...typed, ...Object.fromEntries(Object.entries(derive(kind, typed)).filter(([, v]) => v != null)) } });
+      const gPlan = { month: "2026-12", uploadedBy: "a@b.com", lines: [
+        mk("sales", { adUnit: "SERP" }, { cost: 2000, cpc: 3.33, ctr: 0.03, aov: 600, roas: 9 }),
+        mk("sales", { adUnit: "Perfmax" }, { cost: 9000, cpc: 6, ctr: 0.015, aov: 750, roas: 5 }),
+        mk("video", { adUnit: "Video" }, { cost: 1000, impressions: 100000, videoViews: 50000, ctr: 0.004 }),
+      ] };
+      const flatten = (sheets) => sheets.map((sh) => ({ ...sh, rows: sh.rows.map((row) => row.map((c) => (c && typeof c === "object" && typeof c.f === "string" && c.f.includes("SUMIFS") ? { v: c.v } : c))) }));
+      const cases = [["both planned", mtd, { ...gBase, plan: gPlan }], ["meta planned, google not", mtd, gBase], ["google planned, meta not", mtdNo, { ...gBase, plan: gPlan }], ["neither planned", mtdNo, gBase]];
+      for (const [label, m, gg] of cases) {
+        const sh = combinedSheets({ meta: m, google: gg });
+        const cf = checkFormulas(flatten(sh));
+        const sum = sh[0].rows;
+        const headers = sum[7].filter((c) => c && c.v === "Planned Metrics").length;
+        ok(`combined report (${label}): every formula recomputes to its stored value, ${cf.count} formulas`, cf.bad.length === 0 && cf.count > 150);
+        ok(`combined report (${label}): Planned columns only where a plan exists (${headers} Planned blocks)`, headers === (m.hasPlan !== false ? 1 : 0) + (gg.plan ? 1 : 0) + (m.hasPlan !== false && gg.plan ? 1 : 0));
+      }
+      const both = combinedSheets({ meta: mtd, google: { ...gBase, plan: gPlan } });
+      ok("combined report: Summary first, then Media Plan, Google Media Plan, Meta_Report, Google_Report and Raw_Google", both.map((x) => x.name).join().startsWith("Summary,Media Plan,Google Media Plan,Meta_Report,Google_Report") && both.map((x) => x.name).includes("Raw_Google"));
+      const sumRows = both[0].rows.flat().filter(Boolean);
+      ok("combined Summary: overall Spends adds the Meta and Google blocks", sumRows.some((c) => typeof c.f === "string" && /^[A-Z]+9\+[A-Z]+9$/.test(c.f)));
+      {
+      const g1 = { accountName: "Shesha Ayurveda", currency: "INR", since: "2026-12-01", until: "2026-12-13", ...summarise([{ campaign: { id: "1", name: "B", status: "ENABLED", advertisingChannelType: "SEARCH" }, segments: { date: "2026-12-01" }, metrics: { costMicros: "1000000000", impressions: "5000", clicks: "250", conversions: 10, conversionsValue: 5000 } }]) };
+      const fakeApi = async (path) => { if (/customerId=999/.test(path)) throw new Error("boom"); return g1; };
+      const r1 = await attachGoogle(fakeApi, { ...mtd }, { googleCustomerId: "123456", googleLoginId: "654321", googleName: "Shesha Ayurveda" });
+      const r2 = await attachGoogle(fakeApi, { ...mtd }, null);
+      const r3 = await attachGoogle(fakeApi, { ...mtd }, { googleCustomerId: "999999", googleLoginId: "" });
+      const r4 = await attachGoogle(fakeApi, { ...mtd, range: { state: "not_started", since: "2026-12-01", through: null } }, { googleCustomerId: "123456" });
+      ok("combined report: Google is attached for a paired account, left out (with a reason) when unpaired, failing or before the first complete day", r1.combined && r1.google?.totals.cost === 1000 && r2.google === null && /No Google Ads account is paired/.test(r2.googleNote) && r3.google === null && /boom/.test(r3.googleNote) && r4.google === null && googleRange(mtd.range).since === mtd.range.since);
+      const viaSheets = reportSheets(r1).map((x) => x.name).join();
+      ok("a combined report's sheets and file name come from reportSheets / reportFileName; unpaired gives the plain Meta MTD report", viaSheets.includes("Google_Report") && reportFileName(r1).startsWith("Meta + Google MTD report") && !reportSheets(r2).map((x) => x.name).includes("Google_Report") && reportFileName(r2).startsWith("Meta MTD report"));
+      const gAcc = [{ id: "1", name: "Shesha Ayurveda" }, { id: "2", name: "Krafted Millets" }, { id: "3", name: "Account 3055677790" }];
+      ok("pair suggestion matches by name and stays quiet when nothing fits", suggestGoogle("Shesha 1 <> Shiprocket_BFRS", gAcc)?.id === "1" && suggestGoogle("Krafted Millets", gAcc)?.id === "2" && suggestGoogle("Studio Bagru", gAcc) === null);
+    }
+    ok("a single platform gives that platform's own workbook", combinedSheets({ meta: mtd, google: null }).map((x) => x.name).join() === mtdSheetsOf(mtd).map((x) => x.name).join() && combinedSheets({ meta: null, google: gBase }).map((x) => x.name).join() === "Summary,Google_Report,Raw_Google");
+      ok("combined file name says Meta + Google", combinedFileName({ meta: mtd, google: gBase }).startsWith("Meta + Google MTD report - Shesha"));
+    }
     ok("the basic report ignores TOF / MOF lines and old plans without a kind still count as conversion", lineKind({ labels: { objective: "Conversion " }, values: {} }) === "conversion");
     ok("the MTD workbook opens as a valid xlsx with every sheet", (await readXlsx(buildWorkbook({ sheets: dSheets }))).length === 4);
     ok("the file asks Excel to recalculate on opening", Buffer.from(buildWorkbook({ sheets: reportSheets(rep) })).toString("latin1").includes("fullCalcOnLoad"));
