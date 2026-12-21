@@ -1,6 +1,7 @@
 import Head from "next/head";
 import { getServerSession } from "next-auth/next";
 import { useEffect, useMemo, useState } from "react";
+import { signIn, useSession } from "next-auth/react";
 import { authOptions } from "./api/auth/[...nextauth]";
 import { publicSession } from "@/lib/publicSession";
 import Layout from "@/components/Layout";
@@ -16,6 +17,7 @@ import { REPORT_TYPES } from "@/lib/ltplan/report";
 import { reportWorkbookBytes, reportFileName, sheetTitle } from "@/lib/ltplan/reportWorkbook";
 import { downloadXlsx, downloadZip } from "@/lib/xlsxWriter";
 import { createSheetInMyDrive, updateSheetInMyDrive, loadGoogleSignIn, driveSignIn, hasDriveToken, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "@/lib/ltplan/driveSheet";
+import { googleAdsWorkbookBytes, googleAdsFileName, googleAdsSheetTitle } from "@/lib/googleAdsWorkbook";
 import styles from "@/styles/Home.module.css";
 
 // Media Plan (new): upload a Meta media plan (Excel or CSV) for an ad account and a month, check that every number was understood (type
@@ -941,6 +943,89 @@ function ReportTab({ account, accountId, refreshKey, presetMonth }) {
   );
 }
 
+// Google Ads (the only place Google Ads shows up for now): pick one account and dates, see the summary, export it to Excel or a Google Sheet.
+function GoogleAdsTab() {
+  const { data: session } = useSession();
+  const allowed = !!session?.googleAds;
+  const today = new Date(); const iso = (d) => d.toISOString().slice(0, 10);
+  const [since, setSince] = useState(iso(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1))));
+  const [until, setUntil] = useState(iso(new Date(Date.now() - 86400000)));
+  const [accounts, setAccounts] = useState(null), [note, setNote] = useState("");
+  const [pick, setPick] = useState(""), [find, setFind] = useState("");
+  const [data, setData] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [sheet, setSheet] = useState("");
+  useEffect(() => {
+    if (!allowed) return;
+    api("/api/google-ads/accounts").then((r) => { setAccounts(r.accounts); if (!r.accounts.length) setNote(r.notes?.[0] || "No Google Ads accounts were found for this Google login."); }).catch((e) => { setAccounts([]); setNote(e.message); });
+  }, [allowed]);
+  const shown = (accounts || []).filter((a) => !find || `${a.name} ${a.id}`.toLowerCase().includes(find.toLowerCase()));
+  const chosen = (accounts || []).find((a) => a.id === pick);
+  async function load() {
+    setBusy(true); setError(""); setData(null); setSheet("");
+    try { setData(await api(`/api/google-ads/summary?customerId=${chosen.id}&loginId=${chosen.loginId}&since=${since}&until=${until}`)); track("google_ads_summary_loaded"); }
+    catch (e) { setError(e.message); }
+    setBusy(false);
+  }
+  async function makeSheet() {
+    setBusy(true); setError("");
+    try { const out = await createSheetInMyDrive({ name: googleAdsSheetTitle(data), bytes: googleAdsWorkbookBytes(data) }); setSheet(out.url); track("google_ads_exported", { to: "sheet" }); }
+    catch (e) { if (e.message !== "cancelled") setError(e.message); }
+    setBusy(false);
+  }
+  const fmt = (n, d = 0) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: d, minimumFractionDigits: d });
+  if (!session) return <Loader />;
+  if (!allowed) return (
+    <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <strong>Allow Google Ads access</strong>
+      <div className={styles.muted} style={{ fontSize: 13 }}>Sign in with Google once more and tick the Google Ads permission. Your Facebook connection stays as it is.</div>
+      <div><button type="button" className={styles.btnPrimary} onClick={() => signIn("google", { callbackUrl: "/media-plan-new" })}>Sign in with Google</button></div>
+    </section>
+  );
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Find an account
+            <input className={styles.select} value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name or id" style={{ width: 200 }} />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Google Ads account
+            <select className={styles.select} value={pick} onChange={(e) => { setPick(e.target.value); setData(null); }} style={{ minWidth: 280 }}>
+              <option value="">{accounts ? `Choose (${shown.length})` : "Loading…"}</option>
+              {shown.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.id}</option>)}
+            </select>
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>From<input type="date" className={styles.select} value={since} max={until} onChange={(e) => setSince(e.target.value)} /></label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>To<input type="date" className={styles.select} value={until} min={since} onChange={(e) => setUntil(e.target.value)} /></label>
+          <button type="button" className={styles.btnPrimary} disabled={!chosen || busy || !since || !until} onClick={load}>{busy && !data ? "Fetching…" : "Fetch data"}</button>
+        </div>
+        {note && <div className={styles.muted} style={{ fontSize: 12 }}>{note}</div>}
+        {error && <div className={styles.error}>{error}</div>}
+      </section>
+      {data && (
+        <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+            <div><strong>{data.accountName}</strong><div className={styles.muted} style={{ fontSize: 12 }}>{data.since} to {data.until}{data.currency ? ` · ${data.currency}` : ""} · {data.campaigns.length} campaigns with activity</div></div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              {sheet && <a href={sheet} target="_blank" rel="noopener noreferrer">Open sheet ↗</a>}
+              <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => { downloadXlsx(googleAdsFileName(data), googleAdsWorkbookBytes(data)); track("google_ads_exported", { to: "excel" }); }}>Download Excel</button>
+              {sheetDriveConfigured() && <button type="button" className={styles.btnPrimary} disabled={busy} onClick={makeSheet}>{busy ? "Working…" : "Create Google Sheet"}</button>}
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 24, flexWrap: "wrap", fontSize: 13 }}>
+            {[["Cost", fmt(data.totals.cost, 2)], ["Impressions", fmt(data.totals.impressions)], ["Clicks", fmt(data.totals.clicks)], ["Conversions", fmt(data.totals.conversions, 2)], ["Conv. value", fmt(data.totals.value, 2)], ["ROAS", data.totals.cost ? fmt(data.totals.value / data.totals.cost, 2) : "—"]].map(([k, v]) => <div key={k}><div className={styles.muted} style={{ fontSize: 11 }}>{k}</div><strong>{v}</strong></div>)}
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+              <thead><tr style={{ textAlign: "left" }}><th>Campaign type</th><th>Campaigns</th><th>Cost</th><th>Clicks</th><th>Conversions</th><th>ROAS</th></tr></thead>
+              <tbody>{data.byType.map((t) => <tr key={t.type}><td style={{ padding: "6px 8px 6px 0" }}>{t.type}</td><td>{t.campaigns}</td><td>{fmt(t.cost, 2)}</td><td>{fmt(t.clicks)}</td><td>{fmt(t.conversions, 2)}</td><td>{t.cost ? fmt(t.value / t.cost, 2) : "—"}</td></tr>)}</tbody>
+            </table>
+          </div>
+          <div className={styles.muted} style={{ fontSize: 12 }}>The Excel file and the sheet follow the Google part of the MTD report: Summary, Google_Report (one row per ad unit) and Raw_Google (a row per campaign per day). Planned columns stay empty until there is a Google plan.</div>
+        </section>
+      )}
+    </div>
+  );
+}
+
 export default function MediaPlanNewPage() {
   const { adAccounts, accountsLoading, selectedAccountId, setSelectedAccountId } = useAccounts();
   const [tab, setTab] = useState("overview");
@@ -965,12 +1050,13 @@ export default function MediaPlanNewPage() {
             </div>
           </div>
           <div role="tablist" style={{ display: "flex", gap: 8 }}>
-            {[["overview", "Overview"], ["upload", "Create a plan"], ["reports", "Reports"]].map(([k, label]) => (
+            {[["overview", "Overview"], ["upload", "Create a plan"], ["reports", "Reports"], ["google", "Google Ads"]].map(([k, label]) => (
               <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={tab === k ? `${styles.tab} ${styles.tabActive}` : styles.tab} style={{ margin: 0, padding: "8px 16px", fontWeight: 700 }}>{label}</button>
             ))}
           </div>
           <div hidden={tab !== "upload"}><UploadTab account={account} accountId={selectedAccountId} onSaved={() => setRefresh((n) => n + 1)} presetMonth={presetMonth} /></div>
           {tab === "overview" && <OverviewTab onGo={goTo} refreshKey={refresh} />}
+          {tab === "google" && <GoogleAdsTab />}
           {tab === "reports" && <ReportTab account={account} accountId={selectedAccountId} refreshKey={refresh} presetMonth={presetMonth} />}
         </main>
       </div>

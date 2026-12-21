@@ -18,6 +18,8 @@ import { interpretWorkbook, reinterpretLine } from "../../ltplan/interpret";
 import { parseValue, funnelTag, lineKind } from "../../ltplan/metrics";
 import { buildMetaLtReport, buildMtdReport, reportRange, deliveredMetrics } from "../../ltplan/report";
 import { bucketRows, bucketOf } from "../../ltplan/delivered";
+import { summarise } from "../../googleAds";
+import { googleAdsSheets, googleAdsFileName } from "../../googleAdsWorkbook";
 import { reportSheets, reportFileName, sheetTitle } from "../../ltplan/reportWorkbook";
 import { reportEmail, EMAIL_RE, sendMail, mailConfigured } from "../../ltplan/mail";
 import { planBudget, overviewRows } from "../../ltplan/overview";
@@ -934,6 +936,21 @@ export async function runLaunchTests() {
     ok("the MTD report keeps the conversion plan apart from TOF / MOF: conversion total, a TOF and a MOF group, TOF / MOF planned spend", mtd.type === "meta_mtd" && mtd.hasPlan && mtd.lines.length === 1 && mtd.total.planned.cost === 18000000 && mtd.reach.groups.map((g) => g.label).join() === "TOF,MOF" && mtd.reach.groups[1].planned.cost === 400000 && mtd.summary.tofMofPlanned === 500000 && Math.abs(mtd.summary.tofMofDelivered - (30780.02 + 200)) < 0.01 && mtd.daily === null && mtdDod.daily.length === 13, JSON.stringify(mtd.summary));
     const mSheets = reportSheets(mtd), dSheets = reportSheets(mtdDod);
     ok("Google Sheet title is <Account> Media Plan & Report - <Month> <Year> - <date>", sheetTitle(mtd, new Date("2026-12-21T10:00:00Z")) === `${mtd.accountName} Media Plan & Report - ${new Date(mtd.month + "-01T00:00:00Z").toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })} - 21 Dec 2026`);
+    {
+      const gRows = [
+        { campaign: { id: "1", name: "Brand", status: "ENABLED", advertisingChannelType: "SEARCH" }, segments: { date: "2026-12-01" }, metrics: { costMicros: "1000000000", impressions: "5000", clicks: "250", conversions: 10, conversionsValue: 5000 } },
+        { campaign: { id: "1", name: "Brand", status: "ENABLED", advertisingChannelType: "SEARCH" }, segments: { date: "2026-12-02" }, metrics: { costMicros: "1000000000", impressions: "5000", clicks: "250", conversions: 10, conversionsValue: 5000 } },
+        { campaign: { id: "2", name: "PMax", status: "ENABLED", advertisingChannelType: "PERFORMANCE_MAX" }, segments: { date: "2026-12-01" }, metrics: { costMicros: "6000000000", impressions: "40000", clicks: "800", conversions: 40, conversionsValue: 30000 } },
+        { campaign: { id: "3", name: "Idle", status: "PAUSED", advertisingChannelType: "SEARCH" }, segments: { date: "2026-12-01" }, metrics: {} },
+      ];
+      const gs = summarise(gRows);
+      ok("Google Ads summary: days add up per campaign / ad unit, idle campaigns left out", gs.totals.cost === 8000 && gs.totals.clicks === 1300 && gs.campaigns.length === 2 && gs.byAdUnit.map((x) => x.adUnit).join() === "SERP,Perfmax" && gs.byAdUnit[0].cost === 2000 && gs.daily.length === 3 && gs.campaigns[0].name === "PMax");
+      const gr = { accountName: "Acme", currency: "INR", since: "2026-12-01", until: "2026-12-20", ...gs };
+      const gsheets = googleAdsSheets(gr);
+      ok("Google Ads workbook: Summary, Google_Report (SUMIFS over Raw_Google) and Raw_Google with a clean file name", gsheets.map((x) => x.name).join() === "Summary,Google_Report,Raw_Google" && gsheets[1].rows.flat().some((c) => c?.f && /^SUMIFS\(Raw_Google!\$H\$2:\$H\$4,/.test(c.f)) && gsheets[2].rows.length === 4 && googleAdsFileName(gr) === "Google Ads report - Acme - 2026-12-01 to 2026-12-20.xlsx");
+      const tc = gsheets[1].rows.flat().find((c) => c?.f && /^SUM\(L\d+:L\d+\)$/.test(c.f));
+      ok("Google_Report total row sums the delivered cost", !!tc && tc.v === 8000);
+    }
     ok("the MTD workbook has Summary, Media Plan and Meta_Report; the day-on-day type adds Meta Funnel", mSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report" && dSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report,Meta Funnel" && reportFileName(mtd).startsWith("Meta MTD report - Shesha"));
     for (const [label, sheets] of [["MTD", mSheets], ["day-on-day", dSheets]]) {
       const cf = checkFormulas(sheets);
