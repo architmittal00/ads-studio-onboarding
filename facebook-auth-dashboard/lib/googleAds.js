@@ -84,7 +84,7 @@ const flat = (r) => {
     date: r.segments?.date || "", id: String(r.campaign?.id || ""), name: r.campaign?.name || "", status: r.campaign?.status || "", channel: ch || "",
     type: TYPE_LABEL[ch] || String(ch || "Other"), adUnit: AD_UNIT[ch] || TYPE_LABEL[ch] || String(ch || "Other"),
     cost: Number(r.metrics?.costMicros || 0) / 1e6, impressions: Number(r.metrics?.impressions || 0), clicks: Number(r.metrics?.clicks || 0),
-    conversions: Number(r.metrics?.conversions || 0), value: Number(r.metrics?.conversionsValue || 0), videoViews: Number(r.metrics?.videoViews || 0),
+    conversions: Number(r.metrics?.conversions || 0), value: Number(r.metrics?.conversionsValue || 0), videoViews: Number(r.metrics?.videoTrueviewViews || r.metrics?.videoViews || 0),
   };
 };
 
@@ -109,7 +109,7 @@ export async function accountSummary(token, { customerId, loginId, since, until 
   const base = "campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions, metrics.conversions_value";
   const q = (extra) => `SELECT ${base}${extra} FROM campaign WHERE segments.date BETWEEN '${since}' AND '${until}'`;
   // video views are a nice-to-have for the Video block: when this API version does not know the field the report is made without them
-  const rows = await gaql(token, id, loginId, q(", metrics.video_views")).catch((e) => { if (/unrecognized field|video_views/i.test(e.message)) return gaql(token, id, loginId, q("")); throw e; });
+  const rows = await gaql(token, id, loginId, q(", metrics.video_trueview_views")).catch((e) => { if (/unrecognized field|video_trueview/i.test(e.message)) return gaql(token, id, loginId, q("")); throw e; });
   const meta = await gaql(token, id, loginId, "SELECT customer.descriptive_name, customer.currency_code, customer.time_zone FROM customer LIMIT 1").catch(() => []);
   const c = meta[0]?.customer || {};
   return { accountId: id, accountName: c.descriptiveName || `Account ${id}`, currency: c.currencyCode || "", timeZone: c.timeZone || "", since, until, ...summarise(rows) };
