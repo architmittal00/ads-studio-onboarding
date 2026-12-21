@@ -951,13 +951,13 @@ function GoogleAdsTab() {
   const [since, setSince] = useState(iso(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1))));
   const [until, setUntil] = useState(iso(new Date(Date.now() - 86400000)));
   const [accounts, setAccounts] = useState(null), [note, setNote] = useState("");
-  const [pick, setPick] = useState(""), [find, setFind] = useState("");
+  const [pick, setPick] = useState("");
   const [data, setData] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [sheet, setSheet] = useState("");
   useEffect(() => {
     if (!allowed) return;
     api("/api/google-ads/accounts").then((r) => { setAccounts(r.accounts); if (!r.accounts.length) setNote(r.roots?.length ? `This Google login can open ${r.roots.length} Google Ads account${r.roots.length === 1 ? "" : "s"} (${r.roots.join(", ")}) but none has advertiser accounts to show. ${(r.notes || []).join(" | ")}` : "No Google Ads accounts were found for this Google login. Check that you signed in with the Google account that has access in Google Ads."); }).catch((e) => { setAccounts([]); setNote(e.message); });
   }, [allowed]);
-  const shown = (accounts || []).filter((a) => !find || `${a.name} ${a.id}`.toLowerCase().includes(find.toLowerCase()));
+  const options = (accounts || []).map((a) => ({ id: a.id, name: `${a.name} · ${a.id}` }));
   const chosen = (accounts || []).find((a) => a.id === pick);
   async function load() {
     setBusy(true); setError(""); setData(null); setSheet("");
@@ -984,14 +984,8 @@ function GoogleAdsTab() {
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Find an account
-            <input className={styles.select} value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name or id" style={{ width: 200 }} />
-          </label>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Google Ads account
-            <select className={styles.select} value={pick} onChange={(e) => { setPick(e.target.value); setData(null); }} style={{ minWidth: 280 }}>
-              <option value="">{accounts ? `Choose (${shown.length})` : "Loading…"}</option>
-              {shown.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.id}</option>)}
-            </select>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Google Ads account{accounts ? ` (${accounts.length})` : ""}
+            <AccountSelect accounts={options} value={pick} onChange={(id) => { setPick(id); setData(null); }} placeholder="Type a name or id…" loading={!accounts} style={{ minWidth: 320 }} />
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>From<input type="date" className={styles.select} value={since} max={until} onChange={(e) => setSince(e.target.value)} /></label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>To<input type="date" className={styles.select} value={until} min={since} onChange={(e) => setUntil(e.target.value)} /></label>
