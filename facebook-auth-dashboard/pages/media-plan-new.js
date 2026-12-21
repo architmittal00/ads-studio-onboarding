@@ -955,7 +955,7 @@ function GoogleAdsTab() {
   const [data, setData] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [sheet, setSheet] = useState("");
   useEffect(() => {
     if (!allowed) return;
-    api("/api/google-ads/accounts").then((r) => { setAccounts(r.accounts); if (!r.accounts.length) setNote(r.notes?.[0] || "No Google Ads accounts were found for this Google login."); }).catch((e) => { setAccounts([]); setNote(e.message); });
+    api("/api/google-ads/accounts").then((r) => { setAccounts(r.accounts); if (!r.accounts.length) setNote(r.roots?.length ? `This Google login can open ${r.roots.length} Google Ads account${r.roots.length === 1 ? "" : "s"} (${r.roots.join(", ")}) but none has advertiser accounts to show. ${(r.notes || []).join(" | ")}` : "No Google Ads accounts were found for this Google login. Check that you signed in with the Google account that has access in Google Ads."); }).catch((e) => { setAccounts([]); setNote(e.message); });
   }, [allowed]);
   const shown = (accounts || []).filter((a) => !find || `${a.name} ${a.id}`.toLowerCase().includes(find.toLowerCase()));
   const chosen = (accounts || []).find((a) => a.id === pick);
