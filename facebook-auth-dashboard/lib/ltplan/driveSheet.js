@@ -72,7 +72,7 @@ export function driveUploadBody(metadata, bytes, boundary) {
  * Replaces the content of a Google Sheet this app made earlier (same file, same link) with fresh Excel bytes; Google converts them again. -> { id, url }.
  * Throws Error("missing") when the file is gone or is not one this person can change (it was made by someone else, or deleted), Error("cancelled") on a closed pop-up.
  */
-export async function updateSheetInMyDrive({ id, bytes, share = DEFAULT_SHEET_SHARE }) {
+export async function updateSheetInMyDrive({ id, bytes, name, share = DEFAULT_SHEET_SHARE }) {
   await loadGoogleSignIn();
   const token = await accessToken();
   const res = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(id)}?uploadType=media&fields=id,webViewLink,trashed`, {
@@ -81,6 +81,7 @@ export async function updateSheetInMyDrive({ id, bytes, share = DEFAULT_SHEET_SH
   const file = await res.json().catch(() => ({}));
   if (res.status === 404 || res.status === 403 || file.trashed) throw new Error("missing");
   if (!res.ok || !file.id) throw new Error(`Google Drive did not update the sheet (${String(file.error?.message || res.status).slice(0, 140)}).`);
+  if (name) await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}`, { method: "PATCH", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ name }) }).catch(() => {});   // the name carries the update date
   return { id: file.id, url: file.webViewLink || `https://docs.google.com/spreadsheets/d/${file.id}/edit`, ...(await shareWith(file.id, token, share)) };
 }
 

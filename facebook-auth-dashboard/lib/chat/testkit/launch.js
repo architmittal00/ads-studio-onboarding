@@ -18,7 +18,7 @@ import { interpretWorkbook, reinterpretLine } from "../../ltplan/interpret";
 import { parseValue, funnelTag, lineKind } from "../../ltplan/metrics";
 import { buildMetaLtReport, buildMtdReport, reportRange, deliveredMetrics } from "../../ltplan/report";
 import { bucketRows, bucketOf } from "../../ltplan/delivered";
-import { reportSheets, reportFileName } from "../../ltplan/reportWorkbook";
+import { reportSheets, reportFileName, sheetTitle } from "../../ltplan/reportWorkbook";
 import { reportEmail, EMAIL_RE, sendMail, mailConfigured } from "../../ltplan/mail";
 import { planBudget, overviewRows } from "../../ltplan/overview";
 import { driveUploadBody, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "../../ltplan/driveSheet";
@@ -933,6 +933,7 @@ export async function runLaunchTests() {
     const mtdDod = buildMtdReport({ plan: { month: "2026-12", lines: mtdLines }, delivered: mtdDelivered, range: mtdRange, accountName: "Shesha", month: "2026-12", dod: true });
     ok("the MTD report keeps the conversion plan apart from TOF / MOF: conversion total, a TOF and a MOF group, TOF / MOF planned spend", mtd.type === "meta_mtd" && mtd.hasPlan && mtd.lines.length === 1 && mtd.total.planned.cost === 18000000 && mtd.reach.groups.map((g) => g.label).join() === "TOF,MOF" && mtd.reach.groups[1].planned.cost === 400000 && mtd.summary.tofMofPlanned === 500000 && Math.abs(mtd.summary.tofMofDelivered - (30780.02 + 200)) < 0.01 && mtd.daily === null && mtdDod.daily.length === 13, JSON.stringify(mtd.summary));
     const mSheets = reportSheets(mtd), dSheets = reportSheets(mtdDod);
+    ok("Google Sheet title is <Account> Media Plan & Report - <Month> <Year> - <date>", sheetTitle(mtd, new Date("2026-12-21T10:00:00Z")) === `${mtd.accountName} Media Plan & Report - ${new Date(mtd.month + "-01T00:00:00Z").toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })} - 21 Dec 2026`);
     ok("the MTD workbook has Summary, Media Plan and Meta_Report; the day-on-day type adds Meta Funnel", mSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report" && dSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report,Meta Funnel" && reportFileName(mtd).startsWith("Meta MTD report - Shesha"));
     for (const [label, sheets] of [["MTD", mSheets], ["day-on-day", dSheets]]) {
       const cf = checkFormulas(sheets);

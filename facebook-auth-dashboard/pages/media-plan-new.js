@@ -13,7 +13,7 @@ import { readSheets } from "@/lib/ltplan/xlsxReader";
 import { interpretWorkbook, reinterpretLine } from "@/lib/ltplan/interpret";
 import { METRICS, REACH_METRICS, formatValue, metricsFor, lineKind, OBJECTIVE_LABEL } from "@/lib/ltplan/metrics";
 import { REPORT_TYPES } from "@/lib/ltplan/report";
-import { reportWorkbookBytes, reportFileName } from "@/lib/ltplan/reportWorkbook";
+import { reportWorkbookBytes, reportFileName, sheetTitle } from "@/lib/ltplan/reportWorkbook";
 import { downloadXlsx, downloadZip } from "@/lib/xlsxWriter";
 import { createSheetInMyDrive, updateSheetInMyDrive, loadGoogleSignIn, driveSignIn, hasDriveToken, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "@/lib/ltplan/driveSheet";
 import styles from "@/styles/Home.module.css";
@@ -444,7 +444,7 @@ function ShareCard({ report, accountId, month, type, accountName, onClose }) {
     if (!sheetDriveConfigured()) { download(); window.open("https://sheets.new", "_blank", "noopener"); setSheetHint(true); track("lt_report_opened_in_sheets", { type, real: false }); setBusy(false); return; }
     const w = blankTab();
     try {
-      const out = await createSheetInMyDrive({ name: reportFileName(report).replace(/\.xlsx$/, ""), bytes: reportWorkbookBytes(report) });
+      const out = await createSheetInMyDrive({ name: sheetTitle(report), bytes: reportWorkbookBytes(report) });
       gotSheet(out, w); await remember(out, true); setDone("Created");
       track("lt_report_opened_in_sheets", { type, real: true });
     } catch (e) {
@@ -460,7 +460,7 @@ function ShareCard({ report, accountId, month, type, accountName, onClose }) {
     setBusy(true); setError(""); setStale(""); setShareNote(""); setDone(""); setWorking("Updating the sheet with the latest numbers…");
     const w = blankTab();
     try {
-      const out = await updateSheetInMyDrive({ id: saved.sheetId, bytes: reportWorkbookBytes(report) });
+      const out = await updateSheetInMyDrive({ id: saved.sheetId, name: sheetTitle(report), bytes: reportWorkbookBytes(report) });
       setAskUpdate(false); gotSheet(out, w); await remember(out, false); setDone("Updated"); track("lt_report_sheet_updated", { type });
     } catch (e) {
       closeTab(w); setAskUpdate(false);
@@ -644,11 +644,11 @@ function OverviewTab({ onGo, refreshKey }) {
         patch(i, { step: updateOld && t.old ? "Updating the existing Google Sheet…" : "Making the Google Sheet and sharing it…" });
         let out = null, fresh = true;
         if (updateOld && t.old) {
-          try { out = await updateSheetInMyDrive({ id: t.old.sheetId, bytes }); fresh = false; }
+          try { out = await updateSheetInMyDrive({ id: t.old.sheetId, name: sheetTitle(rep), bytes }); fresh = false; }
           catch (e) { if (e.message !== "missing") throw e; }   // made by someone else, or deleted: a new one is made below
         }
         if (!out) patch(i, { step: "Making the Google Sheet and sharing it…" });
-        if (!out) out = await createSheetInMyDrive({ name: reportFileName(rep).replace(/\.xlsx$/, ""), bytes });
+        if (!out) out = await createSheetInMyDrive({ name: sheetTitle(rep), bytes });
         patch(i, { step: "Saving the link…" });
         await api("/api/lt-plan/sheet", { method: "POST", body: { accountId: t.accountId, month, type, sheetId: out.id, url: out.url, fresh } }).catch(() => {});
         patch(i, { state: "done", url: out.url, how: !fresh ? "Sheet updated" : t.old ? "Sheet made new" : "Sheet created", noPlan: rep.hasPlan === false }); made++;
