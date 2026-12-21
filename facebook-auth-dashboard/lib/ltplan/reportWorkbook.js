@@ -2,6 +2,7 @@ import { METRICS } from "./metrics";
 import { buildWorkbook } from "../xlsxWriter";
 import { mtdSheets } from "./mtdWorkbook";
 import { combinedSheets, combinedFileName } from "./combinedWorkbook";
+import { googleAdsSheets } from "../googleAdsWorkbook";
 
 // The Excel file of a Meta reporting for LT report: the three sheets of the Studio Bagru workbook (Summary, Media Plan, Meta Report), built with live
 // formulas the way that workbook is: the plan's calculated columns work out from the eight typed-in ones, the Meta Report's planned side points at the
@@ -107,7 +108,13 @@ function deliveredOnlySheets(report) {
 }
 
 export function reportSheets(report) {
-  if (report.combined) return combinedSheets({ meta: report, google: report.google || null });
+  if (report.combined) {
+    // the MTD reports share one Summary with Google; the basic LT report keeps its own sheets and gets the Google sheets after them
+    if (report.type === "meta_mtd" || report.type === "meta_mtd_dod") return combinedSheets({ meta: report, google: report.google || null });
+    const lt = reportSheets({ ...report, combined: false });
+    if (!report.google) return lt;
+    return [...lt, ...googleAdsSheets(report.google).map((x) => ({ ...x, name: x.name === "Summary" ? "Google Summary" : x.name === "Media Plan" ? "Google Media Plan" : x.name }))];
+  }
   if (report.type === "meta_mtd" || report.type === "meta_mtd_dod") return mtdSheets(report);
   if (report.hasPlan === false) return deliveredOnlySheets(report);
   const { range } = report;

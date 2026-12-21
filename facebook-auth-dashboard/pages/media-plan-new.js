@@ -595,11 +595,10 @@ const whenText = (t) => new Date(t).toLocaleString("en-IN", { day: "numeric", mo
 
 
 // The report type a person picks is Meta basic or MTD; "Include Google Ads" (on by default) turns an MTD type into its Meta + Google version for paired accounts.
-const COMBINED_OF = { meta_mtd: "combined_mtd", meta_mtd_dod: "combined_mtd_dod" };
+const COMBINED_OF = { meta_lt: "combined_lt", meta_mtd: "combined_mtd", meta_mtd_dod: "combined_mtd_dod" };
 const PICKABLE_TYPES = REPORT_TYPES.filter((t) => !t.combined);
 const DEFAULT_TYPE = "meta_mtd";
 function GoogleToggle({ typeSel, on, setOn, disabled }) {
-  if (!COMBINED_OF[typeSel]) return <span className={styles.muted} style={{ fontSize: 12, alignSelf: "flex-end", paddingBottom: 8 }}>Pick an MTD report to add Google Ads.</span>;
   return <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13, paddingBottom: 8 }}><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} disabled={disabled} />Include Google Ads (paired accounts)</label>;
 }
 
@@ -618,7 +617,7 @@ function OverviewTab({ onGo, refreshKey }) {
   const [reload, setReload] = useState(0);
   const [pairs, setPairs] = useState({});   // meta account id -> its Google Ads pair (Account pairs tab)
   const isCombined = !!REPORT_TYPES.find((t) => t.id === type)?.combined;
-  useEffect(() => { if (isCombined) api("/api/lt-plan/pairs").then((r) => setPairs(Object.fromEntries((r.pairs || []).filter((p) => p.canUse !== false).map((p) => [p.metaAccountId, p])))).catch(() => {}); }, [isCombined, refreshKey]);
+  useEffect(() => { api("/api/lt-plan/pairs").then((r) => setPairs(Object.fromEntries((r.pairs || []).filter((p) => p.canUse !== false).map((p) => [p.metaAccountId, p])))).catch(() => {}); }, [refreshKey]);
 
   useEffect(() => {
     setData((d) => ({ ...d, loading: true, error: "" })); setSel(new Set());
@@ -773,7 +772,7 @@ function OverviewTab({ onGo, refreshKey }) {
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead><tr style={{ textAlign: "left" }}>
                 <th style={{ ...cell, width: 28 }}><input type="checkbox" aria-label="Select all shown" checked={allTicked} onChange={toggleAll} disabled={busy} /></th>
-                <th style={cell}>Ad account</th><th style={cell}>Media plan</th>{isCombined && <th style={cell}>Google Ads</th>}<th style={cell}>Google Sheet</th><th style={{ ...cell, textAlign: "right" }}>Open</th>
+                <th style={cell}>Ad account</th><th style={cell}>Media plan</th>{isCombined && <th style={cell}>Google Ads</th>}{isCombined && <th style={cell}>Google plan</th>}<th style={cell}>Google Sheet</th><th style={{ ...cell, textAlign: "right" }}>Open</th>
               </tr></thead>
               <tbody>
                 {shown.map((r) => (
@@ -784,6 +783,9 @@ function OverviewTab({ onGo, refreshKey }) {
                       ? <><div><span style={{ color: "#16a34a", fontWeight: 700 }}>● Added</span> · budget {rupees(r.plan.budget)}</div><div className={styles.muted} style={{ fontSize: 11 }}>by {r.plan.uploadedBy} · {whenText(r.plan.uploadedAt)}{r.plan.lines > 1 ? ` · ${r.plan.lines} lines` : ""}</div></>
                       : <><div style={{ color: "#b45309", fontWeight: 700 }}>○ No plan yet</div><div className={styles.muted} style={{ fontSize: 11 }}>a report will show delivered numbers only</div></>}</td>
                     {isCombined && <td style={cell}>{pairs[r.accountId] ? <><div style={{ fontWeight: 600 }}>{pairs[r.accountId].googleName || pairs[r.accountId].googleCustomerId}</div><div className={styles.muted} style={{ fontSize: 11 }}>{pairs[r.accountId].googleCustomerId}</div></> : <><div className={styles.muted}>Meta only</div><button type="button" className={styles.btnSecondary} style={{ padding: "2px 10px", fontSize: 11, marginTop: 2 }} disabled={busy} onClick={() => onGo(r.accountId, "pairs", month)}>Pair a Google account</button></>}</td>}
+                    {isCombined && <td style={cell}>{!pairs[r.accountId] ? <span className={styles.muted}>—</span> : r.googlePlan
+                      ? <><div><span style={{ color: "#16a34a", fontWeight: 700 }}>● Added</span> · budget {rupees(r.googlePlan.budget)}</div><div className={styles.muted} style={{ fontSize: 11 }}>by {r.googlePlan.uploadedBy} · {whenText(r.googlePlan.uploadedAt)} · {r.googlePlan.lines} line{r.googlePlan.lines === 1 ? "" : "s"}</div><button type="button" className={styles.btnSecondary} style={{ padding: "2px 10px", fontSize: 11, marginTop: 2 }} disabled={busy} onClick={() => onGo(r.accountId, "upload", month, "google")}>Edit Google plan</button></>
+                      : <><div style={{ color: "#b45309", fontWeight: 700 }}>○ No Google plan</div><button type="button" className={styles.btnSecondary} style={{ padding: "2px 10px", fontSize: 11, marginTop: 2 }} disabled={busy} onClick={() => onGo(r.accountId, "upload", month, "google")}>Add Google plan</button></>}</td>}
                     <td style={cell}>{r.sheet
                       ? <><a href={r.sheet.url} target="_blank" rel="noopener noreferrer">Open sheet ↗</a><div className={styles.muted} style={{ fontSize: 11 }}>updated {whenText(r.sheet.updatedAt)} by {r.sheet.updatedBy}</div></>
                       : <span className={styles.muted}>Not made yet</span>}</td>
@@ -811,7 +813,8 @@ function OverviewTab({ onGo, refreshKey }) {
                 </div>
                 {updateOld && picked.some((r) => !r.sheet) && <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>{picked.filter((r) => !r.sheet).length} of {picked.length} {picked.filter((r) => !r.sheet).length === 1 ? "has" : "have"} no sheet yet, so {picked.filter((r) => !r.sheet).length === 1 ? "a new one is" : "new ones are"} created.</div>}
                 {openMsg && <div style={{ color: "#b45309", fontSize: 12, marginTop: 2 }}>{openMsg}</div>}
-                {isCombined && <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>{picked.filter((r) => pairs[r.accountId]).length} of {picked.length} have a Google Ads account; the others get the Meta report only.</div>}
+                {isCombined && picked.some((r) => !pairs[r.accountId]) && <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>{picked.filter((r) => !pairs[r.accountId]).length} of {picked.length} {picked.filter((r) => !pairs[r.accountId]).length === 1 ? "has" : "have"} no Google Ads account yet, so {picked.filter((r) => !pairs[r.accountId]).length === 1 ? "gets" : "get"} the Meta report only. Also on Google? <button type="button" className={styles.btnSecondary} style={{ padding: "1px 8px", fontSize: 11 }} onClick={() => onGo(picked.find((r) => !pairs[r.accountId]).accountId, "pairs", month)}>Pair a Google account</button></div>}
+                {!isCombined && COMBINED_OF[typeSel] && picked.some((r) => pairs[r.accountId]) && <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>{picked.filter((r) => pairs[r.accountId]).length} of {picked.length} also {picked.filter((r) => pairs[r.accountId]).length === 1 ? "runs" : "run"} on Google. Add the Google Ads report too? <button type="button" className={styles.btnSecondary} style={{ padding: "1px 8px", fontSize: 11 }} onClick={() => setWithGoogle(true)}>Yes, include Google</button></div>}
                 {picked.some((r) => !r.hasPlan) && <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>{picked.filter((r) => !r.hasPlan).length} without a plan will get delivered numbers only.</div>}
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -834,8 +837,7 @@ function ReportTab({ account, accountId, refreshKey, presetMonth, onPairs }) {
   const [months, setMonths] = useState({ loading: false, list: [], error: "" });
   const [month, setMonth] = useState("");
   const [typeSel, setType] = useState(DEFAULT_TYPE);
-  const [withGoogle, setWithGoogle] = useState(true);
-  const type = (withGoogle && COMBINED_OF[typeSel]) || typeSel;
+  const type = typeSel;   // this section makes Meta reports only: Google comes with the Overview's combined reports
   const [rep, setRep] = useState({ loading: false, data: null, error: "" });
   const [shareOpen, setShareOpen] = useState(false);
 
@@ -860,7 +862,7 @@ function ReportTab({ account, accountId, refreshKey, presetMonth, onPairs }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <strong>Make a report</strong>
+        <strong>Make a Meta report</strong>
         {!accountId && <span className={styles.muted} style={{ fontSize: 13 }}>Select an ad account at the top.</span>}
         {months.loading && <Loader inline label="Looking for saved plans…" />}
         {months.error && <div className={styles.error}>{months.error}</div>}
@@ -869,7 +871,6 @@ function ReportTab({ account, accountId, refreshKey, presetMonth, onPairs }) {
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Type of report
               <select className={styles.select} value={typeSel} onChange={(e) => setType(e.target.value)}>{PICKABLE_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
             </label>
-            <GoogleToggle typeSel={typeSel} on={withGoogle} setOn={setWithGoogle} />
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Month
               <select className={styles.select} value={month} onChange={(e) => { setMonth(e.target.value); setRep({ loading: false, data: null, error: "" }); }}>{months.list.map((m) => <option key={m.month} value={m.month}>{monthLabel(m.month)}{m.saved ? "" : " (no plan)"}</option>)}</select>
             </label>
@@ -877,11 +878,6 @@ function ReportTab({ account, accountId, refreshKey, presetMonth, onPairs }) {
           </div>
         )}
         {months.list.length > 0 && <span className={styles.muted} style={{ fontSize: 12 }}>{REPORT_TYPES.find((t) => t.id === type)?.description}</span>}
-        {months.list.length > 0 && accountId && REPORT_TYPES.find((t) => t.id === type)?.combined && pairs && (
-          <div style={{ fontSize: 13 }}>{pairs[accountId]
-            ? <>Google Ads account: <strong>{pairs[accountId].googleName || pairs[accountId].googleCustomerId}</strong> <span className={styles.muted}>(paired; change it in Account pairs)</span></>
-            : <>No Google Ads account is paired with this Meta account, so the report will be Meta only. <button type="button" className={styles.btnSecondary} style={{ padding: "2px 10px", fontSize: 12 }} onClick={onPairs}>Pair a Google account</button></>}</div>
-        )}
         {months.list.length > 0 && month && !months.list.find((x) => x.month === month)?.saved && <span className={styles.muted} style={{ fontSize: 12 }}>There is no media plan for {monthLabel(month)}, so the report will show delivered numbers only. That is fine for a first month or when you just want to share the raw numbers.</span>}
         {rep.error && <div className={styles.error}>{rep.error}</div>}
       </section>
@@ -1027,11 +1023,6 @@ function GoogleAdsTab() {
   );
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div role="tablist" style={{ display: "flex", gap: 8 }}>
-        {[["report", "Report & export"], ["plan", "Media plan"]].map(([k, label]) => (
-          <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)} className={view === k ? `${styles.tab} ${styles.tabActive}` : styles.tab} style={{ margin: 0, padding: "6px 14px", fontWeight: 700, fontSize: 13 }}>{label}</button>
-        ))}
-      </div>
       <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Google Ads account{accounts ? ` (${accounts.length})` : ""}
@@ -1046,7 +1037,6 @@ function GoogleAdsTab() {
         {note && <div className={styles.muted} style={{ fontSize: 12 }}>{note}</div>}
         {error && <div className={styles.error}>{error}</div>}
       </section>
-      {view === "plan" && <GoogleMediaPlan account={chosen} api={api} />}
       {view === "report" && data && (
         <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
@@ -1073,12 +1063,49 @@ function GoogleAdsTab() {
   );
 }
 
+// Create a plan > Google Ads: the Google account is the one paired with the Meta account selected at the top (when there is one) or any account of the list.
+function GooglePlanTab({ metaAccountId }) {
+  const { data: session } = useSession();
+  const allowed = !!session?.googleAds;
+  const [accounts, setAccounts] = useState(null), [pairOf, setPairOf] = useState({}), [pick, setPick] = useState(""), [note, setNote] = useState("");
+  useEffect(() => {
+    if (!allowed) return;
+    api("/api/google-ads/accounts").then((r) => setAccounts(r.accounts)).catch((e) => { setAccounts([]); setNote(e.message); });
+    api("/api/lt-plan/pairs").then((r) => setPairOf(Object.fromEntries((r.pairs || []).filter((p) => p.canUse !== false).map((p) => [p.metaAccountId, p.googleCustomerId])))).catch(() => {});
+  }, [allowed]);
+  useEffect(() => { const want = pairOf[metaAccountId]; if (want) setPick(want); }, [metaAccountId, pairOf]);
+  const options = (accounts || []).map((a) => ({ id: a.id, name: `${a.name} · ${a.id}` }));
+  const chosen = (accounts || []).find((a) => a.id === pick);
+  if (!session) return <Loader />;
+  if (!allowed) return (
+    <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <strong>Allow Google Ads access</strong>
+      <div className={styles.muted} style={{ fontSize: 13 }}>Sign in with Google once more and tick the Google Ads permission. Your Facebook connection stays as it is.</div>
+      <div><button type="button" className={styles.btnPrimary} onClick={() => signIn("google", { callbackUrl: "/media-plan-new" })}>Sign in with Google</button></div>
+    </section>
+  );
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Google Ads account{accounts ? ` (${accounts.length})` : ""}
+          <AccountSelect accounts={options} value={pick} onChange={setPick} placeholder="Type a name or id…" loading={!accounts} style={{ minWidth: 320 }} />
+        </label>
+        {note && <div className={styles.muted} style={{ fontSize: 12 }}>{note}</div>}
+        {metaAccountId && pairOf[metaAccountId] && pick === pairOf[metaAccountId] && <div className={styles.muted} style={{ fontSize: 12 }}>This is the Google account paired with the Meta account selected at the top.</div>}
+      </section>
+      <GoogleMediaPlan account={chosen} api={api} />
+    </div>
+  );
+}
+
 export default function MediaPlanNewPage() {
   const { adAccounts, accountsLoading, selectedAccountId, setSelectedAccountId } = useAccounts();
   const [tab, setTab] = useState("overview");
   const [refresh, setRefresh] = useState(0);
   const [presetMonth, setPresetMonth] = useState("");
-  const goTo = (accountId, to, month) => { setSelectedAccountId(accountId); setPresetMonth(month); setTab(to); window.scrollTo?.({ top: 0 }); };
+  const [planFor, setPlanFor] = useState("meta");   // Create a plan: "meta" | "google"
+  const goTo = (accountId, to, month, platform) => { setSelectedAccountId(accountId); setPresetMonth(month); if (platform) setPlanFor(platform); setTab(to); window.scrollTo?.({ top: 0 }); };
+  const showMetaAccount = (tab === "upload" && planFor === "meta") || tab === "reports";
   const account = adAccounts.find((a) => a.id === selectedAccountId);
   return (
     <Layout>
@@ -1088,20 +1115,28 @@ export default function MediaPlanNewPage() {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 16, flexWrap: "wrap" }}>
             <div>
               <h1 className={styles.h1} style={{ margin: 0 }}>Media Plan</h1>
-              <p className={styles.sub} style={{ marginTop: 6 }}>Create the Meta media plan for a month (type eight numbers, or upload a file), then report planned vs delivered whenever you need.</p>
+              <p className={styles.sub} style={{ marginTop: 6 }}>Media plans and reports for Meta Ads and Google Ads. Accounts that run on both can be paired, so one workbook covers the brand.</p>
             </div>
-            <div className={styles.headerPillRow} style={{ alignItems: "flex-end" }}>
-              <LabeledPill label="Ad Account">
-                <AccountSelect accounts={adAccounts} value={selectedAccountId} onChange={setSelectedAccountId} placeholder="Select an ad account…" inputClassName={styles.headerPillSelect} inputStyle={{ width: 190 }} loading={accountsLoading} />
+            {showMetaAccount && <div className={styles.headerPillRow} style={{ alignItems: "flex-end" }}>
+              <LabeledPill label="Meta ad account">
+                <AccountSelect accounts={adAccounts} value={selectedAccountId} onChange={setSelectedAccountId} placeholder="Select an ad account…" inputClassName={styles.headerPillSelect} inputStyle={{ width: 150, fontSize: 13 }} loading={accountsLoading} />
               </LabeledPill>
-            </div>
+            </div>}
           </div>
           <div role="tablist" style={{ display: "flex", gap: 8 }}>
-            {[["overview", "Overview"], ["upload", "Create a plan"], ["reports", "Reports"], ["google", "Google Ads"], ["pairs", "Account pairs"]].map(([k, label]) => (
+            {[["overview", "Overview"], ["upload", "Create a plan"], ["reports", "Meta Ads"], ["google", "Google Ads"], ["pairs", "Account pairs"]].map(([k, label]) => (
               <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={tab === k ? `${styles.tab} ${styles.tabActive}` : styles.tab} style={{ margin: 0, padding: "8px 16px", fontWeight: 700 }}>{label}</button>
             ))}
           </div>
-          <div hidden={tab !== "upload"}><UploadTab account={account} accountId={selectedAccountId} onSaved={() => setRefresh((n) => n + 1)} presetMonth={presetMonth} /></div>
+          {tab === "upload" && (
+            <div role="tablist" style={{ display: "flex", gap: 8 }}>
+              {[["meta", "Meta Ads plan"], ["google", "Google Ads plan"]].map(([k, label]) => (
+                <button key={k} type="button" role="tab" aria-selected={planFor === k} onClick={() => setPlanFor(k)} className={planFor === k ? `${styles.tab} ${styles.tabActive}` : styles.tab} style={{ margin: 0, padding: "6px 14px", fontWeight: 700, fontSize: 13 }}>{label}</button>
+              ))}
+            </div>
+          )}
+          <div hidden={tab !== "upload" || planFor !== "meta"}><UploadTab account={account} accountId={selectedAccountId} onSaved={() => setRefresh((n) => n + 1)} presetMonth={presetMonth} /></div>
+          {tab === "upload" && planFor === "google" && <GooglePlanTab metaAccountId={selectedAccountId} />}
           {tab === "overview" && <OverviewTab onGo={goTo} refreshKey={refresh} />}
           {tab === "google" && <GoogleAdsTab />}
           {tab === "pairs" && <AccountPairs adAccounts={adAccounts} api={api} accountsLoading={accountsLoading} />}
