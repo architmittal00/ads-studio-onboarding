@@ -2117,3 +2117,9 @@ Upload: empty template rows are skipped (2026-12-18). Krafted Millets' file has 
 - Bulk bar on the Overview tab: two radios, "Update the existing sheet" (accounts without one get a new sheet) or "Create a new sheet"; the main button reads Update/Create N Google Sheets.
 
 - Overview bulk UI: selection bar (Update existing sheet / Create new sheet radios, Update|Create N sheets, Download Excel, Open existing sheets) stays available whenever accounts are ticked; the progress/results panel is now a separate card at the top of the tab, so a finished run no longer hides the bar.
+
+## Google Ads (first slice, 2026-12-21)
+- Only place it shows: Media Plan (new) > **Google Ads** tab (no other page). Pick an account + dates -> summary (totals, by campaign type, every campaign) -> Download Excel or Create Google Sheet (one "Summary" sheet, CTR/CPC/CPM/cost-per-conv/ROAS are live formulas): `lib/googleAds.js`, `lib/googleAdsWorkbook.js`, `pages/api/google-ads/{accounts,summary}.js`. Chat: `google_ads_accounts`, `google_ads_summary` read actions.
+- Access comes from the main Google sign-in: when `GOOGLE_ADS_DEVELOPER_TOKEN` is set, sign-in also requests the `adwords` scope (offline + consent) and keeps the refresh token in the encrypted session cookie (`gAccess/gRefresh/gExpires`, never sent to the browser; `session.googleAds` is the flag). Everyone signs in with Google once more to get it; the tab shows a "Sign in with Google" button until then. Unset token = nothing changes.
+- Env: `GOOGLE_ADS_DEVELOPER_TOKEN`, optional `GOOGLE_ADS_LOGIN_CUSTOMER_ID` (MCC), `GOOGLE_ADS_API_VERSION` (default v26, sunset Nov 2027). The OAuth consent screen must include the Google Ads scope (sensitive scope: Google verification applies outside the org). The Google Ads API must be enabled in the Cloud project.
+- Not verified against the real API yet (needs the token in Vercel and a re-sign-in). Next weeks: more Google Ads features.

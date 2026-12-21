@@ -4,6 +4,7 @@ import GoogleProvider from "next-auth/providers/google";
 import { getToken } from "next-auth/jwt";
 import { googleAuthActive, googleAuthEverywhere, googleDenialReason } from "@/lib/googleTest";
 import { recordIdentityLink } from "@/lib/identityDb";
+import { adsConfigured, ADS_SCOPE } from "@/lib/googleAds";
 
 export const authOptions = {
   providers: [
@@ -62,6 +63,7 @@ export const authOptions = {
         session.googleEmail = token.googleEmail;
         session.fbConnected = !!token.accessToken;
         session.fbUserId = token.fbUserId || null;
+        session.googleAds = !!token.gRefresh;   // the person allowed Google Ads access at sign-in (the tokens themselves never reach the browser)
         if (session.user) {
           session.user.fbEmail = token.fbEmail || null;
           session.user.email = token.googleEmail;
@@ -81,7 +83,12 @@ export function buildAuthOptions(req, existing) {
   if (!googleAuthActive(req)) return authOptions;
   return {
     ...authOptions,
-    providers: [...authOptions.providers, GoogleProvider({ clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET })],
+    providers: [...authOptions.providers, GoogleProvider({
+      clientId: process.env.GOOGLE_CLIENT_ID,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+      // Google Ads access is asked for at sign-in only once the developer token is set up. offline + consent so Google hands back a refresh token.
+      ...(adsConfigured() ? { authorization: { params: { scope: `openid email profile ${ADS_SCOPE}`, access_type: "offline", prompt: "consent" } } } : {}),
+    })],
     callbacks: {
       ...authOptions.callbacks,
       async signIn({ account, profile }) {
@@ -105,6 +112,7 @@ export function buildAuthOptions(req, existing) {
             googleSub: profile.sub,
             googleEmail: String(profile.email).toLowerCase(),
             googleName: profile.name || null,
+            ...(account.refresh_token ? { gAccess: account.access_token, gRefresh: account.refresh_token, gExpires: (account.expires_at || 0) * 1000 } : {}),
             ...(existing?.accessToken
               ? {
                   accessToken: existing.accessToken,
@@ -125,6 +133,7 @@ export function buildAuthOptions(req, existing) {
             googleSub: existing.googleSub,
             googleEmail: existing.googleEmail,
             googleName: existing.googleName,
+            ...(existing.gRefresh ? { gAccess: existing.gAccess, gRefresh: existing.gRefresh, gExpires: existing.gExpires } : {}),
           };
           await recordIdentityLink({ googleSub: next.googleSub, googleEmail: next.googleEmail, googleName: next.googleName, fbUserId: next.fbUserId, fbEmail: next.fbEmail, fbName: token.name || null });
           return next;

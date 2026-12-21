@@ -18,6 +18,8 @@ import { interpretWorkbook, reinterpretLine } from "../../ltplan/interpret";
 import { parseValue, funnelTag, lineKind } from "../../ltplan/metrics";
 import { buildMetaLtReport, buildMtdReport, reportRange, deliveredMetrics } from "../../ltplan/report";
 import { bucketRows, bucketOf } from "../../ltplan/delivered";
+import { summarise } from "../../googleAds";
+import { googleAdsSheets, googleAdsFileName } from "../../googleAdsWorkbook";
 import { reportSheets, reportFileName, sheetTitle } from "../../ltplan/reportWorkbook";
 import { reportEmail, EMAIL_RE, sendMail, mailConfigured } from "../../ltplan/mail";
 import { planBudget, overviewRows } from "../../ltplan/overview";
@@ -934,6 +936,19 @@ export async function runLaunchTests() {
     ok("the MTD report keeps the conversion plan apart from TOF / MOF: conversion total, a TOF and a MOF group, TOF / MOF planned spend", mtd.type === "meta_mtd" && mtd.hasPlan && mtd.lines.length === 1 && mtd.total.planned.cost === 18000000 && mtd.reach.groups.map((g) => g.label).join() === "TOF,MOF" && mtd.reach.groups[1].planned.cost === 400000 && mtd.summary.tofMofPlanned === 500000 && Math.abs(mtd.summary.tofMofDelivered - (30780.02 + 200)) < 0.01 && mtd.daily === null && mtdDod.daily.length === 13, JSON.stringify(mtd.summary));
     const mSheets = reportSheets(mtd), dSheets = reportSheets(mtdDod);
     ok("Google Sheet title is <Account> Media Plan & Report - <Month> <Year> - <date>", sheetTitle(mtd, new Date("2026-12-21T10:00:00Z")) === `${mtd.accountName} Media Plan & Report - ${new Date(mtd.month + "-01T00:00:00Z").toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })} - 21 Dec 2026`);
+    {
+      const gRows = [
+        { campaign: { id: "1", name: "Brand", status: "ENABLED", advertisingChannelType: "SEARCH" }, metrics: { costMicros: "2000000000", impressions: "10000", clicks: "500", conversions: 20, conversionsValue: 10000 } },
+        { campaign: { id: "2", name: "PMax", status: "ENABLED", advertisingChannelType: "PERFORMANCE_MAX" }, metrics: { costMicros: "6000000000", impressions: "40000", clicks: "800", conversions: 40, conversionsValue: 30000 } },
+        { campaign: { id: "3", name: "Idle", status: "PAUSED", advertisingChannelType: "SEARCH" }, metrics: {} },
+      ];
+      const gs = summarise(gRows);
+      ok("Google Ads summary: totals, split by campaign type, idle campaigns left out", gs.totals.cost === 8000 && gs.totals.clicks === 1300 && gs.campaigns.length === 2 && gs.byType.map((x) => x.type).join() === "Performance Max,Search" && gs.campaigns[0].name === "PMax");
+      const gr = { accountName: "Acme", currency: "INR", since: "2026-12-01", until: "2026-12-20", ...gs };
+      const gsheets = googleAdsSheets(gr);
+      const flat = gsheets[0].rows.flat();
+      ok("Google Ads workbook is one Summary sheet with live CTR / CPC / ROAS formulas and a clean file name", gsheets.length === 1 && gsheets[0].name === "Summary" && flat.some((c) => c?.f && /E\d+\/D\d+/.test(c.f)) && flat.some((c) => c?.f && /J\d+\/C\d+/.test(c.f)) && googleAdsFileName(gr) === "Google Ads summary - Acme - 2026-12-01 to 2026-12-20.xlsx");
+    }
     ok("the MTD workbook has Summary, Media Plan and Meta_Report; the day-on-day type adds Meta Funnel", mSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report" && dSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report,Meta Funnel" && reportFileName(mtd).startsWith("Meta MTD report - Shesha"));
     for (const [label, sheets] of [["MTD", mSheets], ["day-on-day", dSheets]]) {
       const cf = checkFormulas(sheets);
