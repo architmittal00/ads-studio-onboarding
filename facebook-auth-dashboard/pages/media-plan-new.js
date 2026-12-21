@@ -739,7 +739,10 @@ function OverviewTab({ onGo, refreshKey }) {
             <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
               <div>
                 <strong>{picked.length} account{picked.length === 1 ? "" : "s"} selected</strong>
-                <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, marginTop: 4 }}><input type="checkbox" checked={updateOld} onChange={(e) => setUpdateOld(e.target.checked)} />Update the sheet that already exists instead of making a new one ({picked.filter((r) => r.sheet).length} of {picked.length} have one)</label>
+                <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 12, marginTop: 4 }}>
+                  <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="radio" name="sheetMode" checked={updateOld} onChange={() => setUpdateOld(true)} />Update the existing sheet ({picked.filter((r) => r.sheet).length} of {picked.length} have one; the rest get a new sheet)</label>
+                  <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="radio" name="sheetMode" checked={!updateOld} onChange={() => setUpdateOld(false)} />Create a new sheet</label>
+                </div>
                 {openMsg && <div style={{ color: "#b45309", fontSize: 12, marginTop: 2 }}>{openMsg}</div>}
                 {picked.some((r) => !r.hasPlan) && <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>{picked.filter((r) => !r.hasPlan).length} without a plan will get delivered numbers only.</div>}
               </div>
@@ -747,7 +750,7 @@ function OverviewTab({ onGo, refreshKey }) {
                 <button type="button" className={styles.btnSecondary} onClick={() => setSel(new Set())}>Clear</button>
                 <button type="button" className={styles.btnSecondary} onClick={() => makeAll("excel")}>Download {picked.length} Excel file{picked.length === 1 ? "" : "s"}</button>
                 {picked.some((r) => r.sheet) && <button type="button" className={styles.btnSecondary} onClick={() => openAll(picked.filter((r) => r.sheet).map((r) => r.sheet.url))}>Open {picked.filter((r) => r.sheet).length} existing sheet{picked.filter((r) => r.sheet).length === 1 ? "" : "s"}</button>}
-                <button type="button" className={styles.btnPrimary} onClick={() => makeAll("sheets")}>Make {picked.length} Google Sheet{picked.length === 1 ? "" : "s"}</button>
+                <button type="button" className={styles.btnPrimary} onClick={() => makeAll("sheets")}>{updateOld && picked.some((r) => r.sheet) ? "Update" : "Create"} {picked.length} Google Sheet{picked.length === 1 ? "" : "s"}</button>
               </div>
             </div>
           )}
