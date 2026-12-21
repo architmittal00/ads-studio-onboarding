@@ -229,3 +229,10 @@ function formulaValue(key, v) {
 
 export const reportWorkbookBytes = (report) => buildWorkbook({ sheets: reportSheets(report) });
 export const reportFileName = (report) => `${report.type === "meta_mtd" || report.type === "meta_mtd_dod" ? "Meta MTD report" : "Meta reporting for LT"} - ${report.accountName} - ${report.month}.xlsx`.replace(/[\\/:*?"<>|]/g, " ");
+
+/** Name of the Google Sheet: "<Account> Media Plan & Report - December 2026 - 21 Dec 2026" (the last part is the day it was made or refreshed). */
+export const sheetTitle = (report, today = new Date()) => {
+  const month = new Date(`${report.month}-01T00:00:00Z`).toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+  const day = today.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return `${report.accountName} Media Plan & Report - ${month} - ${day}`.replace(/[\\/:*?"<>|]/g, " ");
+};
