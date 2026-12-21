@@ -772,7 +772,7 @@ function OverviewTab({ onGo, refreshKey }) {
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead><tr style={{ textAlign: "left" }}>
                 <th style={{ ...cell, width: 28 }}><input type="checkbox" aria-label="Select all shown" checked={allTicked} onChange={toggleAll} disabled={busy} /></th>
-                <th style={cell}>Ad account</th><th style={cell}>Media plan</th>{isCombined && <th style={cell}>Google Ads</th>}{isCombined && <th style={cell}>Google plan</th>}<th style={cell}>Google Sheet</th><th style={{ ...cell, textAlign: "right" }}>Open</th>
+                <th style={cell}>Ad account</th><th style={cell}>Media plan</th>{isCombined && <th style={{ ...cell, minWidth: 190 }}>Google Ads</th>}<th style={cell}>Google Sheet</th><th style={{ ...cell, textAlign: "right" }}>Open</th>
               </tr></thead>
               <tbody>
                 {shown.map((r) => (
@@ -782,10 +782,18 @@ function OverviewTab({ onGo, refreshKey }) {
                     <td style={cell}>{r.hasPlan
                       ? <><div><span style={{ color: "#16a34a", fontWeight: 700 }}>● Added</span> · budget {rupees(r.plan.budget)}</div><div className={styles.muted} style={{ fontSize: 11 }}>by {r.plan.uploadedBy} · {whenText(r.plan.uploadedAt)}{r.plan.lines > 1 ? ` · ${r.plan.lines} lines` : ""}</div></>
                       : <><div style={{ color: "#b45309", fontWeight: 700 }}>○ No plan yet</div><div className={styles.muted} style={{ fontSize: 11 }}>a report will show delivered numbers only</div></>}</td>
-                    {isCombined && <td style={cell}>{pairs[r.accountId] ? <><div style={{ fontWeight: 600 }}>{pairs[r.accountId].googleName || pairs[r.accountId].googleCustomerId}</div><div className={styles.muted} style={{ fontSize: 11 }}>{pairs[r.accountId].googleCustomerId}</div></> : <><div className={styles.muted}>Meta only</div><button type="button" className={styles.btnSecondary} style={{ padding: "2px 10px", fontSize: 11, marginTop: 2 }} disabled={busy} onClick={() => onGo(r.accountId, "pairs", month)}>Pair a Google account</button></>}</td>}
-                    {isCombined && <td style={cell}>{!pairs[r.accountId] ? <span className={styles.muted}>—</span> : r.googlePlan
-                      ? <><div><span style={{ color: "#16a34a", fontWeight: 700 }}>● Added</span> · budget {rupees(r.googlePlan.budget)}</div><div className={styles.muted} style={{ fontSize: 11 }}>by {r.googlePlan.uploadedBy} · {whenText(r.googlePlan.uploadedAt)} · {r.googlePlan.lines} line{r.googlePlan.lines === 1 ? "" : "s"}</div><button type="button" className={styles.btnSecondary} style={{ padding: "2px 10px", fontSize: 11, marginTop: 2 }} disabled={busy} onClick={() => onGo(r.accountId, "upload", month, "google")}>Edit Google plan</button></>
-                      : <><div style={{ color: "#b45309", fontWeight: 700 }}>○ No Google plan</div><button type="button" className={styles.btnSecondary} style={{ padding: "2px 10px", fontSize: 11, marginTop: 2 }} disabled={busy} onClick={() => onGo(r.accountId, "upload", month, "google")}>Add Google plan</button></>}</td>}
+                    {isCombined && <td style={cell}>{pairs[r.accountId]
+                      ? <>
+                          <div style={{ fontWeight: 600 }}>{pairs[r.accountId].googleName || pairs[r.accountId].googleCustomerId}</div>
+                          {r.googlePlan
+                            ? <div style={{ fontSize: 12 }}><span style={{ color: "#16a34a", fontWeight: 700 }}>● Plan added</span> · {rupees(r.googlePlan.budget)}</div>
+                            : <div style={{ fontSize: 12, color: "#b45309", fontWeight: 700 }}>○ No Google plan</div>}
+                          <button type="button" className={styles.btnSecondary} style={{ padding: "3px 12px", fontSize: 12, marginTop: 4, whiteSpace: "nowrap" }} disabled={busy} onClick={() => onGo(r.accountId, "upload", month, "google")}>{r.googlePlan ? "Edit Google plan" : "Add Google plan"}</button>
+                        </>
+                      : <>
+                          <div className={styles.muted} style={{ fontSize: 12 }}>Meta only</div>
+                          <button type="button" className={styles.btnSecondary} style={{ padding: "3px 12px", fontSize: 12, marginTop: 4, whiteSpace: "nowrap" }} disabled={busy} onClick={() => onGo(r.accountId, "pairs", month)}>Pair a Google account</button>
+                        </>}</td>}
                     <td style={cell}>{r.sheet
                       ? <><a href={r.sheet.url} target="_blank" rel="noopener noreferrer">Open sheet ↗</a><div className={styles.muted} style={{ fontSize: 11 }}>updated {whenText(r.sheet.updatedAt)} by {r.sheet.updatedBy}</div></>
                       : <span className={styles.muted}>Not made yet</span>}</td>
