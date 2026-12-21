@@ -148,6 +148,7 @@ The endpoint lists come from a grep of the code and are a guide, not a guarantee
 - **2026-12-16** — `lt_report_opened_in_sheets` now also carries `real` (true = a real Google Sheet was made, false = the download fallback).
 - **2026-12-18** — `lt_plan_saved` now carries `reach_lines` (how many TOF / MOF lines the plan has); `lt_report_made` and `lt_reports_bulk_made` carry the new report types (`meta_mtd`, `meta_mtd_dod`) in `type` / `report`.
 - **2026-12-18** — Added `lt_reports_bulk_opened` (`links`, `opened`: the Overview's open-all-links button; `opened` < `links` means the browser blocked some tabs). `lt_reports_bulk_made` also carries `kind` (`sheets` or `excel`).
+- **2026-12-21** — Google media plan: `google_plan_saved` (`lines`, `replaced`), `google_plan_uploaded` (`lines`), `google_plan_filled_from_last_month`.
 - **2026-12-21** — Added `google_ads_summary_loaded` (someone fetched a Google Ads account summary on Media Plan (new) > Google Ads) and `google_ads_exported` (`to`: `excel` or `sheet`).
 - **2026-12-18** — Added `lt_reports_bulk_made` (`accounts`, `made`): several accounts' reports were made as Google Sheets at once from the Media Plan (new) Overview tab.
 - **2026-12-18** — Added `lt_report_share_opened` (`type`): the Review and share pop-up on a Media Plan (new) report was opened.

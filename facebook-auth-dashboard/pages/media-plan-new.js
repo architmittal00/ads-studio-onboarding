@@ -17,6 +17,7 @@ import { REPORT_TYPES } from "@/lib/ltplan/report";
 import { reportWorkbookBytes, reportFileName, sheetTitle } from "@/lib/ltplan/reportWorkbook";
 import { downloadXlsx, downloadZip } from "@/lib/xlsxWriter";
 import { createSheetInMyDrive, updateSheetInMyDrive, loadGoogleSignIn, driveSignIn, hasDriveToken, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "@/lib/ltplan/driveSheet";
+import GoogleMediaPlan from "@/components/GoogleMediaPlan";
 import { googleAdsWorkbookBytes, googleAdsFileName, googleAdsSheetTitle } from "@/lib/googleAdsWorkbook";
 import styles from "@/styles/Home.module.css";
 
@@ -953,6 +954,7 @@ function GoogleAdsTab() {
   const [accounts, setAccounts] = useState(null), [note, setNote] = useState("");
   const [pick, setPick] = useState("");
   const [data, setData] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [sheet, setSheet] = useState("");
+  const [view, setView] = useState("report");
   useEffect(() => {
     if (!allowed) return;
     api("/api/google-ads/accounts").then((r) => { setAccounts(r.accounts); if (!r.accounts.length) setNote(r.roots?.length ? `This Google login can open ${r.roots.length} Google Ads account${r.roots.length === 1 ? "" : "s"} (${r.roots.join(", ")}) but none has advertiser accounts to show. ${(r.notes || []).join(" | ")}` : "No Google Ads accounts were found for this Google login. Check that you signed in with the Google account that has access in Google Ads."); }).catch((e) => { setAccounts([]); setNote(e.message); });
@@ -982,22 +984,30 @@ function GoogleAdsTab() {
   );
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div role="tablist" style={{ display: "flex", gap: 8 }}>
+        {[["report", "Report & export"], ["plan", "Media plan"]].map(([k, label]) => (
+          <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)} className={view === k ? `${styles.tab} ${styles.tabActive}` : styles.tab} style={{ margin: 0, padding: "6px 14px", fontWeight: 700, fontSize: 13 }}>{label}</button>
+        ))}
+      </div>
       <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Google Ads account{accounts ? ` (${accounts.length})` : ""}
             <AccountSelect accounts={options} value={pick} onChange={(id) => { setPick(id); setData(null); }} placeholder="Type a name or id…" loading={!accounts} style={{ minWidth: 320 }} />
           </label>
+          {view === "report" && <>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>From<input type="date" className={styles.select} value={since} max={until} onChange={(e) => setSince(e.target.value)} /></label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>To<input type="date" className={styles.select} value={until} min={since} onChange={(e) => setUntil(e.target.value)} /></label>
           <button type="button" className={styles.btnPrimary} disabled={!chosen || busy || !since || !until} onClick={load}>{busy && !data ? "Fetching…" : "Fetch data"}</button>
+          </>}
         </div>
         {note && <div className={styles.muted} style={{ fontSize: 12 }}>{note}</div>}
         {error && <div className={styles.error}>{error}</div>}
       </section>
-      {data && (
+      {view === "plan" && <GoogleMediaPlan account={chosen} api={api} />}
+      {view === "report" && data && (
         <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-            <div><strong>{data.accountName}</strong><div className={styles.muted} style={{ fontSize: 12 }}>{data.since} to {data.until}{data.currency ? ` · ${data.currency}` : ""} · {data.campaigns.length} campaigns with activity</div></div>
+            <div><strong>{data.accountName}</strong><div className={styles.muted} style={{ fontSize: 12 }}>{data.since} to {data.until}{data.currency ? ` · ${data.currency}` : ""} · {data.campaigns.length} campaigns with activity{data.plan ? ` · plan: ${monthLabel(data.plan.month)}, saved by ${data.plan.uploadedBy}` : since.slice(0, 7) === until.slice(0, 7) ? " · no Google media plan saved for this month (see the Media plan tab)" : ""}</div></div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
               {sheet && <a href={sheet} target="_blank" rel="noopener noreferrer">Open sheet ↗</a>}
               <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => { downloadXlsx(googleAdsFileName(data), googleAdsWorkbookBytes(data)); track("google_ads_exported", { to: "excel" }); }}>Download Excel</button>

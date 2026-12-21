@@ -19,6 +19,9 @@ import { parseValue, funnelTag, lineKind } from "../../ltplan/metrics";
 import { buildMetaLtReport, buildMtdReport, reportRange, deliveredMetrics } from "../../ltplan/report";
 import { bucketRows, bucketOf } from "../../ltplan/delivered";
 import { summarise } from "../../googleAds";
+import { derive, missingInputs, normaliseUnit, plannedByUnit } from "../../googlePlan/metrics";
+import { interpretGooglePlan } from "../../googlePlan/interpret";
+import { suggestLines } from "../../googlePlan/suggest";
 import { googleAdsSheets, googleAdsFileName } from "../../googleAdsWorkbook";
 import { reportSheets, reportFileName, sheetTitle } from "../../ltplan/reportWorkbook";
 import { reportEmail, EMAIL_RE, sendMail, mailConfigured } from "../../ltplan/mail";
@@ -950,6 +953,39 @@ export async function runLaunchTests() {
       ok("Google Ads workbook: Summary, Google_Report (SUMIFS over Raw_Google) and Raw_Google with a clean file name", gsheets.map((x) => x.name).join() === "Summary,Google_Report,Raw_Google" && gsheets[1].rows.flat().some((c) => c?.f && /^SUMIFS\(Raw_Google!\$H\$2:\$H\$4,/.test(c.f)) && gsheets[2].rows.length === 4 && googleAdsFileName(gr) === "Google Ads report - Acme - 2026-12-01 to 2026-12-20.xlsx");
       const tc = gsheets[1].rows.flat().find((c) => c?.f && /^SUM\(L\d+:L\d+\)$/.test(c.f));
       ok("Google_Report total row sums the delivered cost", !!tc && tc.v === 8000);
+    }
+    {
+      // Google media plan: the reference sheet's SERP line (cost 10,00,000, CPC 19, CTR 18%, AOV 800, ROAS 6) must work out to the same numbers
+      const d1 = derive("sales", { cost: 1000000, cpc: 19, ctr: 0.18, aov: 800, roas: 6 });
+      ok("Google plan maths matches the reference (impressions, clicks, orders, revenue, CPM, CPP, conv. rate)", Math.round(d1.clicks) === 52632 && Math.round(d1.impressions) === 292398 && Math.round(d1.orders) === 7500 && d1.revenue === 6000000 && Math.round(d1.cpm) === 3420 && Math.round(d1.cpp * 100) / 100 === 133.33 && Math.abs(d1.cvr - 0.1425) < 1e-4);
+      const dv = derive("video", { cost: 1000000, impressions: 12345679, ctr: 0.0028, videoViews: 5555556 });
+      ok("Google plan maths for a video line (CPV, VTR, clicks)", Math.abs(dv.cpv - 0.18) < 1e-3 && Math.abs(dv.vtr - 0.45) < 1e-3 && Math.round(dv.clicks) === 34568);
+      ok("ad unit names are normalised and a missing typed number is named", normaliseUnit("Performance Max") === "Perfmax" && normaliseUnit("Search") === "SERP" && normaliseUnit("Demand Gen") === "Dgen" && missingInputs("sales", { cost: 5, cpc: 2 }).join() === "CTR,AOV,ROAS");
+      const sheet = { name: "Media Plan", rows: [
+        [null, "Google Media Plan- (Conversion)", null, null, "Objective - Sales"],
+        [null, "Ad Unit", "Placement", "Platform", "Targeting", "Category", "Buy Type", "Month", "Start Date", "End Date", "Total Cost", "IMPRESSIONS", "CLICKS", "CTR", "CPC", "Orders", "AOV", "CPM", "CPP", "Revenue", "ROAS", "SOI", "Conv Rate"],
+        [null, "SERP", "Brand", "Search", "Keyword List", "Brand", "CPC", "December-2026", null, null, 1000000, 292397.6608, 52631.57895, 0.18, 19, 7500, 800, 3420, 133.33, 6000000, 6, 0.63, 0.1425],
+        [null, "Dgen", "Product", "Dgen", "Lookalike", "Product", "CPC", "December-2026", null, null, 1500000, 21428571, 214285, 0.01, 7, 6435, 619, 90, 233, 3985714, 2.65, null, 0.03],
+        [null, "Shopping", null, null, null, null, null, null, null, null, null, 0, 0, null, null, 0, null, null, null, 0, null, null, 0],
+        [null, "Total", null, null, null, null, null, null, null, null, 2500000],
+        [],
+        [null, "Google Plan", null, null, "Objective -Reach"],
+        [null, "Ad Unit", "Placement", "Platform", "Targeting", "Category", "Buy Type", "Month", "Start Date", "End Date", "Total Cost", "IMPRESSIONS", "Reach", "CTR", "Video Views", "CPV", "CPC", "VTR"],
+        [null, "Video", "Brand", "First Position Shorts", "Inmarket+Affinity", "Product", "CPV", "December-2026", null, null, 1000000, 12345679, 4115226, 0.0028, 5555556, 0.18, 0.243, 0.45],
+      ] };
+      const gp = interpretGooglePlan([sheet]);
+      ok("Google plan upload: sales and video blocks are read, empty template rows and Total are skipped", !gp.error && gp.lines.length === 3 && gp.lines.map((l) => l.kind).join() === "sales,sales,video" && gp.lines[0].values.cpc === 19 && gp.lines[2].values.videoViews === 5555556 && gp.lines[0].labels.adUnit === "SERP" && gp.notes.length === 1);
+      ok("Google plan upload: the sheet's own worked-out columns that disagree are flagged, agreeing ones are not", gp.lines[0].warnings.length === 0 && gp.lines[1].warnings.length >= 1);
+      ok("Google plan upload: a file with no plan header gives a clear error", /No Google plan lines/.test(interpretGooglePlan([{ name: "x", rows: [["a", "b"], [1, 2]] }]).error));
+      const sg = suggestLines([{ adUnit: "SERP", type: "Search", cost: 100000, impressions: 50000, clicks: 5000, conversions: 100, value: 600000 }, { adUnit: "Video", type: "Video", cost: 50000, impressions: 800000, clicks: 2000, conversions: 0, value: 0 }, { adUnit: "Display", type: "Display", cost: 0, impressions: 0, clicks: 0, conversions: 0, value: 0 }]);
+      ok("Google plan 'fill from last month': one line per ad unit that ran, typed numbers from last month's totals", sg.length === 2 && sg[0].values.cpc === 20 && sg[0].values.roas === 6 && sg[0].values.aov === 6000 && sg[0].values.ctr === 0.1 && sg[1].kind === "video" && sg[1].values.impressions === 800000);
+      const pu = plannedByUnit([{ labels: { adUnit: "SERP" }, values: { cost: 10, clicks: 2 } }, { labels: { adUnit: "SERP" }, values: { cost: 5, clicks: 1 } }]);
+      ok("planned numbers add up per ad unit", pu.SERP.cost === 15 && pu.SERP.clicks === 3);
+      const gDays = summarise([{ campaign: { id: "1", name: "Brand", status: "ENABLED", advertisingChannelType: "SEARCH" }, segments: { date: "2026-12-01" }, metrics: { costMicros: "100000000", impressions: "1000", clicks: "100", conversions: 5, conversionsValue: 4000 } }]);
+      const withPlan = { accountName: "Acme", currency: "INR", since: "2026-12-01", until: "2026-12-20", ...gDays, plan: { month: "2026-12", uploadedBy: "a@b.com", lines: gp.lines.map((l) => ({ kind: l.kind, labels: l.labels, values: l.values })) } };
+      const wsheets = googleAdsSheets(withPlan);
+      const wr = wsheets.find((x) => x.name === "Google_Report");
+      ok("with a plan the export gains a Media Plan sheet and fills Planned next to Delivered (a planned ad unit with no delivery still gets a row)", wsheets.map((x) => x.name).join() === "Summary,Google_Report,Media Plan,Raw_Google" && wr.rows.filter((r) => ["SERP", "Dgen", "Video"].includes(r[1])).length === 3 && wr.rows.find((r) => r[1] === "SERP")[10]?.v === 1000000 && wr.rows.find((r) => r[1] === "SERP")[11]?.v === 100);
     }
     ok("the MTD workbook has Summary, Media Plan and Meta_Report; the day-on-day type adds Meta Funnel", mSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report" && dSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report,Meta Funnel" && reportFileName(mtd).startsWith("Meta MTD report - Shesha"));
     for (const [label, sheets] of [["MTD", mSheets], ["day-on-day", dSheets]]) {
