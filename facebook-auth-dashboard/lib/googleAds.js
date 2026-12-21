@@ -68,7 +68,7 @@ export async function listAdsAccounts(token) {
       }
     } catch (e) { notes.push(`${root}: ${e.message}`); }
   }));
-  return { accounts: [...seen.values()].sort((a, b) => a.name.localeCompare(b.name)), notes };
+  return { accounts: [...seen.values()].sort((a, b) => a.name.localeCompare(b.name)), notes, roots };
 }
 
 const TYPE_LABEL = { SEARCH: "Search", DISPLAY: "Display", SHOPPING: "Shopping", VIDEO: "Video", PERFORMANCE_MAX: "Performance Max", DEMAND_GEN: "Demand Gen", MULTI_CHANNEL: "App", SMART: "Smart", LOCAL: "Local", TRAVEL: "Travel", HOTEL: "Hotel" };
