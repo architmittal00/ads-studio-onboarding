@@ -602,10 +602,23 @@ function GoogleToggle({ typeSel, on, setOn, disabled }) {
   return <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13, paddingBottom: 8 }}><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} disabled={disabled} />Include Google Ads (paired accounts)</label>;
 }
 
+// the last report type a person picked (and whether Google was ticked) is remembered for them in this browser
+function useRememberedType() {
+  const { data: session } = useSession();
+  const key = session?.user?.email ? `lt-report-pick:${session.user.email}` : null;
+  const [typeSel, setTypeSel] = useState(DEFAULT_TYPE);
+  const [withGoogle, setWithGoogle] = useState(true);
+  useEffect(() => {
+    if (!key) return;
+    try { const v = JSON.parse(localStorage.getItem(key) || "null"); if (v && PICKABLE_TYPES.some((t) => t.id === v.type)) setTypeSel(v.type); if (v && typeof v.google === "boolean") setWithGoogle(v.google); } catch { /* nothing remembered */ }
+  }, [key]);
+  const save = (type, google) => { if (!key) return; try { localStorage.setItem(key, JSON.stringify({ type, google })); } catch { /* storage may be off */ } };
+  return [typeSel, (t) => { setTypeSel(t); save(t, withGoogle); }, withGoogle, (g) => { setWithGoogle(g); save(typeSel, g); }];
+}
+
 function OverviewTab({ onGo, refreshKey }) {
   const [month, setMonth] = useState(() => overviewMonths()[1]);
-  const [typeSel, setType] = useState(DEFAULT_TYPE);
-  const [withGoogle, setWithGoogle] = useState(true);
+  const [typeSel, setType, withGoogle, setWithGoogle] = useRememberedType();
   const type = (withGoogle && COMBINED_OF[typeSel]) || typeSel;
   const [data, setData] = useState({ loading: true, rows: [], error: "" });
   const [onlyPlans, setOnlyPlans] = useState(true);
@@ -772,7 +785,7 @@ function OverviewTab({ onGo, refreshKey }) {
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead><tr style={{ textAlign: "left" }}>
                 <th style={{ ...cell, width: 28 }}><input type="checkbox" aria-label="Select all shown" checked={allTicked} onChange={toggleAll} disabled={busy} /></th>
-                <th style={cell}>Ad account</th><th style={cell}>Media plan</th>{isCombined && <th style={{ ...cell, minWidth: 190 }}>Google Ads</th>}<th style={cell}>Google Sheet</th><th style={{ ...cell, textAlign: "right" }}>Open</th>
+                <th style={cell}>Ad account</th><th style={cell}>Media plan</th>{isCombined && <th style={{ ...cell, minWidth: 190 }}>Google Ads</th>}<th style={cell}>Google Sheet</th><th style={{ ...cell, textAlign: "right" }}>Plan</th>
               </tr></thead>
               <tbody>
                 {shown.map((r) => (
@@ -799,7 +812,6 @@ function OverviewTab({ onGo, refreshKey }) {
                       : <span className={styles.muted}>Not made yet</span>}</td>
                     <td style={{ ...cell, textAlign: "right", whiteSpace: "nowrap" }}>
                       <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => onGo(r.accountId, "upload", month)}>{r.hasPlan ? "Edit plan" : "Add plan"}</button>{" "}
-                      <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => onGo(r.accountId, "reports", month)}>Report</button>
                     </td>
                   </tr>
                 ))}
@@ -844,7 +856,7 @@ function ReportTab({ account, accountId, refreshKey, presetMonth, onPairs }) {
   useEffect(() => { api("/api/lt-plan/pairs").then((r) => setPairs(Object.fromEntries((r.pairs || []).filter((p) => p.canUse !== false).map((p) => [p.metaAccountId, p])))).catch(() => setPairs({})); }, [refreshKey]);
   const [months, setMonths] = useState({ loading: false, list: [], error: "" });
   const [month, setMonth] = useState("");
-  const [typeSel, setType] = useState(DEFAULT_TYPE);
+  const [typeSel, setType] = useRememberedType();
   const type = typeSel;   // this section makes Meta reports only: Google comes with the Overview's combined reports
   const [rep, setRep] = useState({ loading: false, data: null, error: "" });
   const [shareOpen, setShareOpen] = useState(false);
