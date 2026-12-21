@@ -72,25 +72,41 @@ export async function listAdsAccounts(token) {
 }
 
 const TYPE_LABEL = { SEARCH: "Search", DISPLAY: "Display", SHOPPING: "Shopping", VIDEO: "Video", PERFORMANCE_MAX: "Performance Max", DEMAND_GEN: "Demand Gen", MULTI_CHANNEL: "App", SMART: "Smart", LOCAL: "Local", TRAVEL: "Travel", HOTEL: "Hotel" };
+// The "Report Row" (ad unit) names the reference report uses: SERP, Dgen, Perfmax, Shopping, ...
+const AD_UNIT = { SEARCH: "SERP", DEMAND_GEN: "Dgen", PERFORMANCE_MAX: "Perfmax", SHOPPING: "Shopping", VIDEO: "Video", DISPLAY: "Display", MULTI_CHANNEL: "App", SMART: "Smart", LOCAL: "Local", TRAVEL: "Travel", HOTEL: "Hotel" };
+export const AD_UNIT_ORDER = ["SERP", "Dgen", "Perfmax", "Shopping", "Video", "Display"];
 const ZERO = () => ({ cost: 0, impressions: 0, clicks: 0, conversions: 0, value: 0 });
 const add = (a, r) => { a.cost += r.cost; a.impressions += r.impressions; a.clicks += r.clicks; a.conversions += r.conversions; a.value += r.value; return a; };
 
-/** Pure: GAQL campaign rows -> { totals, byType, campaigns } (cost in the account's currency). */
-export function summarise(rows) {
-  const campaigns = rows.map((r) => ({
-    id: String(r.campaign?.id || ""), name: r.campaign?.name || "", status: r.campaign?.status || "", type: TYPE_LABEL[r.campaign?.advertisingChannelType] || String(r.campaign?.advertisingChannelType || "Other"),
+const flat = (r) => {
+  const ch = r.campaign?.advertisingChannelType;
+  return {
+    date: r.segments?.date || "", id: String(r.campaign?.id || ""), name: r.campaign?.name || "", status: r.campaign?.status || "", channel: ch || "",
+    type: TYPE_LABEL[ch] || String(ch || "Other"), adUnit: AD_UNIT[ch] || TYPE_LABEL[ch] || String(ch || "Other"),
     cost: Number(r.metrics?.costMicros || 0) / 1e6, impressions: Number(r.metrics?.impressions || 0), clicks: Number(r.metrics?.clicks || 0),
     conversions: Number(r.metrics?.conversions || 0), value: Number(r.metrics?.conversionsValue || 0),
-  })).filter((c) => c.cost > 0 || c.impressions > 0 || c.clicks > 0).sort((a, b) => b.cost - a.cost);
-  const byTypeMap = new Map(); const totals = ZERO();
-  for (const c of campaigns) { add(totals, c); add(byTypeMap.get(c.type) || byTypeMap.set(c.type, { type: c.type, campaigns: 0, ...ZERO() }).get(c.type), c); byTypeMap.get(c.type).campaigns++; }
-  return { totals, byType: [...byTypeMap.values()].sort((a, b) => b.cost - a.cost), campaigns };
+  };
+};
+
+/** Pure: GAQL campaign rows (one per campaign per day, or per campaign) -> { totals, byType, byAdUnit, campaigns, daily } (cost in the account's currency). */
+export function summarise(rows) {
+  const daily = rows.map(flat).filter((c) => c.cost > 0 || c.impressions > 0 || c.clicks > 0).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+  const camp = new Map(), byTypeMap = new Map(), unitMap = new Map(); const totals = ZERO();
+  for (const d of daily) {
+    add(camp.get(d.id) || camp.set(d.id, { id: d.id, name: d.name, status: d.status, type: d.type, adUnit: d.adUnit, ...ZERO() }).get(d.id), d);
+    add(totals, d);
+    add(unitMap.get(d.adUnit) || unitMap.set(d.adUnit, { adUnit: d.adUnit, type: d.type, ...ZERO() }).get(d.adUnit), d);
+  }
+  const campaigns = [...camp.values()].sort((a, b) => b.cost - a.cost);
+  for (const c of campaigns) { const t = byTypeMap.get(c.type) || byTypeMap.set(c.type, { type: c.type, campaigns: 0, ...ZERO() }).get(c.type); add(t, c); t.campaigns++; }
+  const rank = (u) => { const i = AD_UNIT_ORDER.indexOf(u); return i < 0 ? 99 : i; };
+  return { totals, byType: [...byTypeMap.values()].sort((a, b) => b.cost - a.cost), byAdUnit: [...unitMap.values()].sort((a, b) => rank(a.adUnit) - rank(b.adUnit) || a.adUnit.localeCompare(b.adUnit)), campaigns, daily };
 }
 
-/** One account's summary for since..until (YYYY-MM-DD). */
+/** One account's numbers for since..until (YYYY-MM-DD), a row per campaign per day. */
 export async function accountSummary(token, { customerId, loginId, since, until }) {
   const id = String(customerId).replace(/\D/g, "");
-  const rows = await gaql(token, id, loginId, `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions, metrics.conversions_value FROM campaign WHERE segments.date BETWEEN '${since}' AND '${until}'`);
+  const rows = await gaql(token, id, loginId, `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions, metrics.conversions_value FROM campaign WHERE segments.date BETWEEN '${since}' AND '${until}'`);
   const meta = await gaql(token, id, loginId, "SELECT customer.descriptive_name, customer.currency_code, customer.time_zone FROM customer LIMIT 1").catch(() => []);
   const c = meta[0]?.customer || {};
   return { accountId: id, accountName: c.descriptiveName || `Account ${id}`, currency: c.currencyCode || "", timeZone: c.timeZone || "", since, until, ...summarise(rows) };

@@ -1019,7 +1019,7 @@ function GoogleAdsTab() {
               <tbody>{data.byType.map((t) => <tr key={t.type}><td style={{ padding: "6px 8px 6px 0" }}>{t.type}</td><td>{t.campaigns}</td><td>{fmt(t.cost, 2)}</td><td>{fmt(t.clicks)}</td><td>{fmt(t.conversions, 2)}</td><td>{t.cost ? fmt(t.value / t.cost, 2) : "—"}</td></tr>)}</tbody>
             </table>
           </div>
-          <div className={styles.muted} style={{ fontSize: 12 }}>The Excel file and the sheet also list every campaign.</div>
+          <div className={styles.muted} style={{ fontSize: 12 }}>The Excel file and the sheet follow the Google part of the MTD report: Summary, Google_Report (one row per ad unit) and Raw_Google (a row per campaign per day). Planned columns stay empty until there is a Google plan.</div>
         </section>
       )}
     </div>

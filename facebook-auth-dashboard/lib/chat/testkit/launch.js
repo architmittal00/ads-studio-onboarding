@@ -938,16 +938,18 @@ export async function runLaunchTests() {
     ok("Google Sheet title is <Account> Media Plan & Report - <Month> <Year> - <date>", sheetTitle(mtd, new Date("2026-12-21T10:00:00Z")) === `${mtd.accountName} Media Plan & Report - ${new Date(mtd.month + "-01T00:00:00Z").toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })} - 21 Dec 2026`);
     {
       const gRows = [
-        { campaign: { id: "1", name: "Brand", status: "ENABLED", advertisingChannelType: "SEARCH" }, metrics: { costMicros: "2000000000", impressions: "10000", clicks: "500", conversions: 20, conversionsValue: 10000 } },
-        { campaign: { id: "2", name: "PMax", status: "ENABLED", advertisingChannelType: "PERFORMANCE_MAX" }, metrics: { costMicros: "6000000000", impressions: "40000", clicks: "800", conversions: 40, conversionsValue: 30000 } },
-        { campaign: { id: "3", name: "Idle", status: "PAUSED", advertisingChannelType: "SEARCH" }, metrics: {} },
+        { campaign: { id: "1", name: "Brand", status: "ENABLED", advertisingChannelType: "SEARCH" }, segments: { date: "2026-12-01" }, metrics: { costMicros: "1000000000", impressions: "5000", clicks: "250", conversions: 10, conversionsValue: 5000 } },
+        { campaign: { id: "1", name: "Brand", status: "ENABLED", advertisingChannelType: "SEARCH" }, segments: { date: "2026-12-02" }, metrics: { costMicros: "1000000000", impressions: "5000", clicks: "250", conversions: 10, conversionsValue: 5000 } },
+        { campaign: { id: "2", name: "PMax", status: "ENABLED", advertisingChannelType: "PERFORMANCE_MAX" }, segments: { date: "2026-12-01" }, metrics: { costMicros: "6000000000", impressions: "40000", clicks: "800", conversions: 40, conversionsValue: 30000 } },
+        { campaign: { id: "3", name: "Idle", status: "PAUSED", advertisingChannelType: "SEARCH" }, segments: { date: "2026-12-01" }, metrics: {} },
       ];
       const gs = summarise(gRows);
-      ok("Google Ads summary: totals, split by campaign type, idle campaigns left out", gs.totals.cost === 8000 && gs.totals.clicks === 1300 && gs.campaigns.length === 2 && gs.byType.map((x) => x.type).join() === "Performance Max,Search" && gs.campaigns[0].name === "PMax");
+      ok("Google Ads summary: days add up per campaign / ad unit, idle campaigns left out", gs.totals.cost === 8000 && gs.totals.clicks === 1300 && gs.campaigns.length === 2 && gs.byAdUnit.map((x) => x.adUnit).join() === "SERP,Perfmax" && gs.byAdUnit[0].cost === 2000 && gs.daily.length === 3 && gs.campaigns[0].name === "PMax");
       const gr = { accountName: "Acme", currency: "INR", since: "2026-12-01", until: "2026-12-20", ...gs };
       const gsheets = googleAdsSheets(gr);
-      const flat = gsheets[0].rows.flat();
-      ok("Google Ads workbook is one Summary sheet with live CTR / CPC / ROAS formulas and a clean file name", gsheets.length === 1 && gsheets[0].name === "Summary" && flat.some((c) => c?.f && /E\d+\/D\d+/.test(c.f)) && flat.some((c) => c?.f && /J\d+\/C\d+/.test(c.f)) && googleAdsFileName(gr) === "Google Ads summary - Acme - 2026-12-01 to 2026-12-20.xlsx");
+      ok("Google Ads workbook: Summary, Google_Report (SUMIFS over Raw_Google) and Raw_Google with a clean file name", gsheets.map((x) => x.name).join() === "Summary,Google_Report,Raw_Google" && gsheets[1].rows.flat().some((c) => c?.f && /^SUMIFS\(Raw_Google!\$H\$2:\$H\$4,/.test(c.f)) && gsheets[2].rows.length === 4 && googleAdsFileName(gr) === "Google Ads report - Acme - 2026-12-01 to 2026-12-20.xlsx");
+      const tc = gsheets[1].rows.flat().find((c) => c?.f && /^SUM\(L\d+:L\d+\)$/.test(c.f));
+      ok("Google_Report total row sums the delivered cost", !!tc && tc.v === 8000);
     }
     ok("the MTD workbook has Summary, Media Plan and Meta_Report; the day-on-day type adds Meta Funnel", mSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report" && dSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report,Meta Funnel" && reportFileName(mtd).startsWith("Meta MTD report - Shesha"));
     for (const [label, sheets] of [["MTD", mSheets], ["day-on-day", dSheets]]) {
