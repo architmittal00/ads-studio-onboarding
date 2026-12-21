@@ -45,7 +45,7 @@ async function call(url, init) {
 export async function gaql(token, customerId, loginId, query) {
   const out = []; let pageToken;
   for (let i = 0; i < 50; i++) {
-    const j = await call(`${base()}/customers/${customerId}/googleAds:search`, { method: "POST", headers: headers(token, loginId), body: JSON.stringify({ query, pageSize: 10000, ...(pageToken ? { pageToken } : {}) }) });
+    const j = await call(`${base()}/customers/${customerId}/googleAds:search`, { method: "POST", headers: headers(token, loginId), body: JSON.stringify({ query, ...(pageToken ? { pageToken } : {}) }) });
     out.push(...(j.results || []));
     pageToken = j.nextPageToken; if (!pageToken) break;
   }
