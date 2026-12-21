@@ -52,7 +52,7 @@ export default function AccountPairs({ adAccounts, api, accountsLoading }) {
       <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between" }}>
         <div>
           <strong>Account pairs</strong>
-          <div className={styles.muted} style={{ fontSize: 13 }}>Choose the Google Ads account that goes with each Meta account. Their reports then come out as one workbook. Leave a row empty when the brand does not advertise on Google.</div>
+          <div className={styles.muted} style={{ fontSize: 13 }}>Choose the Google Ads account that goes with each Meta account. Everyone who can open both accounts sees the pair and gets one workbook for it. Leave a row empty when the brand does not advertise on Google.</div>
         </div>
         <div className={styles.muted} style={{ fontSize: 13 }}>{paired} of {adAccounts.length} Meta accounts paired · {google ? `${google.length} Google Ads accounts` : "loading Google accounts…"}</div>
       </div>
@@ -72,6 +72,7 @@ export default function AccountPairs({ adAccounts, api, accountsLoading }) {
               <div style={{ flex: "1 1 320px", minWidth: 260 }}>
                 <AccountSelect accounts={options} value={p?.googleCustomerId || ""} onChange={(gid) => setPair(a, gid)} placeholder={google ? "Google Ads account (optional)…" : "Loading…"} loading={!google} />
                 {sg && <div style={{ fontSize: 12, marginTop: 4 }}>Looks like <strong>{sg.name}</strong>? <button type="button" className={styles.btnSecondary} style={{ padding: "2px 10px", fontSize: 12 }} disabled={busy === a.id} onClick={() => setPair(a, sg.id)}>Use it</button></div>}
+                {p && p.canUse === false && <div style={{ fontSize: 12, marginTop: 4, color: "#b45309" }}>{p.googleName || p.googleCustomerId} was paired by {p.linkedBy}, but your Google login cannot open it, so your reports leave Google out. Ask for access in Google Ads, or choose another account.</div>}
                 {others.length > 0 && <div style={{ fontSize: 12, marginTop: 4, color: "#b45309" }}>Also paired with {others.map(nameOf).join(", ")}: their Google numbers are the same, so do not add those reports together.</div>}
               </div>
               <div style={{ width: 90, textAlign: "right" }}>
