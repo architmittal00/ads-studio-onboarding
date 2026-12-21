@@ -114,4 +114,4 @@ export function combinedSheets({ meta, google, brand }) {
 }
 export const combinedWorkbookBytes = (parts) => buildWorkbook({ sheets: combinedSheets(parts) });
 /** Name of the Excel file. */
-export const combinedFileName = ({ meta, google, brand }) => `${meta && google ? "Meta + Google MTD report" : meta ? "Meta MTD report" : "Google Ads report"} - ${brand || meta?.accountName || google?.accountName} - ${meta?.month || google?.since?.slice(0, 7)}.xlsx`.replace(/[\\/:*?"<>|]/g, " ");
+export const combinedFileName = ({ meta, google, brand }) => `${meta && google ? (meta.type === "meta_lt" ? "Meta reporting for LT + Google" : "Meta + Google MTD report") : meta ? (meta.type === "meta_lt" ? "Meta reporting for LT" : "Meta MTD report") : "Google Ads report"} - ${brand || meta?.accountName || google?.accountName} - ${meta?.month || google?.since?.slice(0, 7)}.xlsx`.replace(/[\\/:*?"<>|]/g, " ");
