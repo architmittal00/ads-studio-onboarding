@@ -75,8 +75,8 @@ export async function listAdsAccounts(token) {
 const TYPE_LABEL = { SEARCH: "Search", DISPLAY: "Display", SHOPPING: "Shopping", VIDEO: "Video", PERFORMANCE_MAX: "Performance Max", DEMAND_GEN: "Demand Gen", MULTI_CHANNEL: "App", SMART: "Smart", LOCAL: "Local", TRAVEL: "Travel", HOTEL: "Hotel" };
 // The "Report Row" (ad unit) names the reference report uses: SERP, Dgen, Perfmax, Shopping, ...
 const AD_UNIT = { SEARCH: "SERP", DEMAND_GEN: "Dgen", PERFORMANCE_MAX: "Perfmax", SHOPPING: "Shopping", VIDEO: "Video", DISPLAY: "Display", MULTI_CHANNEL: "App", SMART: "Smart", LOCAL: "Local", TRAVEL: "Travel", HOTEL: "Hotel" };
-const ZERO = () => ({ cost: 0, impressions: 0, clicks: 0, conversions: 0, value: 0 });
-const add = (a, r) => { a.cost += r.cost; a.impressions += r.impressions; a.clicks += r.clicks; a.conversions += r.conversions; a.value += r.value; return a; };
+const ZERO = () => ({ cost: 0, impressions: 0, clicks: 0, conversions: 0, value: 0, videoViews: 0 });
+const add = (a, r) => { a.cost += r.cost; a.impressions += r.impressions; a.clicks += r.clicks; a.conversions += r.conversions; a.value += r.value; a.videoViews += r.videoViews; return a; };
 
 const flat = (r) => {
   const ch = r.campaign?.advertisingChannelType;
@@ -84,7 +84,7 @@ const flat = (r) => {
     date: r.segments?.date || "", id: String(r.campaign?.id || ""), name: r.campaign?.name || "", status: r.campaign?.status || "", channel: ch || "",
     type: TYPE_LABEL[ch] || String(ch || "Other"), adUnit: AD_UNIT[ch] || TYPE_LABEL[ch] || String(ch || "Other"),
     cost: Number(r.metrics?.costMicros || 0) / 1e6, impressions: Number(r.metrics?.impressions || 0), clicks: Number(r.metrics?.clicks || 0),
-    conversions: Number(r.metrics?.conversions || 0), value: Number(r.metrics?.conversionsValue || 0),
+    conversions: Number(r.metrics?.conversions || 0), value: Number(r.metrics?.conversionsValue || 0), videoViews: Number(r.metrics?.videoViews || 0),
   };
 };
 
@@ -106,7 +106,7 @@ export function summarise(rows) {
 /** One account's numbers for since..until (YYYY-MM-DD), a row per campaign per day. */
 export async function accountSummary(token, { customerId, loginId, since, until }) {
   const id = String(customerId).replace(/\D/g, "");
-  const rows = await gaql(token, id, loginId, `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions, metrics.conversions_value FROM campaign WHERE segments.date BETWEEN '${since}' AND '${until}'`);
+  const rows = await gaql(token, id, loginId, `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions, metrics.conversions_value, metrics.video_views FROM campaign WHERE segments.date BETWEEN '${since}' AND '${until}'`);
   const meta = await gaql(token, id, loginId, "SELECT customer.descriptive_name, customer.currency_code, customer.time_zone FROM customer LIMIT 1").catch(() => []);
   const c = meta[0]?.customer || {};
   return { accountId: id, accountName: c.descriptiveName || `Account ${id}`, currency: c.currencyCode || "", timeZone: c.timeZone || "", since, until, ...summarise(rows) };

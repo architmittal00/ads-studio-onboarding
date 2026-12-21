@@ -123,3 +123,39 @@ export async function listSheetsForMonth(accountIds, month, type) {
   const rows = await sql`select account_id, sheet_id, url, created_by, updated_by, updated_at from lt_report_sheets where month = ${month} and report_type = ${type} and account_id = any(${accountIds})`;
   return rows.map((r) => ({ accountId: r.account_id, sheetId: r.sheet_id, url: r.url, createdBy: r.created_by, updatedBy: r.updated_by, updatedAt: r.updated_at }));
 }
+
+// ── Meta account <-> Google Ads account pairs: which Google account reports together with a Meta account (one shared list for the team; several Meta accounts may share a Google account) ──
+let readyPairs = null;
+async function ensurePairs(sql) {
+  readyPairs ||= sql`create table if not exists lt_account_pairs (meta_account_id text primary key, google_customer_id text not null, google_login_id text, google_name text, linked_by text not null, linked_at timestamptz not null default now())`;
+  await readyPairs;
+}
+const pairShape = (r) => ({ metaAccountId: r.meta_account_id, googleCustomerId: r.google_customer_id, googleLoginId: r.google_login_id || "", googleName: r.google_name || "", linkedBy: r.linked_by, linkedAt: r.linked_at });
+/** The pairs of the given Meta accounts (all pairs when no list is given). */
+export async function listPairs(metaAccountIds) {
+  const sql = db();
+  if (!sql) return [];
+  await ensurePairs(sql);
+  const rows = metaAccountIds ? await sql`select * from lt_account_pairs where meta_account_id = any(${metaAccountIds})` : await sql`select * from lt_account_pairs`;
+  return rows.map(pairShape);
+}
+export async function getPair(metaAccountId) {
+  const sql = db();
+  if (!sql) return null;
+  await ensurePairs(sql);
+  const rows = await sql`select * from lt_account_pairs where meta_account_id = ${metaAccountId}`;
+  return rows[0] ? pairShape(rows[0]) : null;
+}
+export async function savePair({ metaAccountId, googleCustomerId, googleLoginId, googleName, by }) {
+  const sql = db();
+  if (!sql) throw new Error("The database is not configured here.");
+  await ensurePairs(sql);
+  await sql`insert into lt_account_pairs (meta_account_id, google_customer_id, google_login_id, google_name, linked_by) values (${metaAccountId}, ${googleCustomerId}, ${googleLoginId || ""}, ${googleName || ""}, ${by})
+    on conflict (meta_account_id) do update set google_customer_id = excluded.google_customer_id, google_login_id = excluded.google_login_id, google_name = excluded.google_name, linked_by = excluded.linked_by, linked_at = now()`;
+}
+export async function deletePair(metaAccountId) {
+  const sql = db();
+  if (!sql) throw new Error("The database is not configured here.");
+  await ensurePairs(sql);
+  await sql`delete from lt_account_pairs where meta_account_id = ${metaAccountId}`;
+}

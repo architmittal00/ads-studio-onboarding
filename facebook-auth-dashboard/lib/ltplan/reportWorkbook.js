@@ -1,6 +1,7 @@
 import { METRICS } from "./metrics";
 import { buildWorkbook } from "../xlsxWriter";
 import { mtdSheets } from "./mtdWorkbook";
+import { combinedSheets, combinedFileName } from "./combinedWorkbook";
 
 // The Excel file of a Meta reporting for LT report: the three sheets of the Studio Bagru workbook (Summary, Media Plan, Meta Report), built with live
 // formulas the way that workbook is: the plan's calculated columns work out from the eight typed-in ones, the Meta Report's planned side points at the
@@ -106,6 +107,7 @@ function deliveredOnlySheets(report) {
 }
 
 export function reportSheets(report) {
+  if (report.combined) return combinedSheets({ meta: report, google: report.google || null });
   if (report.type === "meta_mtd" || report.type === "meta_mtd_dod") return mtdSheets(report);
   if (report.hasPlan === false) return deliveredOnlySheets(report);
   const { range } = report;
@@ -228,7 +230,7 @@ function formulaValue(key, v) {
 }
 
 export const reportWorkbookBytes = (report) => buildWorkbook({ sheets: reportSheets(report) });
-export const reportFileName = (report) => `${report.type === "meta_mtd" || report.type === "meta_mtd_dod" ? "Meta MTD report" : "Meta reporting for LT"} - ${report.accountName} - ${report.month}.xlsx`.replace(/[\\/:*?"<>|]/g, " ");
+export const reportFileName = (report) => report.combined ? combinedFileName({ meta: report, google: report.google || null }) : `${report.type === "meta_mtd" || report.type === "meta_mtd_dod" ? "Meta MTD report" : "Meta reporting for LT"} - ${report.accountName} - ${report.month}.xlsx`.replace(/[\\/:*?"<>|]/g, " ");
 
 /** Name of the Google Sheet: "<Account> Media Plan & Report - December 2026 - 21 Dec 2026" (the last part is the day it was made or refreshed). */
 export const sheetTitle = (report, today = new Date()) => {

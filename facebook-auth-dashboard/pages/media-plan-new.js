@@ -15,6 +15,8 @@ import { interpretWorkbook, reinterpretLine } from "@/lib/ltplan/interpret";
 import { METRICS, REACH_METRICS, formatValue, metricsFor, lineKind, OBJECTIVE_LABEL } from "@/lib/ltplan/metrics";
 import { REPORT_TYPES } from "@/lib/ltplan/report";
 import { reportWorkbookBytes, reportFileName, sheetTitle } from "@/lib/ltplan/reportWorkbook";
+import { attachGoogle } from "@/lib/ltplan/combinedFlow";
+import AccountPairs from "@/components/AccountPairs";
 import { downloadXlsx, downloadZip } from "@/lib/xlsxWriter";
 import { createSheetInMyDrive, updateSheetInMyDrive, loadGoogleSignIn, driveSignIn, hasDriveToken, sheetDriveConfigured, DEFAULT_SHEET_SHARE } from "@/lib/ltplan/driveSheet";
 import GoogleMediaPlan from "@/components/GoogleMediaPlan";
@@ -541,7 +543,7 @@ function ShareCard({ report, accountId, month, type, accountName, onClose }) {
       </section>
 
       {/* 2 · Email */}
-      <section style={panel}>
+      {report.combined ? <section style={panel}>{stepHead(2, "Send it by email", "Emailing the Meta + Google report is not available yet. Download the Excel file, or open the Google Sheet above, and send it from there.")}</section> : <section style={panel}>
         {stepHead(2, "Send it to the account owners and brand managers", "Everyone who uses this ad account sees the same list; changes apply to all of them. The Excel file is attached.")}
         {list.loading && <Loader inline label="Loading the list…" />}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -576,7 +578,7 @@ function ShareCard({ report, accountId, month, type, accountName, onClose }) {
             {sent && <span style={ok}>✓ Sent to {sent.join(", ")}</span>}
           </div>
         )}
-      </section>
+      </section>}
     </div>
   );
 }
@@ -602,6 +604,9 @@ function OverviewTab({ onGo, refreshKey }) {
   const [run, setRun] = useState(null);   // { items: [{ accountId, name, state: waiting|working|done|failed, url, how, error }], finished, error }
   const [copied, setCopied] = useState(false);
   const [reload, setReload] = useState(0);
+  const [pairs, setPairs] = useState({});   // meta account id -> its Google Ads pair (Account pairs tab)
+  const isCombined = !!REPORT_TYPES.find((t) => t.id === type)?.combined;
+  useEffect(() => { if (isCombined) api("/api/lt-plan/pairs").then((r) => setPairs(Object.fromEntries((r.pairs || []).map((p) => [p.metaAccountId, p])))).catch(() => {}); }, [isCombined, refreshKey]);
 
   useEffect(() => {
     setData((d) => ({ ...d, loading: true, error: "" })); setSel(new Set());
@@ -637,12 +642,14 @@ function OverviewTab({ onGo, refreshKey }) {
       patch(i, { state: "working", step: "Reading this month's numbers from Meta…" });
       try {
         const rep = await api(`/api/lt-plan/report?accountId=${t.accountId}&month=${month}&type=${type}`);
+        if (isCombined) { patch(i, { step: pairs[t.accountId] ? "Reading Google Ads…" : "No Google account paired, Meta only…" }); await attachGoogle(api, rep, pairs[t.accountId]); }
         const bytes = reportWorkbookBytes(rep);
+        const mix = rep.combined ? (rep.google ? " · Meta + Google" : " · Meta only") : "";
         if (excel) {
           let name = reportFileName(rep);
           if (files.some((f) => f.name === name)) name = name.replace(/\.xlsx$/, ` (${t.accountId}).xlsx`);
           files.push({ name, data: bytes });
-          patch(i, { state: "done", how: "Excel file ready", noPlan: rep.hasPlan === false }); made++;
+          patch(i, { state: "done", how: `Excel file ready${mix}${rep.googleNote && rep.google === null && pairs[t.accountId] ? ` · ${rep.googleNote}` : ""}`, noPlan: rep.hasPlan === false }); made++;
           return;
         }
         patch(i, { step: updateOld && t.old ? "Updating the existing Google Sheet…" : "Making the Google Sheet and sharing it…" });
@@ -655,7 +662,7 @@ function OverviewTab({ onGo, refreshKey }) {
         if (!out) out = await createSheetInMyDrive({ name: sheetTitle(rep), bytes });
         patch(i, { step: "Saving the link…" });
         await api("/api/lt-plan/sheet", { method: "POST", body: { accountId: t.accountId, month, type, sheetId: out.id, url: out.url, fresh } }).catch(() => {});
-        patch(i, { state: "done", url: out.url, how: !fresh ? "Sheet updated" : t.old ? "Sheet made new" : "Sheet created", noPlan: rep.hasPlan === false }); made++;
+        patch(i, { state: "done", url: out.url, how: `${!fresh ? "Sheet updated" : t.old ? "Sheet made new" : "Sheet created"}${mix}${rep.googleNote && rep.google === null && pairs[t.accountId] ? ` · ${rep.googleNote}` : ""}`, noPlan: rep.hasPlan === false }); made++;
       } catch (e) {
         if (e.message === "cancelled") { stop = true; patch(i, { state: "failed", error: "Google sign-in was closed." }); return; }
         patch(i, { state: "failed", error: e.message });
@@ -663,7 +670,7 @@ function OverviewTab({ onGo, refreshKey }) {
     };
     // a few at a time: much faster than one by one, and still gentle on Meta's rate limits
     await Promise.all(Array.from({ length: Math.min(3, todo.length) }, async () => { while (!stop && next < todo.length) await one(next++); }));
-    const zipName = `Meta reporting for LT - ${monthLabel(month)}.zip`;
+    const zipName = `${isCombined ? "Meta + Google report" : "Meta reporting for LT"} - ${monthLabel(month)}.zip`;
     if (excel && files.length) saveFiles(files, zipName);
     setRun((r) => ({ ...r, finished: true, files: excel ? files : null, zipName }));
     track("lt_reports_bulk_made", { accounts: todo.length, made, kind, report: type });
@@ -753,7 +760,7 @@ function OverviewTab({ onGo, refreshKey }) {
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead><tr style={{ textAlign: "left" }}>
                 <th style={{ ...cell, width: 28 }}><input type="checkbox" aria-label="Select all shown" checked={allTicked} onChange={toggleAll} disabled={busy} /></th>
-                <th style={cell}>Ad account</th><th style={cell}>Media plan</th><th style={cell}>Google Sheet</th><th style={{ ...cell, textAlign: "right" }}>Open</th>
+                <th style={cell}>Ad account</th><th style={cell}>Media plan</th>{isCombined && <th style={cell}>Google Ads</th>}<th style={cell}>Google Sheet</th><th style={{ ...cell, textAlign: "right" }}>Open</th>
               </tr></thead>
               <tbody>
                 {shown.map((r) => (
@@ -763,6 +770,7 @@ function OverviewTab({ onGo, refreshKey }) {
                     <td style={cell}>{r.hasPlan
                       ? <><div><span style={{ color: "#16a34a", fontWeight: 700 }}>● Added</span> · budget {rupees(r.plan.budget)}</div><div className={styles.muted} style={{ fontSize: 11 }}>by {r.plan.uploadedBy} · {whenText(r.plan.uploadedAt)}{r.plan.lines > 1 ? ` · ${r.plan.lines} lines` : ""}</div></>
                       : <><div style={{ color: "#b45309", fontWeight: 700 }}>○ No plan yet</div><div className={styles.muted} style={{ fontSize: 11 }}>a report will show delivered numbers only</div></>}</td>
+                    {isCombined && <td style={cell}>{pairs[r.accountId] ? <><div style={{ fontWeight: 600 }}>{pairs[r.accountId].googleName || pairs[r.accountId].googleCustomerId}</div><div className={styles.muted} style={{ fontSize: 11 }}>{pairs[r.accountId].googleCustomerId}</div></> : <><div className={styles.muted}>Meta only</div><button type="button" className={styles.btnSecondary} style={{ padding: "2px 10px", fontSize: 11, marginTop: 2 }} disabled={busy} onClick={() => onGo(r.accountId, "pairs", month)}>Pair a Google account</button></>}</td>}
                     <td style={cell}>{r.sheet
                       ? <><a href={r.sheet.url} target="_blank" rel="noopener noreferrer">Open sheet ↗</a><div className={styles.muted} style={{ fontSize: 11 }}>updated {whenText(r.sheet.updatedAt)} by {r.sheet.updatedBy}</div></>
                       : <span className={styles.muted}>Not made yet</span>}</td>
@@ -790,6 +798,7 @@ function OverviewTab({ onGo, refreshKey }) {
                 </div>
                 {updateOld && picked.some((r) => !r.sheet) && <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>{picked.filter((r) => !r.sheet).length} of {picked.length} {picked.filter((r) => !r.sheet).length === 1 ? "has" : "have"} no sheet yet, so {picked.filter((r) => !r.sheet).length === 1 ? "a new one is" : "new ones are"} created.</div>}
                 {openMsg && <div style={{ color: "#b45309", fontSize: 12, marginTop: 2 }}>{openMsg}</div>}
+                {isCombined && <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>{picked.filter((r) => pairs[r.accountId]).length} of {picked.length} have a Google Ads account; the others get the Meta report only.</div>}
                 {picked.some((r) => !r.hasPlan) && <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>{picked.filter((r) => !r.hasPlan).length} without a plan will get delivered numbers only.</div>}
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -806,7 +815,9 @@ function OverviewTab({ onGo, refreshKey }) {
   );
 }
 
-function ReportTab({ account, accountId, refreshKey, presetMonth }) {
+function ReportTab({ account, accountId, refreshKey, presetMonth, onPairs }) {
+  const [pairs, setPairs] = useState(null);
+  useEffect(() => { api("/api/lt-plan/pairs").then((r) => setPairs(Object.fromEntries((r.pairs || []).map((p) => [p.metaAccountId, p])))).catch(() => setPairs({})); }, [refreshKey]);
   const [months, setMonths] = useState({ loading: false, list: [], error: "" });
   const [month, setMonth] = useState("");
   const [type, setType] = useState(REPORT_TYPES[0].id);
@@ -823,7 +834,11 @@ function ReportTab({ account, accountId, refreshKey, presetMonth }) {
 
   async function generate() {
     setRep({ loading: true, data: null, error: "" }); setShareOpen(false);
-    try { const d = await api(`/api/lt-plan/report?accountId=${accountId}&month=${month}&type=${type}`); setRep({ loading: false, data: d, error: "" }); track("lt_report_made", { type }); }
+    try {
+      const d = await api(`/api/lt-plan/report?accountId=${accountId}&month=${month}&type=${type}`);
+      if (REPORT_TYPES.find((t) => t.id === type)?.combined) await attachGoogle(api, d, pairs?.[accountId]);
+      setRep({ loading: false, data: d, error: "" }); track("lt_report_made", { type, google: !!d.google });
+    }
     catch (e) { setRep({ loading: false, data: null, error: e.message }); }
   }
   const d = rep.data;
@@ -846,6 +861,11 @@ function ReportTab({ account, accountId, refreshKey, presetMonth }) {
           </div>
         )}
         {months.list.length > 0 && <span className={styles.muted} style={{ fontSize: 12 }}>{REPORT_TYPES.find((t) => t.id === type)?.description}</span>}
+        {months.list.length > 0 && accountId && REPORT_TYPES.find((t) => t.id === type)?.combined && pairs && (
+          <div style={{ fontSize: 13 }}>{pairs[accountId]
+            ? <>Google Ads account: <strong>{pairs[accountId].googleName || pairs[accountId].googleCustomerId}</strong> <span className={styles.muted}>(paired; change it in Account pairs)</span></>
+            : <>No Google Ads account is paired with this Meta account, so the report will be Meta only. <button type="button" className={styles.btnSecondary} style={{ padding: "2px 10px", fontSize: 12 }} onClick={onPairs}>Pair a Google account</button></>}</div>
+        )}
         {months.list.length > 0 && month && !months.list.find((x) => x.month === month)?.saved && <span className={styles.muted} style={{ fontSize: 12 }}>There is no media plan for {monthLabel(month)}, so the report will show delivered numbers only. That is fine for a first month or when you just want to share the raw numbers.</span>}
         {rep.error && <div className={styles.error}>{rep.error}</div>}
       </section>
@@ -866,6 +886,13 @@ function ReportTab({ account, accountId, refreshKey, presetMonth }) {
               <button type="button" className={styles.btnSecondary} onClick={() => { downloadXlsx(reportFileName(d), reportWorkbookBytes(d)); track("lt_report_downloaded", { type: d.type }); }}>Download Excel</button>
               </div>
             </div>
+            {d.combined && (
+              <div style={{ fontSize: 13, padding: "8px 12px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--card)" }}>
+                {d.google
+                  ? <><strong>Google Ads</strong> · {d.google.accountName} · delivered {formatValue(d.google.totals.cost, "money")} spend, {formatValue(d.google.totals.value, "money")} revenue, {formatValue(d.google.totals.conversions, "count")} orders{d.google.totals.cost ? `, ROAS ${(d.google.totals.value / d.google.totals.cost).toFixed(2)}` : ""} · {d.google.plan ? `Google plan saved by ${d.google.plan.uploadedBy}` : "no Google plan saved, so the Google part shows delivered numbers only"}</>
+                  : <span className={styles.muted}>{d.googleNote}</span>}
+              </div>
+            )}
             <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
               {(d.hasPlan === false ? [
                 ["Spent so far", d.total.delivered ? formatValue(d.total.delivered.cost, "money") : "—"],
@@ -934,7 +961,7 @@ function ReportTab({ account, accountId, refreshKey, presetMonth }) {
           {shareOpen && (
             <div onClick={() => setShareOpen(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 800, padding: 16 }}>
               <div role="dialog" aria-label="Review and share" onClick={(e) => e.stopPropagation()} style={{ background: "var(--bg)", color: "var(--t1)", width: "min(720px, 100%)", maxHeight: "90vh", overflowY: "auto", borderRadius: 14 }}>
-                <ShareCard report={d} accountId={accountId} month={d.month} type={d.type} accountName={d.accountName} onClose={() => setShareOpen(false)} />
+                <ShareCard report={d} accountId={accountId} month={d.month} type={d.combined ? type : d.type} accountName={d.accountName} onClose={() => setShareOpen(false)} />
               </div>
             </div>
           )}
@@ -1054,14 +1081,15 @@ export default function MediaPlanNewPage() {
             </div>
           </div>
           <div role="tablist" style={{ display: "flex", gap: 8 }}>
-            {[["overview", "Overview"], ["upload", "Create a plan"], ["reports", "Reports"], ["google", "Google Ads"]].map(([k, label]) => (
+            {[["overview", "Overview"], ["upload", "Create a plan"], ["reports", "Reports"], ["google", "Google Ads"], ["pairs", "Account pairs"]].map(([k, label]) => (
               <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={tab === k ? `${styles.tab} ${styles.tabActive}` : styles.tab} style={{ margin: 0, padding: "8px 16px", fontWeight: 700 }}>{label}</button>
             ))}
           </div>
           <div hidden={tab !== "upload"}><UploadTab account={account} accountId={selectedAccountId} onSaved={() => setRefresh((n) => n + 1)} presetMonth={presetMonth} /></div>
           {tab === "overview" && <OverviewTab onGo={goTo} refreshKey={refresh} />}
           {tab === "google" && <GoogleAdsTab />}
-          {tab === "reports" && <ReportTab account={account} accountId={selectedAccountId} refreshKey={refresh} presetMonth={presetMonth} />}
+          {tab === "pairs" && <AccountPairs adAccounts={adAccounts} api={api} accountsLoading={accountsLoading} />}
+          {tab === "reports" && <ReportTab account={account} accountId={selectedAccountId} refreshKey={refresh} presetMonth={presetMonth} onPairs={() => setTab("pairs")} />}
         </main>
       </div>
     </Layout>

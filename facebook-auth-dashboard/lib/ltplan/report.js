@@ -116,6 +116,8 @@ export const REPORT_TYPES = [
   { id: "meta_lt", label: "Meta reporting for LT", platform: "meta", description: "Planned vs delivered for a month: Summary, Media Plan and Meta Report sheets. Without a saved plan: delivered numbers only." },
   { id: "meta_mtd", label: "Meta MTD report (with TOF / MOF)", platform: "meta", mtd: true, dod: false, description: "Summary, Media Plan and Meta Report sheets, with TOF and MOF campaigns (told by their name) reported apart from conversion campaigns." },
   { id: "meta_mtd_dod", label: "Meta MTD report + day on day", platform: "meta", mtd: true, dod: true, description: "The MTD report plus a Meta Funnel sheet with the conversion campaigns' numbers for every day (slower to make)." },
+  { id: "combined_mtd", label: "Meta + Google MTD report", platform: "meta", mtd: true, dod: false, combined: true, description: "One workbook for a brand on Meta and Google: Summary (Meta, Google and total), Media Plan, Meta_Report, Google_Report and Raw_Google. Google comes from the paired Google Ads account (Account pairs); a brand without one gets the Meta report only. A Planned column only appears where a plan was saved." },
+  { id: "combined_mtd_dod", label: "Meta + Google MTD report + day on day", platform: "meta", mtd: true, dod: true, combined: true, description: "The Meta + Google report plus the Meta Funnel sheet with the conversion campaigns' numbers for every day (slower to make)." },
 ];
 export const reportType = (id) => REPORT_TYPES.find((t) => t.id === id) || null;
 export { METRICS, METRIC_BY_KEY };

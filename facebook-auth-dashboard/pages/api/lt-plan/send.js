@@ -19,6 +19,7 @@ export default async function handler(req, res) {
   if (!session?.accessToken) return res.status(401).json({ error: "Not authenticated" });
   const { accountId, month, type = "meta_lt", note } = req.body || {};
   if (!reportType(type)) return res.status(400).json({ error: "Unknown report type." });
+  if (reportType(type).combined) return res.status(400).json({ error: "Emailing the Meta + Google report is not available yet. Download the Excel file or open the Google Sheet and send it from there." });
   if (!VALID_MONTH.test(String(month || ""))) return res.status(400).json({ error: "month must look like 2026-11" });
   const acc = await accountFor(session, accountId);
   if (acc.error) return res.status(acc.status).json({ error: acc.error });
