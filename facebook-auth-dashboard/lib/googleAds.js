@@ -3,6 +3,7 @@
 // `adwords` scope and keeps Google's refresh token inside the encrypted session cookie (pages/api/auth/[...nextauth].js). It never reaches the browser.
 // Env: GOOGLE_ADS_DEVELOPER_TOKEN (required), GOOGLE_ADS_LOGIN_CUSTOMER_ID (optional manager id to try first), GOOGLE_ADS_API_VERSION (optional, e.g. v26).
 import { getToken } from "next-auth/jwt";
+import { AD_UNITS as AD_UNIT_ORDER } from "./googlePlan/metrics";
 
 export const ADS_SCOPE = "https://www.googleapis.com/auth/adwords";
 export const adsConfigured = () => !!(process.env.GOOGLE_ADS_DEVELOPER_TOKEN && process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
@@ -74,7 +75,6 @@ export async function listAdsAccounts(token) {
 const TYPE_LABEL = { SEARCH: "Search", DISPLAY: "Display", SHOPPING: "Shopping", VIDEO: "Video", PERFORMANCE_MAX: "Performance Max", DEMAND_GEN: "Demand Gen", MULTI_CHANNEL: "App", SMART: "Smart", LOCAL: "Local", TRAVEL: "Travel", HOTEL: "Hotel" };
 // The "Report Row" (ad unit) names the reference report uses: SERP, Dgen, Perfmax, Shopping, ...
 const AD_UNIT = { SEARCH: "SERP", DEMAND_GEN: "Dgen", PERFORMANCE_MAX: "Perfmax", SHOPPING: "Shopping", VIDEO: "Video", DISPLAY: "Display", MULTI_CHANNEL: "App", SMART: "Smart", LOCAL: "Local", TRAVEL: "Travel", HOTEL: "Hotel" };
-export const AD_UNIT_ORDER = ["SERP", "Dgen", "Perfmax", "Shopping", "Video", "Display"];
 const ZERO = () => ({ cost: 0, impressions: 0, clicks: 0, conversions: 0, value: 0 });
 const add = (a, r) => { a.cost += r.cost; a.impressions += r.impressions; a.clicks += r.clicks; a.conversions += r.conversions; a.value += r.value; return a; };
 
@@ -110,4 +110,9 @@ export async function accountSummary(token, { customerId, loginId, since, until 
   const meta = await gaql(token, id, loginId, "SELECT customer.descriptive_name, customer.currency_code, customer.time_zone FROM customer LIMIT 1").catch(() => []);
   const c = meta[0]?.customer || {};
   return { accountId: id, accountName: c.descriptiveName || `Account ${id}`, currency: c.currencyCode || "", timeZone: c.timeZone || "", since, until, ...summarise(rows) };
+}
+
+/** Throws unless this token can open the account (the Google Ads API itself says no for accounts the person cannot see). */
+export async function assertAccess(token, customerId, loginId) {
+  await gaql(token, String(customerId).replace(/\D/g, ""), loginId, "SELECT customer.id FROM customer LIMIT 1").catch((e) => { throw new AdsError(`You do not have access to that Google Ads account. ${e.message}`, 403); });
 }
