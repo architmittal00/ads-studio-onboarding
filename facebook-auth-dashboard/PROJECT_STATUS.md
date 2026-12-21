@@ -2115,3 +2115,5 @@ Upload: empty template rows are skipped (2026-12-18). Krafted Millets' file has 
 - Google Sheet names are now "<Account> Media Plan & Report - <Month Year> - <D Mon YYYY>" (`sheetTitle` in `lib/ltplan/reportWorkbook.js`); refreshing a sheet renames it with the new date. Excel file names are unchanged.
 
 - Bulk bar on the Overview tab: two radios, "Update the existing sheet" (accounts without one get a new sheet) or "Create a new sheet"; the main button reads Update/Create N Google Sheets.
+
+- Overview bulk UI: selection bar (Update existing sheet / Create new sheet radios, Update|Create N sheets, Download Excel, Open existing sheets) stays available whenever accounts are ticked; the progress/results panel is now a separate card at the top of the tab, so a finished run no longer hides the bar.

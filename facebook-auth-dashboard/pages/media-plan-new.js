@@ -621,6 +621,7 @@ function OverviewTab({ onGo, refreshKey }) {
     if (!excel && !sheetDriveConfigured()) { setRun({ finished: true, items: [], kind, error: "Google Sheets is not set up on this site. Use “Download Excel files” instead, or the Reports tab." }); return; }
     const todo = picked.map((r) => ({ accountId: r.accountId, name: r.name, old: r.sheet, state: "waiting" }));
     setRun({ finished: false, items: todo, kind, phase: excel ? "" : "google" });
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch { /* scrolling is only a convenience */ }
     if (!excel) {
       try { await driveSignIn(); }
       catch (e) { setRun(e.message === "cancelled" ? null : { finished: true, items: [], kind, error: e.message }); return; }
@@ -684,6 +685,47 @@ function OverviewTab({ onGo, refreshKey }) {
   const cell = { padding: "10px 8px", verticalAlign: "top" };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {run && (
+        <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12, border: "1px solid var(--border)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+                <strong>{run.error ? "Could not start" : run.finished ? `Done: ${doneItems.length} of ${run.items.length} ${noun} ready` : `Making ${run.items.length} ${run.kind === "excel" ? "Excel file" : "Google Sheet"}${run.items.length === 1 ? "" : "s"}…`}</strong>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {run.files?.length > 0 && <button type="button" className={styles.btnSecondary} onClick={() => saveFiles(run.files, run.zipName)}>Download again</button>}
+                  {doneLinks.length > 0 && <button type="button" className={styles.btnSecondary} onClick={copyLinks}>{copied ? "Copied" : "Copy all links"}</button>}
+                  {doneLinks.length > 0 && run.finished && <button type="button" className={styles.btnPrimary} onClick={() => openAll(doneLinks.map((x) => x.url))}>Open all {doneLinks.length}</button>}
+                  {run.finished && <button type="button" className={styles.btnPrimary} onClick={() => { setRun(null); }}>Close</button>}
+                </div>
+              </div>
+              {run.error && <div className={styles.error}>{run.error}</div>}
+              {openMsg && <div style={{ color: "#b45309", fontSize: 12 }}>{openMsg}</div>}
+              {run.files?.length > 1 && <div className={styles.muted} style={{ fontSize: 12 }}>Saved as one zip file: {run.zipName}</div>}
+              {!run.error && (
+                <div>
+                  <div style={{ height: 8, borderRadius: 999, background: "var(--border)", overflow: "hidden" }} role="progressbar" aria-valuemin={0} aria-valuemax={run.items.length} aria-valuenow={doneCount}>
+                    <div style={{ height: "100%", width: `${run.items.length ? Math.max(run.finished ? 100 : 4, (doneCount / run.items.length) * 100) : 0}%`, background: failedCount && run.finished ? "#f59e0b" : "var(--purple, #6d4aff)", transition: "width .4s ease" }} />
+                  </div>
+                  <div className={styles.muted} style={{ fontSize: 12, marginTop: 6 }}>
+                    {run.phase === "google" ? "Waiting for you to allow Google Drive in the pop-up…" : run.finished ? `${doneCount} of ${run.items.length} finished${failedCount ? `, ${failedCount} failed` : ""}.` : `${doneCount} of ${run.items.length} finished. Keep this page open; three are made at a time. Sheets are shared (can edit) with ${DEFAULT_SHEET_SHARE.join(", ")}.`}
+                  </div>
+                </div>
+              )}
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 280, overflowY: "auto" }}>
+                {run.items.map((it) => (
+                  <div key={it.accountId} style={{ display: "flex", gap: 12, alignItems: "center", fontSize: 13, padding: "8px 10px", borderRadius: 10, border: "1px solid var(--border)", background: it.state === "working" ? "var(--card)" : "transparent", opacity: it.state === "waiting" ? 0.6 : 1 }}>
+                    <span style={{ width: 22, display: "inline-flex", justifyContent: "center", flexShrink: 0, fontSize: 16 }}>{it.state === "working" ? <span className={styles.spinner} style={{ width: 18, height: 18 }} /> : it.state === "done" ? <span style={{ color: "#16a34a", fontWeight: 800 }}>✓</span> : it.state === "failed" ? <span style={{ color: "#dc2626", fontWeight: 800 }}>✕</span> : <span className={styles.muted}>○</span>}</span>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 600 }}>{it.name}</div>
+                      {it.state === "waiting" && <div className={styles.muted} style={{ fontSize: 12 }}>{run.phase === "google" ? "Waiting for Google" : "Waiting its turn"}</div>}
+                      {it.state === "working" && <div className={styles.muted} style={{ fontSize: 12 }}>{it.step}</div>}
+                      {it.state === "done" && <div className={styles.muted} style={{ fontSize: 12 }}>{it.how}{it.noPlan ? " · delivered numbers only" : ""}</div>}
+                      {it.state === "failed" && <div style={{ color: "#dc2626", fontSize: 12 }}>{it.error}</div>}
+                    </div>
+                    {it.state === "done" && <a href={it.url} target="_blank" rel="noopener noreferrer" style={{ whiteSpace: "nowrap" }}>Open ↗</a>}
+                  </div>
+                ))}
+              </div>
+        </section>
+      )}
       <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between" }}>
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
@@ -733,67 +775,27 @@ function OverviewTab({ onGo, refreshKey }) {
         )}
       </section>
 
-      {(picked.length > 0 || run) && (
+      {picked.length > 0 && !busy && (
         <section className={styles.card} style={{ display: "flex", flexDirection: "column", gap: 12, position: "sticky", bottom: 12, zIndex: 20, background: "var(--bg)", border: "1px solid var(--border)", boxShadow: "0 8px 24px rgba(0,0,0,.25)" }}>
-          {!run && (
+          {(
             <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
               <div>
                 <strong>{picked.length} account{picked.length === 1 ? "" : "s"} selected</strong>
-                <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 12, marginTop: 4 }}>
-                  <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="radio" name="sheetMode" checked={updateOld} onChange={() => setUpdateOld(true)} />Update the existing sheet ({picked.filter((r) => r.sheet).length} of {picked.length} have one; the rest get a new sheet)</label>
-                  <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="radio" name="sheetMode" checked={!updateOld} onChange={() => setUpdateOld(false)} />Create a new sheet</label>
+                <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 13, marginTop: 4 }}>
+                  <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="radio" name="sheetMode" checked={updateOld} onChange={() => setUpdateOld(true)} />Update existing sheet</label>
+                  <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="radio" name="sheetMode" checked={!updateOld} onChange={() => setUpdateOld(false)} />Create new sheet</label>
                 </div>
+                {updateOld && picked.some((r) => !r.sheet) && <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>{picked.filter((r) => !r.sheet).length} of {picked.length} {picked.filter((r) => !r.sheet).length === 1 ? "has" : "have"} no sheet yet, so {picked.filter((r) => !r.sheet).length === 1 ? "a new one is" : "new ones are"} created.</div>}
                 {openMsg && <div style={{ color: "#b45309", fontSize: 12, marginTop: 2 }}>{openMsg}</div>}
                 {picked.some((r) => !r.hasPlan) && <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>{picked.filter((r) => !r.hasPlan).length} without a plan will get delivered numbers only.</div>}
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button type="button" className={styles.btnSecondary} onClick={() => setSel(new Set())}>Clear</button>
-                <button type="button" className={styles.btnSecondary} onClick={() => makeAll("excel")}>Download {picked.length} Excel file{picked.length === 1 ? "" : "s"}</button>
-                {picked.some((r) => r.sheet) && <button type="button" className={styles.btnSecondary} onClick={() => openAll(picked.filter((r) => r.sheet).map((r) => r.sheet.url))}>Open {picked.filter((r) => r.sheet).length} existing sheet{picked.filter((r) => r.sheet).length === 1 ? "" : "s"}</button>}
-                <button type="button" className={styles.btnPrimary} onClick={() => makeAll("sheets")}>{updateOld && picked.some((r) => r.sheet) ? "Update" : "Create"} {picked.length} Google Sheet{picked.length === 1 ? "" : "s"}</button>
+                <button type="button" className={styles.btnSecondary} onClick={() => makeAll("excel")}>Download Excel</button>
+                {picked.some((r) => r.sheet) && <button type="button" className={styles.btnSecondary} onClick={() => openAll(picked.filter((r) => r.sheet).map((r) => r.sheet.url))}>Open existing sheet{picked.filter((r) => r.sheet).length === 1 ? "" : "s"}</button>}
+                <button type="button" className={styles.btnPrimary} onClick={() => makeAll("sheets")}>{updateOld ? "Update" : "Create"} {picked.length} sheet{picked.length === 1 ? "" : "s"}</button>
               </div>
             </div>
-          )}
-          {run && (
-            <>
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-                <strong>{run.error ? "Could not start" : run.finished ? `Done: ${doneItems.length} of ${run.items.length} ${noun} ready` : `Making ${run.items.length} ${run.kind === "excel" ? "Excel file" : "Google Sheet"}${run.items.length === 1 ? "" : "s"}…`}</strong>
-                <div style={{ display: "flex", gap: 8 }}>
-                  {run.files?.length > 0 && <button type="button" className={styles.btnSecondary} onClick={() => saveFiles(run.files, run.zipName)}>Download again</button>}
-                  {doneLinks.length > 0 && <button type="button" className={styles.btnSecondary} onClick={copyLinks}>{copied ? "Copied" : "Copy all links"}</button>}
-                  {doneLinks.length > 0 && run.finished && <button type="button" className={styles.btnPrimary} onClick={() => openAll(doneLinks.map((x) => x.url))}>Open all {doneLinks.length}</button>}
-                  {run.finished && <button type="button" className={styles.btnPrimary} onClick={() => { setRun(null); setSel(new Set()); }}>Close</button>}
-                </div>
-              </div>
-              {run.error && <div className={styles.error}>{run.error}</div>}
-              {openMsg && <div style={{ color: "#b45309", fontSize: 12 }}>{openMsg}</div>}
-              {run.files?.length > 1 && <div className={styles.muted} style={{ fontSize: 12 }}>Saved as one zip file: {run.zipName}</div>}
-              {!run.error && (
-                <div>
-                  <div style={{ height: 8, borderRadius: 999, background: "var(--border)", overflow: "hidden" }} role="progressbar" aria-valuemin={0} aria-valuemax={run.items.length} aria-valuenow={doneCount}>
-                    <div style={{ height: "100%", width: `${run.items.length ? Math.max(run.finished ? 100 : 4, (doneCount / run.items.length) * 100) : 0}%`, background: failedCount && run.finished ? "#f59e0b" : "var(--purple, #6d4aff)", transition: "width .4s ease" }} />
-                  </div>
-                  <div className={styles.muted} style={{ fontSize: 12, marginTop: 6 }}>
-                    {run.phase === "google" ? "Waiting for you to allow Google Drive in the pop-up…" : run.finished ? `${doneCount} of ${run.items.length} finished${failedCount ? `, ${failedCount} failed` : ""}.` : `${doneCount} of ${run.items.length} finished. Keep this page open; three are made at a time. Sheets are shared (can edit) with ${DEFAULT_SHEET_SHARE.join(", ")}.`}
-                  </div>
-                </div>
-              )}
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 280, overflowY: "auto" }}>
-                {run.items.map((it) => (
-                  <div key={it.accountId} style={{ display: "flex", gap: 12, alignItems: "center", fontSize: 13, padding: "8px 10px", borderRadius: 10, border: "1px solid var(--border)", background: it.state === "working" ? "var(--card)" : "transparent", opacity: it.state === "waiting" ? 0.6 : 1 }}>
-                    <span style={{ width: 22, display: "inline-flex", justifyContent: "center", flexShrink: 0, fontSize: 16 }}>{it.state === "working" ? <span className={styles.spinner} style={{ width: 18, height: 18 }} /> : it.state === "done" ? <span style={{ color: "#16a34a", fontWeight: 800 }}>✓</span> : it.state === "failed" ? <span style={{ color: "#dc2626", fontWeight: 800 }}>✕</span> : <span className={styles.muted}>○</span>}</span>
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontWeight: 600 }}>{it.name}</div>
-                      {it.state === "waiting" && <div className={styles.muted} style={{ fontSize: 12 }}>{run.phase === "google" ? "Waiting for Google" : "Waiting its turn"}</div>}
-                      {it.state === "working" && <div className={styles.muted} style={{ fontSize: 12 }}>{it.step}</div>}
-                      {it.state === "done" && <div className={styles.muted} style={{ fontSize: 12 }}>{it.how}{it.noPlan ? " · delivered numbers only" : ""}</div>}
-                      {it.state === "failed" && <div style={{ color: "#dc2626", fontSize: 12 }}>{it.error}</div>}
-                    </div>
-                    {it.state === "done" && <a href={it.url} target="_blank" rel="noopener noreferrer" style={{ whiteSpace: "nowrap" }}>Open ↗</a>}
-                  </div>
-                ))}
-              </div>
-            </>
           )}
         </section>
       )}
