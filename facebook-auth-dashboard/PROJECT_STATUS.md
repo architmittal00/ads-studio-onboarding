@@ -2113,3 +2113,5 @@ Editing a saved plan shows it (2026-12-18). In Type the numbers, when the chosen
 Upload: empty template rows are skipped (2026-12-18). Krafted Millets' file has a second Conversion row and an empty MOF row that hold only formulas whose stored value is 0 (clicks 0, LP views 0...); they were read as extra plan lines. A line now needs a planned cost, impressions or clicks above zero (`positive()` in `extractMetaPlan`), else it is skipped with a note naming the sheet row. The same file's "Checkout to purchase 0.56 vs 0.42" warning is the sheet's own: its purchases = clicks x CVR (6.5%) while IC to Pur is typed 56%, so the two do not agree.
 
 - Google Sheet names are now "<Account> Media Plan & Report - <Month Year> - <D Mon YYYY>" (`sheetTitle` in `lib/ltplan/reportWorkbook.js`); refreshing a sheet renames it with the new date. Excel file names are unchanged.
+
+- Bulk bar on the Overview tab: two radios, "Update the existing sheet" (accounts without one get a new sheet) or "Create a new sheet"; the main button reads Update/Create N Google Sheets.
