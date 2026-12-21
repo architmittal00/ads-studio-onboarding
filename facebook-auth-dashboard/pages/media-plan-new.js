@@ -593,9 +593,21 @@ function overviewMonths() {
 const rupees = (v) => (v == null ? "—" : formatValue(v, "money"));
 const whenText = (t) => new Date(t).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
+
+// The report type a person picks is Meta basic or MTD; "Include Google Ads" (on by default) turns an MTD type into its Meta + Google version for paired accounts.
+const COMBINED_OF = { meta_mtd: "combined_mtd", meta_mtd_dod: "combined_mtd_dod" };
+const PICKABLE_TYPES = REPORT_TYPES.filter((t) => !t.combined);
+const DEFAULT_TYPE = "meta_mtd";
+function GoogleToggle({ typeSel, on, setOn, disabled }) {
+  if (!COMBINED_OF[typeSel]) return <span className={styles.muted} style={{ fontSize: 12, alignSelf: "flex-end", paddingBottom: 8 }}>Pick an MTD report to add Google Ads.</span>;
+  return <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13, paddingBottom: 8 }}><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} disabled={disabled} />Include Google Ads (paired accounts)</label>;
+}
+
 function OverviewTab({ onGo, refreshKey }) {
   const [month, setMonth] = useState(() => overviewMonths()[1]);
-  const [type, setType] = useState(REPORT_TYPES[0].id);
+  const [typeSel, setType] = useState(DEFAULT_TYPE);
+  const [withGoogle, setWithGoogle] = useState(true);
+  const type = (withGoogle && COMBINED_OF[typeSel]) || typeSel;
   const [data, setData] = useState({ loading: true, rows: [], error: "" });
   const [onlyPlans, setOnlyPlans] = useState(true);
   const [find, setFind] = useState("");
@@ -606,7 +618,7 @@ function OverviewTab({ onGo, refreshKey }) {
   const [reload, setReload] = useState(0);
   const [pairs, setPairs] = useState({});   // meta account id -> its Google Ads pair (Account pairs tab)
   const isCombined = !!REPORT_TYPES.find((t) => t.id === type)?.combined;
-  useEffect(() => { if (isCombined) api("/api/lt-plan/pairs").then((r) => setPairs(Object.fromEntries((r.pairs || []).map((p) => [p.metaAccountId, p])))).catch(() => {}); }, [isCombined, refreshKey]);
+  useEffect(() => { if (isCombined) api("/api/lt-plan/pairs").then((r) => setPairs(Object.fromEntries((r.pairs || []).filter((p) => p.canUse !== false).map((p) => [p.metaAccountId, p])))).catch(() => {}); }, [isCombined, refreshKey]);
 
   useEffect(() => {
     setData((d) => ({ ...d, loading: true, error: "" })); setSel(new Set());
@@ -743,8 +755,9 @@ function OverviewTab({ onGo, refreshKey }) {
               <select className={styles.select} value={month} onChange={(e) => setMonth(e.target.value)} disabled={busy}>{overviewMonths().map((k) => <option key={k} value={k}>{monthLabel(k)}</option>)}</select>
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Type of report
-              <select className={styles.select} value={type} onChange={(e) => setType(e.target.value)} disabled={busy}>{REPORT_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
+              <select className={styles.select} value={typeSel} onChange={(e) => setType(e.target.value)} disabled={busy}>{PICKABLE_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
             </label>
+            <GoogleToggle typeSel={typeSel} on={withGoogle} setOn={setWithGoogle} disabled={busy} />
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Find an account
               <input className={styles.select} value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name or id" style={{ width: 200 }} />
             </label>
@@ -817,10 +830,12 @@ function OverviewTab({ onGo, refreshKey }) {
 
 function ReportTab({ account, accountId, refreshKey, presetMonth, onPairs }) {
   const [pairs, setPairs] = useState(null);
-  useEffect(() => { api("/api/lt-plan/pairs").then((r) => setPairs(Object.fromEntries((r.pairs || []).map((p) => [p.metaAccountId, p])))).catch(() => setPairs({})); }, [refreshKey]);
+  useEffect(() => { api("/api/lt-plan/pairs").then((r) => setPairs(Object.fromEntries((r.pairs || []).filter((p) => p.canUse !== false).map((p) => [p.metaAccountId, p])))).catch(() => setPairs({})); }, [refreshKey]);
   const [months, setMonths] = useState({ loading: false, list: [], error: "" });
   const [month, setMonth] = useState("");
-  const [type, setType] = useState(REPORT_TYPES[0].id);
+  const [typeSel, setType] = useState(DEFAULT_TYPE);
+  const [withGoogle, setWithGoogle] = useState(true);
+  const type = (withGoogle && COMBINED_OF[typeSel]) || typeSel;
   const [rep, setRep] = useState({ loading: false, data: null, error: "" });
   const [shareOpen, setShareOpen] = useState(false);
 
@@ -852,8 +867,9 @@ function ReportTab({ account, accountId, refreshKey, presetMonth, onPairs }) {
         {months.list.length > 0 && (
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end" }}>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Type of report
-              <select className={styles.select} value={type} onChange={(e) => setType(e.target.value)}>{REPORT_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
+              <select className={styles.select} value={typeSel} onChange={(e) => setType(e.target.value)}>{PICKABLE_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
             </label>
+            <GoogleToggle typeSel={typeSel} on={withGoogle} setOn={setWithGoogle} />
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>Month
               <select className={styles.select} value={month} onChange={(e) => { setMonth(e.target.value); setRep({ loading: false, data: null, error: "" }); }}>{months.list.map((m) => <option key={m.month} value={m.month}>{monthLabel(m.month)}{m.saved ? "" : " (no plan)"}</option>)}</select>
             </label>

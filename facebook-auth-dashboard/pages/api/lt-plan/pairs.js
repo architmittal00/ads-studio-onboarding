@@ -4,10 +4,21 @@ import { authOptions } from "../auth/[...nextauth]";
 import { graphGetAllPages } from "@/lib/facebookGraph";
 import { accountFor } from "@/lib/ltplan/access";
 import { listPairs, savePair, deletePair } from "@/lib/ltplan/store";
-import { adsAccessToken, assertAccess, AdsError } from "@/lib/googleAds";
+import { adsAccessToken, assertAccess, listAdsAccounts, AdsError } from "@/lib/googleAds";
+
+// the Google Ads account ids each person can open, kept for a few minutes (listing them takes several Google calls)
+const reach = new Map();
+async function googleIdsFor(req) {
+  const t = await getToken({ req }).catch(() => null);
+  if (!t?.googleEmail || !t.gRefresh) return null;
+  const hit = reach.get(t.googleEmail);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.ids;
+  try { const ids = new Set((await listAdsAccounts(await adsAccessToken(req))).accounts.map((a) => a.id)); reach.set(t.googleEmail, { at: Date.now(), ids }); return ids; }
+  catch { return null; }
+}
 
 // Which Google Ads account reports together with a Meta ad account (Media Plan (new) > Account pairs). One list for the team.
-//   GET                                          -> { pairs: [...] } for the Meta accounts this person can use
+//   GET                                          -> { pairs: [...] } for the Meta accounts this person can use; canUse says whether they can also open the paired Google account (null: not known, no Google Ads sign-in)
 //   POST   { metaAccountId, customerId, loginId, name } -> saves the pair (the person must be able to open both accounts)
 //   DELETE ?metaAccountId=act_1                  -> removes it
 export default async function handler(req, res) {
@@ -17,7 +28,8 @@ export default async function handler(req, res) {
     if (req.method === "GET") {
       const found = await graphGetAllPages("/me/adaccounts", session.accessToken, { fields: "id", limit: 200 });
       const ids = (found.data || []).map((a) => a.id).filter((id) => /^act_\d+$/.test(id));
-      return res.status(200).json({ pairs: await listPairs(ids) });
+      const [pairs, mine] = await Promise.all([listPairs(ids), googleIdsFor(req)]);
+      return res.status(200).json({ pairs: pairs.map((p) => ({ ...p, canUse: mine ? mine.has(p.googleCustomerId) : null })) });
     }
     if (req.method === "POST") {
       const { metaAccountId, customerId, loginId = "", name = "" } = req.body || {};
