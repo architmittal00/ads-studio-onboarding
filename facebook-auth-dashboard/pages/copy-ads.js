@@ -165,7 +165,16 @@ function MetricFilterBar({
   ctaKeys,
   ctaChoices,
   onToggleCta,
+  facets,
+  onAddFacet,
+  onRemoveFacet,
 }) {
+  const FACET_NAMES = { type: "Ad type", conversion: "Optimised for", cta: "Call to action" };
+  const removeBtn = (id) => (
+    <button type="button" className={styles.btnSecondary} style={{ padding: "2px 10px", fontSize: 12 }} aria-label={`Remove the ${FACET_NAMES[id]} filter`} onClick={() => onRemoveFacet(id)}>
+      Remove
+    </button>
+  );
   return (
     <div className={styles.card} style={{ padding: 12, marginBottom: 20 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -181,6 +190,12 @@ function MetricFilterBar({
         <button type="button" className={styles.btnSecondary} onClick={onAddCondition}>
           + Metric filter
         </button>
+        {adTypes && Object.keys(FACET_NAMES).some((id) => !facets.includes(id)) && (
+          <select className={styles.select} value="" aria-label="Add a filter" onChange={(e) => e.target.value && onAddFacet(e.target.value)} style={{ width: "auto" }}>
+            <option value="">+ Add filter…</option>
+            {Object.entries(FACET_NAMES).filter(([id]) => !facets.includes(id)).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        )}
         {(draftConditions.length > 0 || hasPendingFilterChanges) && (
           <button type="button" className={styles.btnPrimary} disabled={!hasPendingFilterChanges} onClick={onApply}>
             Apply Filters
@@ -188,7 +203,7 @@ function MetricFilterBar({
         )}
       </div>
 
-      {adTypes && (
+      {adTypes && facets.includes("type") && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
           <span className={styles.muted} style={{ fontWeight: 600 }}>
             Ad type
@@ -207,10 +222,11 @@ function MetricFilterBar({
               </button>
             );
           })}
+          {removeBtn("type")}
         </div>
       )}
 
-      {conversionChoices && conversionChoices.length > 0 && (
+      {conversionChoices && facets.includes("conversion") && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
           <span className={styles.muted} style={{ fontWeight: 600 }} title="What the ad's ad set is optimised for">
             Optimised for
@@ -223,10 +239,12 @@ function MetricFilterBar({
               </button>
             );
           })}
+          {conversionChoices.length === 0 && <span className={styles.muted}>No ads to choose from</span>}
+          {removeBtn("conversion")}
         </div>
       )}
 
-      {ctaChoices && ctaChoices.length > 0 && (
+      {ctaChoices && facets.includes("cta") && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
           <span className={styles.muted} style={{ fontWeight: 600 }} title="The button on the ad">
             Call to action
@@ -239,6 +257,8 @@ function MetricFilterBar({
               </button>
             );
           })}
+          {ctaChoices.length === 0 && <span className={styles.muted}>No ads to choose from</span>}
+          {removeBtn("cta")}
         </div>
       )}
 
@@ -666,6 +686,13 @@ export default function CopyAdsPage() {
   // so a chip's number is what picking it would show.
   const [conversionFilter, setConversionFilter] = useState([]);
   const [ctaFilter, setCtaFilter] = useState([]);
+  // the three chip filters are opt-in: nothing shows until a person adds it from "+ Add filter", and removing one clears its selection
+  const [facets, setFacets] = useState([]);
+  const addFacet = (id) => setFacets((f) => (f.includes(id) ? f : [...f, id]));
+  const removeFacet = (id) => {
+    setFacets((f) => f.filter((x) => x !== id));
+    if (id === "type") setAdTypeFilter([]); else if (id === "conversion") setConversionFilter([]); else setCtaFilter([]);
+  };
   const toggleIn = (setter) => (k) => setter((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
   const toggleConversion = toggleIn(setConversionFilter), toggleCta = toggleIn(setCtaFilter);
   const without = (skip) => {
@@ -1078,6 +1105,9 @@ export default function CopyAdsPage() {
             ctaKeys={ctaFilter}
             ctaChoices={ctaChoices}
             onToggleCta={toggleCta}
+            facets={facets}
+            onAddFacet={addFacet}
+            onRemoveFacet={removeFacet}
           />
 
           <div ref={tableRef}>

@@ -94,10 +94,12 @@ const eventLabel = (code) => EVENT_LABEL[code] || words(code);
 export function conversionEventOf(adset) {
   if (!adset || !adset.optimization_goal) return { key: "unknown", label: "Not available" };
   const goal = adset.optimization_goal, po = adset.promoted_object || {}, type = po.custom_event_type || "";
-  if (goal === "VALUE") return type ? { key: `value:${type}`, label: `${type === "PURCHASE" ? "Purchase" : eventLabel(type)} value` } : { key: "value", label: "Value" };
+  // "Other" is Meta's name for a custom pixel event: show the event's own name when the ad set carries it
+  const named = (t) => (t === "OTHER" && po.custom_event_str ? { key: `event:OTHER:${po.custom_event_str}`, label: po.custom_event_str } : null);
+  if (goal === "VALUE") { const n = named(type); return n ? { key: `value:${n.key}`, label: `${n.label} value` } : type ? { key: `value:${type}`, label: `${type === "PURCHASE" ? "Purchase" : eventLabel(type)} value` } : { key: "value", label: "Value" }; }
   if (goal === "OFFSITE_CONVERSIONS") {
-    if (po.custom_conversion_id) return { key: "custom", label: "Custom conversion" };
-    return type ? { key: `event:${type}`, label: eventLabel(type) } : { key: "goal:OFFSITE_CONVERSIONS", label: "Conversions" };
+    if (po.custom_conversion_id) return { key: `custom:${po.custom_conversion_id}`, label: `Custom conversion ${po.custom_conversion_id}` };
+    return named(type) || (type ? { key: `event:${type}`, label: eventLabel(type) } : { key: "goal:OFFSITE_CONVERSIONS", label: "Conversions" });
   }
   return { key: `goal:${goal}`, label: GOAL_LABEL[goal] || words(goal) };
 }
