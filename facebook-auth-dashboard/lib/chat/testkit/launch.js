@@ -19,7 +19,7 @@ import { parseValue, funnelTag, lineKind } from "../../ltplan/metrics";
 import { buildMetaLtReport, buildMtdReport, reportRange, deliveredMetrics } from "../../ltplan/report";
 import { bucketRows, bucketOf } from "../../ltplan/delivered";
 import { summarise } from "../../googleAds";
-import { conversionEventOf, applyConversionFilter, conversionOptions } from "../../copyAdsFilters";
+import { conversionEventOf, applyConversionFilter, conversionOptions, ctaTypesOf, applyCtaFilter, ctaOptions } from "../../copyAdsFilters";
 import { derive, missingInputs, normaliseUnit, plannedByUnit } from "../../googlePlan/metrics";
 import { interpretGooglePlan } from "../../googlePlan/interpret";
 import { suggestLines } from "../../googlePlan/suggest";
@@ -997,6 +997,12 @@ export async function runLaunchTests() {
       ok("Copy Ads conversion event: purchases, purchase value, other events, custom conversions and non-conversion goals are told apart", ev("OFFSITE_CONVERSIONS", { custom_event_type: "PURCHASE" }).label === "Purchases" && ev("VALUE", { custom_event_type: "PURCHASE" }).label === "Purchase value" && ev("OFFSITE_CONVERSIONS", { custom_event_type: "ADD_TO_CART" }).label === "Add to cart" && ev("OFFSITE_CONVERSIONS", { custom_conversion_id: "1" }).key === "custom" && ev("LANDING_PAGE_VIEWS").label === "Landing page views" && ev("VALUE", { custom_event_type: "ADD_TO_CART" }).label === "Add to cart value" && conversionEventOf(null).key === "unknown" && ev("OFFSITE_CONVERSIONS", { custom_event_type: "PURCHASE" }).key !== ev("VALUE", { custom_event_type: "PURCHASE" }).key);
       const adsC = [{ id: 1, conversionEvent: ev("OFFSITE_CONVERSIONS", { custom_event_type: "PURCHASE" }) }, { id: 2, conversionEvent: ev("OFFSITE_CONVERSIONS", { custom_event_type: "PURCHASE" }) }, { id: 3, conversionEvent: ev("VALUE", { custom_event_type: "PURCHASE" }) }, { id: 4, conversionEvent: ev("LINK_CLICKS") }];
       ok("Copy Ads conversion filter: any of the selected events, none selected = all, counts per event", applyConversionFilter(adsC, []).length === 4 && applyConversionFilter(adsC, ["event:PURCHASE"]).length === 2 && applyConversionFilter(adsC, ["event:PURCHASE", "value:PURCHASE"]).length === 3 && conversionOptions(adsC)[0].count === 2 && conversionOptions(adsC).length === 3);
+    }
+    {
+      const cta = (creative) => ctaTypesOf({ creative }).map((x) => x.key).join();
+      ok("Copy Ads call to action: read from single image, video, carousel / template, Advantage+ list and the post's own button; no button when none", cta({ object_story_spec: { link_data: { call_to_action: { type: "SHOP_NOW" } } } }) === "SHOP_NOW" && cta({ object_story_spec: { video_data: { call_to_action: { type: "LEARN_MORE" } } } }) === "LEARN_MORE" && cta({ asset_feed_spec: { call_to_action_types: ["SHOP_NOW", "NOTIFY_ME"] } }) === "SHOP_NOW,NOTIFY_ME" && cta({ call_to_action_type: "SIGN_UP" }) === "SIGN_UP" && cta({}) === "NO_BUTTON" && ctaTypesOf({ creative: { call_to_action_type: "NOTIFY_ME" } })[0].label === "Notify me");
+      const adsT = [{ ctas: ctaTypesOf({ creative: { call_to_action_type: "SHOP_NOW" } }) }, { ctas: ctaTypesOf({ creative: { asset_feed_spec: { call_to_action_types: ["SHOP_NOW", "LEARN_MORE"] } } }) }, { ctas: ctaTypesOf({ creative: {} }) }];
+      ok("Copy Ads CTA filter: ads with any selected button, options only from the loaded ads with their counts", applyCtaFilter(adsT, []).length === 3 && applyCtaFilter(adsT, ["SHOP_NOW"]).length === 2 && applyCtaFilter(adsT, ["LEARN_MORE", "NO_BUTTON"]).length === 2 && ctaOptions(adsT)[0].key === "SHOP_NOW" && ctaOptions(adsT)[0].count === 2 && ctaOptions(adsT).length === 3);
     }
     ok("the MTD workbook has Summary, Media Plan and Meta_Report; the day-on-day type adds Meta Funnel", mSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report" && dSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report,Meta Funnel" && reportFileName(mtd).startsWith("Meta MTD report - Shesha"));
     for (const [label, sheets] of [["MTD", mSheets], ["day-on-day", dSheets]]) {
