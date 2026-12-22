@@ -3877,3 +3877,9 @@ button.stat:hover {
 .fmLink { border: none; background: none; color: var(--purple); font-weight: 700; font-size: 12px; cursor: pointer; padding: 0; }
 .fmLink:disabled { color: var(--t3); cursor: default; }
 .fmEmpty { padding: 14px 12px; font-size: 12.5px; color: var(--t3); }
+.fmTriggerPending { border-style: dashed; }
+.fmField { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 0; font-size: 11px; font-weight: 700; color: var(--t3); text-transform: uppercase; letter-spacing: 0.4px; }
+.fmOps { display: flex; gap: 4px; flex-wrap: wrap; }
+.fmOp { min-width: 34px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: none; color: var(--t2); font-size: 13px; font-weight: 700; cursor: pointer; }
+.fmOp:hover { background: rgba(var(--purple-rgb), 0.08); }
+.fmOpOn { background: rgba(var(--purple-rgb), 0.12); border-color: rgba(var(--purple-rgb), 0.35); color: var(--purple); }
