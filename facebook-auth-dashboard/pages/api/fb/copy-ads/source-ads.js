@@ -3,6 +3,7 @@ import { authOptions } from "../../auth/[...nextauth]";
 import { fetchCopyableAds, classifyAd, adTypeTags, DEFAULT_COPY_METRIC_KEYS } from "@/lib/adCopy";
 import { normalizeStatus } from "@/lib/statusNormalize";
 import { deriveRowMetrics } from "@/lib/insightsMetrics";
+import { conversionEventOf } from "@/lib/copyAdsFilters";
 
 // Account-wide ad browser for the Copy Ads feature. There's no other
 // "browse every ad in an account" picker anywhere in this app — every other
@@ -79,6 +80,7 @@ export default async function handler(req, res) {
       kind,
       isBrandedContent: !!isBrandedContent,
       adTypes: adTypeTags(ad),
+      conversionEvent: conversionEventOf(ad.adset),   // what the ad set is optimised for (Purchases, Purchase value, Add to cart, Landing page views, ...)
       ...deriveRowMetrics(insightsByAdId.get(ad.id) || {}, metricKeys, []),
     };
   }

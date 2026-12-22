@@ -2144,3 +2144,5 @@ Upload: empty template rows are skipped (2026-12-18). Krafted Millets' file has 
 - `GET /api/lt-plan/overview` rows now carry `pair` and `googlePlan`.
 
 - Overview: the row "Report" button is gone (reports are made from the selection bar, with Google when paired; the Meta Ads tab is for Meta-only reports). The last picked report type and the Google checkbox are remembered per person (localStorage keyed by their email, so per browser), in the Overview and the Meta Ads tab.
+
+- Copy Ads (Ad level): a new "Optimised for" chip row in the Filter results card filters the ads by their ad set's conversion event (Purchases, Purchase value, Add to cart, Leads, Custom conversion, Landing page views, ...; `conversionEventOf` in `lib/copyAdsFilters.js`, read from the ad set's optimization_goal + promoted_object in `copyAdFields`). Several chips = any of them. The ad count, the table and select-all follow it, and the Ad type chip counts follow the conversion selection (and the other way round). Ad Set / Campaign levels not done yet.

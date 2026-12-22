@@ -19,6 +19,7 @@ import { parseValue, funnelTag, lineKind } from "../../ltplan/metrics";
 import { buildMetaLtReport, buildMtdReport, reportRange, deliveredMetrics } from "../../ltplan/report";
 import { bucketRows, bucketOf } from "../../ltplan/delivered";
 import { summarise } from "../../googleAds";
+import { conversionEventOf, applyConversionFilter, conversionOptions } from "../../copyAdsFilters";
 import { derive, missingInputs, normaliseUnit, plannedByUnit } from "../../googlePlan/metrics";
 import { interpretGooglePlan } from "../../googlePlan/interpret";
 import { suggestLines } from "../../googlePlan/suggest";
@@ -990,6 +991,12 @@ export async function runLaunchTests() {
       const wsheets = googleAdsSheets(withPlan);
       const wr = wsheets.find((x) => x.name === "Google_Report");
       ok("with a plan the export gains a Media Plan sheet and fills Planned next to Delivered (a planned ad unit with no delivery still gets a row)", wsheets.map((x) => x.name).join() === "Summary,Google_Report,Media Plan,Raw_Google" && wr.rows.filter((r) => ["SERP", "Dgen", "Video"].includes(r[1])).length === 3 && wr.rows.find((r) => r[1] === "SERP")[10]?.v === 1000000 && wr.rows.find((r) => r[1] === "SERP")[11]?.v === 100);
+    }
+    {
+      const ev = (g, po) => conversionEventOf({ optimization_goal: g, promoted_object: po });
+      ok("Copy Ads conversion event: purchases, purchase value, other events, custom conversions and non-conversion goals are told apart", ev("OFFSITE_CONVERSIONS", { custom_event_type: "PURCHASE" }).label === "Purchases" && ev("VALUE", { custom_event_type: "PURCHASE" }).label === "Purchase value" && ev("OFFSITE_CONVERSIONS", { custom_event_type: "ADD_TO_CART" }).label === "Add to cart" && ev("OFFSITE_CONVERSIONS", { custom_conversion_id: "1" }).key === "custom" && ev("LANDING_PAGE_VIEWS").label === "Landing page views" && ev("VALUE", { custom_event_type: "ADD_TO_CART" }).label === "Add to cart value" && conversionEventOf(null).key === "unknown" && ev("OFFSITE_CONVERSIONS", { custom_event_type: "PURCHASE" }).key !== ev("VALUE", { custom_event_type: "PURCHASE" }).key);
+      const adsC = [{ id: 1, conversionEvent: ev("OFFSITE_CONVERSIONS", { custom_event_type: "PURCHASE" }) }, { id: 2, conversionEvent: ev("OFFSITE_CONVERSIONS", { custom_event_type: "PURCHASE" }) }, { id: 3, conversionEvent: ev("VALUE", { custom_event_type: "PURCHASE" }) }, { id: 4, conversionEvent: ev("LINK_CLICKS") }];
+      ok("Copy Ads conversion filter: any of the selected events, none selected = all, counts per event", applyConversionFilter(adsC, []).length === 4 && applyConversionFilter(adsC, ["event:PURCHASE"]).length === 2 && applyConversionFilter(adsC, ["event:PURCHASE", "value:PURCHASE"]).length === 3 && conversionOptions(adsC)[0].count === 2 && conversionOptions(adsC).length === 3);
     }
     ok("the MTD workbook has Summary, Media Plan and Meta_Report; the day-on-day type adds Meta Funnel", mSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report" && dSheets.map((x) => x.name).join() === "Summary,Media Plan,Meta_Report,Meta Funnel" && reportFileName(mtd).startsWith("Meta MTD report - Shesha"));
     for (const [label, sheets] of [["MTD", mSheets], ["day-on-day", dSheets]]) {

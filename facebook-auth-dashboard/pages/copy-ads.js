@@ -19,7 +19,7 @@ import { useAccounts } from "@/components/AccountProvider";
 import { RANGE_PRESETS, computeRange } from "@/lib/dateRanges";
 import { DEFAULT_COPY_METRIC_KEYS } from "@/lib/adCopy";
 import { METRIC_CATALOG, formatMetricValue } from "@/lib/insightsMetrics";
-import { METRIC_FILTER_OPERATORS, applyResultFilters, AD_TYPE_OPTIONS, applyAdTypeFilter } from "@/lib/copyAdsFilters";
+import { METRIC_FILTER_OPERATORS, applyResultFilters, AD_TYPE_OPTIONS, applyAdTypeFilter, applyConversionFilter, conversionOptions } from "@/lib/copyAdsFilters";
 import { fetchWithTimeout, parseJsonResponse, responseError } from "@/lib/fetchJson";
 import { getCopyAdsQueryPanelCollapsed, setCopyAdsQueryPanelCollapsed } from "@/lib/clientStorage";
 import styles from "@/styles/Home.module.css";
@@ -159,6 +159,9 @@ function MetricFilterBar({
   adTypes,
   adTypeCounts,
   onToggleAdType,
+  conversionKeys,
+  conversionChoices,
+  onToggleConversion,
 }) {
   return (
     <div className={styles.card} style={{ padding: 12, marginBottom: 20 }}>
@@ -198,6 +201,22 @@ function MetricFilterBar({
                 onClick={() => onToggleAdType(o.value)}
               >
                 {o.label} <span style={{ opacity: 0.7 }}>{adTypeCounts[o.value] || 0}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {conversionChoices && conversionChoices.length > 0 && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+          <span className={styles.muted} style={{ fontWeight: 600 }} title="What the ad's ad set is optimised for">
+            Optimised for
+          </span>
+          {conversionChoices.map((o) => {
+            const on = conversionKeys.includes(o.key);
+            return (
+              <button key={o.key} type="button" className={on ? styles.btnPrimary : styles.btnSecondary} aria-pressed={on} onClick={() => onToggleConversion(o.key)}>
+                {o.label} <span style={{ opacity: 0.7 }}>{o.count}</span>
               </button>
             );
           })}
@@ -624,9 +643,19 @@ export default function CopyAdsPage() {
   function toggleAdType(t) {
     setAdTypeFilter((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
   }
+  // "Optimised for": the conversion event of each ad's ad set. Each facet's counts follow the other one's selection, so a chip's number is what picking it would show.
+  const [conversionFilter, setConversionFilter] = useState([]);
+  function toggleConversion(k) {
+    setConversionFilter((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
+  }
   const adTypeCounts = {};
-  for (const a of ads) for (const t of a.adTypes || []) adTypeCounts[t] = (adTypeCounts[t] || 0) + 1;
-  const filteredAds = applyAdTypeFilter(applyResultFilters(ads, appliedConditions, metricKeys), adTypeFilter);
+  for (const a of applyConversionFilter(ads, conversionFilter)) for (const t of a.adTypes || []) adTypeCounts[t] = (adTypeCounts[t] || 0) + 1;
+  const conversionChoices = (() => {
+    const list = conversionOptions(applyAdTypeFilter(ads, adTypeFilter));
+    for (const k of conversionFilter) if (!list.some((o) => o.key === k)) { const l = conversionOptions(ads).find((o) => o.key === k); if (l) list.push({ ...l, count: 0 }); }
+    return list;
+  })();
+  const filteredAds = applyConversionFilter(applyAdTypeFilter(applyResultFilters(ads, appliedConditions, metricKeys), adTypeFilter), conversionFilter);
 
   // "Select all" only ever acts on what's currently visible (filtered) and
   // actually selectable (copyable) — same scope `toggle` already enforces
@@ -1018,6 +1047,9 @@ export default function CopyAdsPage() {
             adTypes={adTypeFilter}
             adTypeCounts={adTypeCounts}
             onToggleAdType={toggleAdType}
+            conversionKeys={conversionFilter}
+            conversionChoices={conversionChoices}
+            onToggleConversion={toggleConversion}
           />
 
           <div ref={tableRef}>
@@ -1028,7 +1060,7 @@ export default function CopyAdsPage() {
               defaultSortDir="asc"
               searchable
               searchKeys={["name", "campaignName", "adsetName"]}
-              emptyMessage={appliedConditions.length > 0 || adTypeFilter.length > 0 ? "No ads match the current filters." : "No ads found in this account."}
+              emptyMessage={appliedConditions.length > 0 || adTypeFilter.length > 0 || conversionFilter.length > 0 ? "No ads match the current filters." : "No ads found in this account."}
               fixedColumnWidths
               maxHeight={tableMaxHeight}
             />
