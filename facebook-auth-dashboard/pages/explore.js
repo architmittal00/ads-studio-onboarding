@@ -2338,8 +2338,7 @@ export default function Explore() {
           <span className={styles.muted} style={{ fontWeight: 600 }}>Filter results</span>
           {facetBusy && <span className={styles.muted} style={{ fontSize: 12 }}>Reading the ads…</span>}
           {facetError && <span style={{ fontSize: 12, color: "#b45309" }}>{facetError}</span>}
-        </div>
-        <div className={styles.fmBar}>
+        <div className={styles.fmInline}>
           {draftConditions.map((c) => (
             <MetricPill
               key={c.id}
@@ -2380,6 +2379,7 @@ export default function Explore() {
               Clear all
             </button>
           )}
+        </div>
         </div>
       </div>
     );
