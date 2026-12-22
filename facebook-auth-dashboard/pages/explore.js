@@ -231,6 +231,8 @@ const METRIC_FILTER_OPERATOR_WORDS = {
 };
 
 // What Report format filters by: nothing.
+// the row ids a search also matches: its own id and, further down the tree, the campaign / ad set / ad it belongs to
+const ID_SEARCH_KEYS = ["entityId", "campaignId", "adsetId", "adId"];
 const NO_RESULT_FILTERS = { metricConditions: [], statusValues: null, needsAttention: false, adTypes: [], conversions: [], ctas: [] };
 // Ad type / Optimised for / Call to action: read from each ad (or its ad set) in the background once a person adds such a filter (see loadFacets).
 
@@ -3878,7 +3880,7 @@ function ExploreResultsTable({
   // not their own names match. Unloaded (never expanded) children can't be
   // searched — they haven't been fetched.
   function selfMatches(row, term) {
-    return leadingColumns.some((c) => String(row[c.key] ?? "").toLowerCase().includes(term));
+    return [...leadingColumns.map((c) => c.key), ...ID_SEARCH_KEYS].some((key) => String(row[key] ?? "").toLowerCase().includes(term));
   }
   function subtreeMatches(row, term) {
     if (selfMatches(row, term)) return true;
@@ -3899,7 +3901,7 @@ function ExploreResultsTable({
       // Also matches the child's parent names (campaign/ad set): the top-level
       // row was found by this same search, so its children must not vanish
       // just because their own name lacks the term.
-      const keys = [...leadingColumns.map((c) => c.key), "campaignName", "adsetName"];
+      const keys = [...leadingColumns.map((c) => c.key), "campaignName", "adsetName", ...ID_SEARCH_KEYS];
       out = out.filter((row) => keys.some((key) => String(row[key] ?? "").toLowerCase().includes(term)));
     }
     const col = columns.find((c) => c.key === childSort.key);
@@ -4935,11 +4937,11 @@ function ExploreResultsTable({
           initialFirstColFrozen={tableFirstColFrozen}
           maxHeight={480}
           searchable={!reportFormat}
-          searchKeys={leadingColumns.map((c) => c.key)}
+          searchKeys={[...leadingColumns.map((c) => c.key), ...ID_SEARCH_KEYS]}
           searchMatch={drillDownEnabled ? subtreeMatches : undefined}
           searchVersion={expansions}
           rowKey={(row) => `${row.accountId ?? ""}|${row.entityId ?? row.label ?? ""}|${row.breakdownLabel ?? ""}|${row.date ?? ""}`}
-          searchPlaceholder="Search rows…"
+          searchPlaceholder="Search rows, or paste an ad / ad set / campaign ID…"
           resizableColumns
           renderRowExtra={drillDownEnabled || timePivotEnabled ? renderRowExtra : undefined}
           onSortChange={(key, dir) => {

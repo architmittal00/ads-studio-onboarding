@@ -913,6 +913,10 @@ export default async function handler(req, res) {
         campaignName: needsRollup ? null : row.campaign_name ?? null,
         adsetName: needsRollup ? null : row.adset_name ?? null,
         adName: needsRollup ? null : row.ad_name ?? null,
+        // the ids of the row's campaign / ad set / ad (null for a rollup), so a view can be searched by any of them
+        campaignId: needsRollup ? null : row.campaign_id ?? null,
+        adsetId: needsRollup ? null : row.adset_id ?? null,
+        adId: needsRollup ? null : row.ad_id ?? null,
         ...metrics,
       };
       if (row.date_start) out.date = row.date_start;
