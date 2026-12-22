@@ -64,7 +64,7 @@ export default function ExploreMobileList({
   const visibleRows = useMemo(() => {
     const term = (search || "").trim().toLowerCase();
     let out = rows;
-    if (term) out = out.filter((r) => `${getTitle(r)} ${getSubtitle(r)}`.toLowerCase().includes(term));
+    if (term) out = out.filter((r) => `${getTitle(r)} ${getSubtitle(r)} ${r.entityId || ""} ${r.campaignId || ""} ${r.adsetId || ""} ${r.adId || ""}`.toLowerCase().includes(term));
     if (!activeSort) return out;
     const getValue = activeSort.sortValue || ((r) => r[activeSort.key]);
     const copy = [...out];
