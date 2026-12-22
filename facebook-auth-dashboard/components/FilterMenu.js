@@ -35,7 +35,7 @@ export function AddFilterMenu({ options, onPick }) {
 }
 
 /** One active filter. options: [{ key, label, count }]; selected: keys. */
-export function FilterPill({ label, options, selected, onToggle, onClear, onRemove, autoOpen }) {
+export function FilterPill({ label, options, selected, onToggle, onClear, onRemove, autoOpen, emptyText = "No ads to choose from" }) {
   const [open, setOpen] = useState(!!autoOpen);
   const [q, setQ] = useState("");
   const ref = useRef(null);
@@ -55,7 +55,7 @@ export function FilterPill({ label, options, selected, onToggle, onClear, onRemo
         <div className={styles.fmPop} role="listbox" aria-label={label}>
           {options.length > 8 && <input className={styles.fmSearch} autoFocus placeholder={`Search ${label.toLowerCase()}…`} value={q} onChange={(e) => setQ(e.target.value)} />}
           <div className={styles.fmList}>
-            {shown.length === 0 && <div className={styles.fmEmpty}>{options.length ? "Nothing matches" : "No ads to choose from"}</div>}
+            {shown.length === 0 && <div className={styles.fmEmpty}>{options.length ? "Nothing matches" : emptyText}</div>}
             {shown.map((o) => {
               const on = selected.includes(o.key);
               return (
@@ -81,7 +81,7 @@ export function FilterPill({ label, options, selected, onToggle, onClear, onRemo
  * One metric condition ("Spend ≥ 500"): the pill opens an editor with the metric, the comparison and the number. Apply commits the draft (the table only changes then);
  * a pill with a dashed border has a change that is not applied yet.
  */
-export function MetricPill({ condition, metrics, operators, onChange, onApply, onRemove, pending, autoOpen }) {
+export function MetricPill({ condition, metrics, operators, bases, onChange, onApply, onRemove, pending, autoOpen }) {
   const [open, setOpen] = useState(!!autoOpen);
   useEffect(() => { if (autoOpen) setOpen(true); }, [autoOpen]);   // a filter just added opens its editor even though the pill mounted a moment earlier
   const ref = useRef(null);
@@ -94,7 +94,7 @@ export function MetricPill({ condition, metrics, operators, onChange, onApply, o
     <span className={styles.fmWrap} ref={ref}>
       <span className={`${styles.fmTrigger} ${styles.fmTriggerOn} ${pending ? styles.fmTriggerPending : ""}`} style={{ paddingRight: 8 }} title={pending ? "Not applied yet: press Apply" : undefined}>
         <button type="button" className={styles.fmTriggerText} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)} style={{ border: "none", background: "none", color: "inherit", font: "inherit", cursor: "pointer", padding: 0 }}>
-          {metric?.label || condition.metricKey} {op?.label} <span style={{ fontWeight: 600 }}>{value}</span> <span className={styles.fmCaret}>▼</span>
+          {metric?.label || condition.metricKey}{condition.basis === "change" ? " (% change)" : ""} {op?.label} <span style={{ fontWeight: 600 }}>{value}{condition.basis === "change" && value !== "…" ? "%" : ""}</span> <span className={styles.fmCaret}>▼</span>
         </button>
         <button type="button" className={styles.fmX} aria-label="Remove this metric filter" onClick={onRemove}>×</button>
       </span>
@@ -105,6 +105,13 @@ export function MetricPill({ condition, metrics, operators, onChange, onApply, o
               {metrics.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
             </select>
           </label>
+          {bases && (
+            <div className={styles.fmField}>Compare
+              <div className={styles.fmOps} role="radiogroup" aria-label="Compare the">
+                {bases.map((b) => <button key={b.value} type="button" role="radio" aria-checked={(condition.basis || "value") === b.value} className={`${styles.fmOp} ${(condition.basis || "value") === b.value ? styles.fmOpOn : ""}`} onClick={() => onChange({ basis: b.value })}>{b.label}</button>)}
+              </div>
+            </div>
+          )}
           <div className={styles.fmField}>Is
             <div className={styles.fmOps} role="radiogroup" aria-label="Comparison">
               {operators.map((o) => <button key={o.value} type="button" role="radio" aria-checked={condition.operator === o.value} className={`${styles.fmOp} ${condition.operator === o.value ? styles.fmOpOn : ""}`} onClick={() => onChange({ operator: o.value })}>{o.label}</button>)}
