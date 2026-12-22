@@ -19,7 +19,7 @@ import { useAccounts } from "@/components/AccountProvider";
 import { RANGE_PRESETS, computeRange } from "@/lib/dateRanges";
 import { DEFAULT_COPY_METRIC_KEYS } from "@/lib/adCopy";
 import { METRIC_CATALOG, formatMetricValue } from "@/lib/insightsMetrics";
-import { AddFilterMenu, FilterPill } from "@/components/FilterMenu";
+import { AddFilterMenu, FilterPill, MetricPill } from "@/components/FilterMenu";
 import { METRIC_FILTER_OPERATORS, applyResultFilters, AD_TYPE_OPTIONS, applyAdTypeFilter, applyConversionFilter, conversionOptions, applyCtaFilter, ctaOptions } from "@/lib/copyAdsFilters";
 import { fetchWithTimeout, parseJsonResponse, responseError } from "@/lib/fetchJson";
 import { getCopyAdsQueryPanelCollapsed, setCopyAdsQueryPanelCollapsed } from "@/lib/clientStorage";
@@ -156,6 +156,7 @@ function MetricFilterBar({
   onAddCondition,
   onUpdateCondition,
   onRemoveCondition,
+  onClearConditions,
   onApply,
   adTypes,
   adTypeCounts,
@@ -172,6 +173,10 @@ function MetricFilterBar({
 }) {
   const FACET_NAMES = { type: "Ad type", conversion: "Optimised for", cta: "Call to action" };
   const [justAdded, setJustAdded] = useState("");
+  const [openCond, setOpenCond] = useState(null), [wantOpen, setWantOpen] = useState(false);
+  // a metric filter just added opens its editor straight away
+  useEffect(() => { if (wantOpen && draftConditions.length) { setOpenCond(draftConditions[draftConditions.length - 1].id); setWantOpen(false); } }, [draftConditions.length]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const numericMetrics = metricKeys.filter((k) => PICKER_METRIC_CATALOG.find((m) => m.key === k)?.format !== "text").map((k) => ({ key: k, label: PICKER_METRIC_CATALOG.find((m) => m.key === k)?.label || k }));
   const FACET_OPTIONS = {
     type: AD_TYPE_OPTIONS.filter((o) => (adTypes || []).includes(o.value) || (adTypeCounts?.[o.value] || 0) > 0).map((o) => ({ key: o.value, label: o.label, count: adTypeCounts?.[o.value] || 0 })),
     conversion: conversionChoices || [],
@@ -192,70 +197,44 @@ function MetricFilterBar({
             : `${filteredCount} of ${totalCount} ${itemLabel}${totalCount === 1 ? "" : "s"}`}
           {loading && " · loading…"}
         </span>
-        <button type="button" className={styles.btnSecondary} onClick={onAddCondition}>
-          + Metric filter
-        </button>
-        {(draftConditions.length > 0 || hasPendingFilterChanges) && (
-          <button type="button" className={styles.btnPrimary} disabled={!hasPendingFilterChanges} onClick={onApply}>
-            Apply Filters
+      </div>
+
+      <div className={styles.fmBar}>
+        {draftConditions.map((c) => (
+          <MetricPill
+            key={c.id}
+            condition={c}
+            metrics={numericMetrics}
+            operators={METRIC_FILTER_OPERATORS}
+            onChange={(patch) => onUpdateCondition(c.id, patch)}
+            onApply={onApply}
+            onRemove={() => onRemoveCondition(c.id)}
+            pending={hasPendingFilterChanges}
+            autoOpen={openCond === c.id}
+          />
+        ))}
+        {adTypes && facets.map((id) => (
+          <FilterPill
+            key={id}
+            label={FACET_NAMES[id]}
+            options={FACET_OPTIONS[id]}
+            selected={FACET_SELECTED[id]}
+            onToggle={FACET_TOGGLE[id]}
+            onClear={() => FACET_CLEAR[id]()}
+            onRemove={() => onRemoveFacet(id)}
+            autoOpen={justAdded === id}
+          />
+        ))}
+        <AddFilterMenu
+          options={[{ id: "metric", label: "Metric (spend, CTR, purchases…)" }, ...(adTypes ? Object.entries(FACET_NAMES).filter(([id]) => !facets.includes(id)).map(([id, label]) => ({ id, label })) : [])]}
+          onPick={(id) => { if (id === "metric") { setWantOpen(true); onAddCondition(); } else { setJustAdded(id); onAddFacet(id); } }}
+        />
+        {(draftConditions.length > 0 || (adTypes && facets.length > 0)) && (
+          <button type="button" className={styles.fmLink} onClick={() => { onClearConditions(); if (adTypes) facets.forEach((id) => FACET_CLEAR[id]()); }}>
+            Clear all
           </button>
         )}
       </div>
-
-      {adTypes && (
-        <div className={styles.fmBar}>
-          {facets.map((id) => (
-            <FilterPill
-              key={id}
-              label={FACET_NAMES[id]}
-              options={FACET_OPTIONS[id]}
-              selected={FACET_SELECTED[id]}
-              onToggle={FACET_TOGGLE[id]}
-              onClear={() => FACET_CLEAR[id]()}
-              onRemove={() => onRemoveFacet(id)}
-              autoOpen={justAdded === id}
-            />
-          ))}
-          <AddFilterMenu options={Object.entries(FACET_NAMES).filter(([id]) => !facets.includes(id)).map(([id, label]) => ({ id, label }))} onPick={(id) => { setJustAdded(id); onAddFacet(id); }} />
-          {facets.length > 0 && <button type="button" className={styles.fmLink} onClick={() => facets.forEach((id) => FACET_CLEAR[id]())}>Clear all</button>}
-        </div>
-      )}
-
-      {draftConditions.length > 0 && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
-          {draftConditions.map((c) => (
-            <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <select className={styles.select} value={c.metricKey} onChange={(e) => onUpdateCondition(c.id, { metricKey: e.target.value })}>
-                {metricKeys
-                  .filter((k) => PICKER_METRIC_CATALOG.find((m) => m.key === k)?.format !== "text")
-                  .map((k) => (
-                    <option key={k} value={k}>
-                      {PICKER_METRIC_CATALOG.find((m) => m.key === k)?.label || k}
-                    </option>
-                  ))}
-              </select>
-              <select className={styles.select} value={c.operator} onChange={(e) => onUpdateCondition(c.id, { operator: e.target.value })}>
-                {METRIC_FILTER_OPERATORS.map((op) => (
-                  <option key={op.value} value={op.value}>
-                    {op.label}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="number"
-                className={styles.select}
-                style={{ width: 110 }}
-                value={c.value}
-                onChange={(e) => onUpdateCondition(c.id, { value: e.target.value === "" ? "" : Number(e.target.value) })}
-                onKeyDown={(e) => e.key === "Enter" && onApply()}
-              />
-              <button type="button" className={styles.btnSecondary} onClick={() => onRemoveCondition(c.id)} aria-label="Remove filter">
-                <CloseIcon size={12} />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -464,6 +443,10 @@ export default function CopyAdsPage() {
     const next = draftConditions.filter((c) => c.id !== id);
     setDraftConditions(next);
     setAppliedConditions(next);
+  }
+  function clearAllConditions() {
+    setDraftConditions([]);
+    setAppliedConditions([]);
   }
   function applyMetricFilters() {
     setAppliedConditions(draftConditions);
@@ -952,6 +935,7 @@ export default function CopyAdsPage() {
             onAddCondition={addDraftCondition}
             onUpdateCondition={updateDraftCondition}
             onRemoveCondition={removeDraftCondition}
+            onClearConditions={clearAllConditions}
             onApply={applyMetricFilters}
           />
           <div ref={tableRef}>
@@ -1001,6 +985,7 @@ export default function CopyAdsPage() {
             onAddCondition={addDraftCondition}
             onUpdateCondition={updateDraftCondition}
             onRemoveCondition={removeDraftCondition}
+            onClearConditions={clearAllConditions}
             onApply={applyMetricFilters}
           />
           <div ref={tableRef}>
@@ -1054,6 +1039,7 @@ export default function CopyAdsPage() {
             onAddCondition={addDraftCondition}
             onUpdateCondition={updateDraftCondition}
             onRemoveCondition={removeDraftCondition}
+            onClearConditions={clearAllConditions}
             onApply={applyMetricFilters}
             adTypes={adTypeFilter}
             adTypeCounts={adTypeCounts}
