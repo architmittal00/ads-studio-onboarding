@@ -3883,3 +3883,6 @@ button.stat:hover {
 .fmOp { min-width: 34px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: none; color: var(--t2); font-size: 13px; font-weight: 700; cursor: pointer; }
 .fmOp:hover { background: rgba(var(--purple-rgb), 0.08); }
 .fmOpOn { background: rgba(var(--purple-rgb), 0.12); border-color: rgba(var(--purple-rgb), 0.35); color: var(--purple); }
+
+/* the filter pills sit on the same row as the "Filter results" label */
+.fmInline { display: contents; }

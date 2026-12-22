@@ -197,9 +197,7 @@ function MetricFilterBar({
             : `${filteredCount} of ${totalCount} ${itemLabel}${totalCount === 1 ? "" : "s"}`}
           {loading && " · loading…"}
         </span>
-      </div>
-
-      <div className={styles.fmBar}>
+      <div className={styles.fmInline}>
         {draftConditions.map((c) => (
           <MetricPill
             key={c.id}
@@ -234,6 +232,7 @@ function MetricFilterBar({
             Clear all
           </button>
         )}
+      </div>
       </div>
     </div>
   );
