@@ -83,6 +83,7 @@ export function FilterPill({ label, options, selected, onToggle, onClear, onRemo
  */
 export function MetricPill({ condition, metrics, operators, onChange, onApply, onRemove, pending, autoOpen }) {
   const [open, setOpen] = useState(!!autoOpen);
+  useEffect(() => { if (autoOpen) setOpen(true); }, [autoOpen]);   // a filter just added opens its editor even though the pill mounted a moment earlier
   const ref = useRef(null);
   useDismiss(open, setOpen, ref);
   const metric = metrics.find((m) => m.key === condition.metricKey);
