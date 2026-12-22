@@ -73,3 +73,44 @@ export function applyAdTypeFilter(rows, selected) {
   if (!rows || !selected || selected.length === 0) return rows;
   return rows.filter((row) => (row.adTypes || []).some((t) => selected.includes(t)));
 }
+
+// ── Conversion event (what an ad set is optimised for) for the Ad level's picker ──
+// Each ad carries `conversionEvent: { key, label }`, worked out from its ad set's optimization_goal and promoted_object (see conversionEventOf).
+const EVENT_LABEL = {
+  PURCHASE: "Purchases", ADD_TO_CART: "Add to cart", INITIATED_CHECKOUT: "Initiate checkout", LEAD: "Leads", COMPLETE_REGISTRATION: "Registrations", ADD_PAYMENT_INFO: "Add payment info",
+  VIEW_CONTENT: "View content", SEARCH: "Search", ADD_TO_WISHLIST: "Add to wishlist", SUBSCRIBE: "Subscribe", START_TRIAL: "Start trial", SUBMIT_APPLICATION: "Submit application",
+  CONTACT: "Contact", SCHEDULE: "Schedule", OTHER: "Other event", CONTENT_VIEW: "View content", FIND_LOCATION: "Find location", DONATE: "Donate",
+};
+const GOAL_LABEL = {
+  LANDING_PAGE_VIEWS: "Landing page views", LINK_CLICKS: "Link clicks", IMPRESSIONS: "Impressions", REACH: "Reach", THRUPLAY: "ThruPlay", POST_ENGAGEMENT: "Post engagement",
+  PAGE_LIKES: "Page likes", LEAD_GENERATION: "Lead forms", QUALITY_LEAD: "Quality leads", CONVERSATIONS: "Conversations", APP_INSTALLS: "App installs", VIDEO_VIEWS: "Video views",
+  AD_RECALL_LIFT: "Ad recall lift", ENGAGED_USERS: "Engaged users", VISIT_INSTAGRAM_PROFILE: "Instagram profile visits", QUALITY_CALL: "Quality calls", PROFILE_VISIT: "Profile visits",
+  OFFSITE_CONVERSIONS: "Conversions", VALUE: "Value", NONE: "No goal",
+};
+const words = (code) => String(code || "").toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const eventLabel = (code) => EVENT_LABEL[code] || words(code);
+
+/** The ad set's optimisation target as { key, label }: "Purchases", "Purchase value" (value optimisation), another event ("Add to cart"), "Custom conversion", or its non-conversion goal ("Landing page views"). */
+export function conversionEventOf(adset) {
+  if (!adset || !adset.optimization_goal) return { key: "unknown", label: "Not available" };
+  const goal = adset.optimization_goal, po = adset.promoted_object || {}, type = po.custom_event_type || "";
+  if (goal === "VALUE") return type ? { key: `value:${type}`, label: `${type === "PURCHASE" ? "Purchase" : eventLabel(type)} value` } : { key: "value", label: "Value" };
+  if (goal === "OFFSITE_CONVERSIONS") {
+    if (po.custom_conversion_id) return { key: "custom", label: "Custom conversion" };
+    return type ? { key: `event:${type}`, label: eventLabel(type) } : { key: "goal:OFFSITE_CONVERSIONS", label: "Conversions" };
+  }
+  return { key: `goal:${goal}`, label: GOAL_LABEL[goal] || words(goal) };
+}
+
+/** Keeps the ads whose conversion event is one of the selected keys (nothing selected = all). */
+export function applyConversionFilter(rows, selected) {
+  if (!rows || !selected || selected.length === 0) return rows;
+  return rows.filter((row) => selected.includes(row.conversionEvent?.key));
+}
+
+/** The distinct conversion events among rows, with how many ads each: [{ key, label, count }], most ads first. */
+export function conversionOptions(rows) {
+  const m = new Map();
+  for (const r of rows || []) { const e = r.conversionEvent; if (!e) continue; const x = m.get(e.key) || { key: e.key, label: e.label, count: 0 }; x.count += 1; m.set(e.key, x); }
+  return [...m.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
