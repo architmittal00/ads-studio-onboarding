@@ -19,6 +19,7 @@ import { useAccounts } from "@/components/AccountProvider";
 import { RANGE_PRESETS, computeRange } from "@/lib/dateRanges";
 import { DEFAULT_COPY_METRIC_KEYS } from "@/lib/adCopy";
 import { METRIC_CATALOG, formatMetricValue } from "@/lib/insightsMetrics";
+import { AddFilterMenu, FilterPill } from "@/components/FilterMenu";
 import { METRIC_FILTER_OPERATORS, applyResultFilters, AD_TYPE_OPTIONS, applyAdTypeFilter, applyConversionFilter, conversionOptions, applyCtaFilter, ctaOptions } from "@/lib/copyAdsFilters";
 import { fetchWithTimeout, parseJsonResponse, responseError } from "@/lib/fetchJson";
 import { getCopyAdsQueryPanelCollapsed, setCopyAdsQueryPanelCollapsed } from "@/lib/clientStorage";
@@ -170,11 +171,15 @@ function MetricFilterBar({
   onRemoveFacet,
 }) {
   const FACET_NAMES = { type: "Ad type", conversion: "Optimised for", cta: "Call to action" };
-  const removeBtn = (id) => (
-    <button type="button" className={styles.btnSecondary} style={{ padding: "2px 10px", fontSize: 12 }} aria-label={`Remove the ${FACET_NAMES[id]} filter`} onClick={() => onRemoveFacet(id)}>
-      Remove
-    </button>
-  );
+  const [justAdded, setJustAdded] = useState("");
+  const FACET_OPTIONS = {
+    type: AD_TYPE_OPTIONS.filter((o) => (adTypes || []).includes(o.value) || (adTypeCounts?.[o.value] || 0) > 0).map((o) => ({ key: o.value, label: o.label, count: adTypeCounts?.[o.value] || 0 })),
+    conversion: conversionChoices || [],
+    cta: ctaChoices || [],
+  };
+  const FACET_SELECTED = { type: adTypes || [], conversion: conversionKeys || [], cta: ctaKeys || [] };
+  const FACET_TOGGLE = { type: onToggleAdType, conversion: onToggleConversion, cta: onToggleCta };
+  const FACET_CLEAR = { type: () => (adTypes || []).forEach((k) => onToggleAdType(k)), conversion: () => (conversionKeys || []).forEach((k) => onToggleConversion(k)), cta: () => (ctaKeys || []).forEach((k) => onToggleCta(k)) };
   return (
     <div className={styles.card} style={{ padding: 12, marginBottom: 20 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -190,12 +195,6 @@ function MetricFilterBar({
         <button type="button" className={styles.btnSecondary} onClick={onAddCondition}>
           + Metric filter
         </button>
-        {adTypes && Object.keys(FACET_NAMES).some((id) => !facets.includes(id)) && (
-          <select className={styles.select} value="" aria-label="Add a filter" onChange={(e) => e.target.value && onAddFacet(e.target.value)} style={{ width: "auto" }}>
-            <option value="">+ Add filter…</option>
-            {Object.entries(FACET_NAMES).filter(([id]) => !facets.includes(id)).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-          </select>
-        )}
         {(draftConditions.length > 0 || hasPendingFilterChanges) && (
           <button type="button" className={styles.btnPrimary} disabled={!hasPendingFilterChanges} onClick={onApply}>
             Apply Filters
@@ -203,62 +202,22 @@ function MetricFilterBar({
         )}
       </div>
 
-      {adTypes && facets.includes("type") && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
-          <span className={styles.muted} style={{ fontWeight: 600 }}>
-            Ad type
-          </span>
-          {AD_TYPE_OPTIONS.filter((o) => adTypes.includes(o.value) || (adTypeCounts[o.value] || 0) > 0).map((o) => {
-            const on = adTypes.includes(o.value);
-            return (
-              <button
-                key={o.value}
-                type="button"
-                className={on ? styles.btnPrimary : styles.btnSecondary}
-                aria-pressed={on}
-                onClick={() => onToggleAdType(o.value)}
-              >
-                {o.label} <span style={{ opacity: 0.7 }}>{adTypeCounts[o.value] || 0}</span>
-              </button>
-            );
-          })}
-          {removeBtn("type")}
-        </div>
-      )}
-
-      {conversionChoices && facets.includes("conversion") && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
-          <span className={styles.muted} style={{ fontWeight: 600 }} title="What the ad's ad set is optimised for">
-            Optimised for
-          </span>
-          {conversionChoices.map((o) => {
-            const on = conversionKeys.includes(o.key);
-            return (
-              <button key={o.key} type="button" className={on ? styles.btnPrimary : styles.btnSecondary} aria-pressed={on} onClick={() => onToggleConversion(o.key)}>
-                {o.label} <span style={{ opacity: 0.7 }}>{o.count}</span>
-              </button>
-            );
-          })}
-          {conversionChoices.length === 0 && <span className={styles.muted}>No ads to choose from</span>}
-          {removeBtn("conversion")}
-        </div>
-      )}
-
-      {ctaChoices && facets.includes("cta") && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
-          <span className={styles.muted} style={{ fontWeight: 600 }} title="The button on the ad">
-            Call to action
-          </span>
-          {ctaChoices.map((o) => {
-            const on = ctaKeys.includes(o.key);
-            return (
-              <button key={o.key} type="button" className={on ? styles.btnPrimary : styles.btnSecondary} aria-pressed={on} onClick={() => onToggleCta(o.key)}>
-                {o.label} <span style={{ opacity: 0.7 }}>{o.count}</span>
-              </button>
-            );
-          })}
-          {ctaChoices.length === 0 && <span className={styles.muted}>No ads to choose from</span>}
-          {removeBtn("cta")}
+      {adTypes && (
+        <div className={styles.fmBar}>
+          {facets.map((id) => (
+            <FilterPill
+              key={id}
+              label={FACET_NAMES[id]}
+              options={FACET_OPTIONS[id]}
+              selected={FACET_SELECTED[id]}
+              onToggle={FACET_TOGGLE[id]}
+              onClear={() => FACET_CLEAR[id]()}
+              onRemove={() => onRemoveFacet(id)}
+              autoOpen={justAdded === id}
+            />
+          ))}
+          <AddFilterMenu options={Object.entries(FACET_NAMES).filter(([id]) => !facets.includes(id)).map(([id, label]) => ({ id, label }))} onPick={(id) => { setJustAdded(id); onAddFacet(id); }} />
+          {facets.length > 0 && <button type="button" className={styles.fmLink} onClick={() => facets.forEach((id) => FACET_CLEAR[id]())}>Clear all</button>}
         </div>
       )}
 
