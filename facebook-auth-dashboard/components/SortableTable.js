@@ -275,6 +275,8 @@ export default function SortableTable({
   // Optional (row, index) => string identifying a row across re-sorts; defaults to row.id, then position.
   rowKey,
   searchPlaceholder = "Search…",
+  // Optional node shown under "No matches for …" (e.g. Custom Views: the search may be hidden by the view's own name filter).
+  noMatchExtra = null,
   resizableColumns = false,
   fixedColumnWidths = false,
   renderRowExtra,
@@ -595,7 +597,10 @@ export default function SortableTable({
       )}
 
       {sorted.length === 0 ? (
-        <p className={styles.sub}>No matches for &quot;{search}&quot;.</p>
+        <>
+          <p className={styles.sub}>No matches for &quot;{search}&quot;.</p>
+          {noMatchExtra}
+        </>
       ) : (
         <div className={styles.tableScroll} style={{ maxHeight }} onScroll={pinnedRow ? handleMainScroll : undefined}>
           <table

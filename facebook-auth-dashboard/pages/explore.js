@@ -232,6 +232,7 @@ const METRIC_FILTER_OPERATOR_WORDS = {
 
 // What Report format filters by: nothing.
 // the row ids a search also matches: its own id and, further down the tree, the campaign / ad set / ad it belongs to
+const NAME_FIELD_LABELS = { campaignName: "Campaign name", adsetName: "Ad set name", adName: "Ad name", productName: "Product name" };
 const ID_SEARCH_KEYS = ["entityId", "campaignId", "adsetId", "adId"];
 const NO_RESULT_FILTERS = { metricConditions: [], statusValues: null, needsAttention: false, adTypes: [], conversions: [], ctas: [] };
 // Ad type / Optimised for / Call to action: read from each ad (or its ad set) in the background once a person adds such a filter (see loadFacets).
@@ -2625,6 +2626,8 @@ export default function Explore() {
               tableFirstColFrozen={activeView.tableFirstColFrozen}
               tableColorScales={activeView.tableColorScales}
               onTableViewChange={updateActive}
+              nameFilters={activeView.nameFilters || []}
+              onClearNameFilters={() => { updateActive({ nameFilters: [] }); runQueryForView({ ...activeView, nameFilters: [] }, false); }}
             />
           ) : result.meta.lazyDates ? (
             <Loader timer label="Loading every date for the chart…" />
@@ -3698,6 +3701,8 @@ function ExploreResultsTable({
   tableFirstColFrozen,
   tableColorScales,
   onTableViewChange,
+  nameFilters = [],
+  onClearNameFilters,
   reportFormat = false,
 }) {
   const isMobile = useIsMobile();
@@ -4942,6 +4947,15 @@ function ExploreResultsTable({
           searchVersion={expansions}
           rowKey={(row) => `${row.accountId ?? ""}|${row.entityId ?? row.label ?? ""}|${row.breakdownLabel ?? ""}|${row.date ?? ""}`}
           searchPlaceholder="Search rows, or paste an ad / ad set / campaign ID…"
+          noMatchExtra={
+            nameFilters.length > 0 && onClearNameFilters ? (
+              <p className={styles.sub}>
+                This view only lists rows whose {nameFilters.map((f) => `${(NAME_FIELD_LABELS[f.field] || f.field).toLowerCase()} ${f.mode === "include" ? "includes" : "excludes"} “${f.value}”`).join(" and ")}
+                {meta.filteredByNameCount > 0 ? `, and hides ${meta.filteredByNameCount} other rows` : ""}. What you searched for may be one of those hidden rows.{" "}
+                <button type="button" className={styles.linkButton} onClick={onClearNameFilters}>Remove the name filter and run again</button>
+              </p>
+            ) : null
+          }
           resizableColumns
           renderRowExtra={drillDownEnabled || timePivotEnabled ? renderRowExtra : undefined}
           onSortChange={(key, dir) => {
