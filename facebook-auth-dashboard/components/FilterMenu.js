@@ -1,0 +1,78 @@
+import { useEffect, useRef, useState } from "react";
+import styles from "@/styles/Home.module.css";
+
+// Ads Manager-style filters: `AddFilterMenu` ("+ Add filter" with a list of filter kinds) and `FilterPill` (one active filter: its name and picked values on a
+// button that opens a checkbox list with counts, a search box when the list is long, and Clear / Done). Used by the Copy Ads picker.
+
+function useDismiss(open, setOpen, ref) {
+  useEffect(() => {
+    if (!open) return;
+    const down = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const key = (e) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", down); document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key); };
+  }, [open]);   // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** options: [{ id, label }] the filter kinds not added yet. */
+export function AddFilterMenu({ options, onPick }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useDismiss(open, setOpen, ref);
+  if (!options.length) return null;
+  return (
+    <span className={styles.fmWrap} ref={ref}>
+      <button type="button" className={styles.fmTrigger} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>+ Add filter <span className={styles.fmCaret}>▼</span></button>
+      {open && (
+        <div className={styles.fmPop} role="menu" style={{ minWidth: 200 }}>
+          <div className={styles.fmList}>
+            {options.map((o) => <button key={o.id} type="button" role="menuitem" className={styles.fmRow} onClick={() => { setOpen(false); onPick(o.id); }}><span className={styles.fmLabel}>{o.label}</span></button>)}
+          </div>
+        </div>
+      )}
+    </span>
+  );
+}
+
+/** One active filter. options: [{ key, label, count }]; selected: keys. */
+export function FilterPill({ label, options, selected, onToggle, onClear, onRemove, autoOpen }) {
+  const [open, setOpen] = useState(!!autoOpen);
+  const [q, setQ] = useState("");
+  const ref = useRef(null);
+  useDismiss(open, setOpen, ref);
+  const picked = options.filter((o) => selected.includes(o.key));
+  const summary = picked.length === 0 ? "Any" : picked.length <= 2 ? picked.map((o) => o.label).join(", ") : `${picked[0].label} +${picked.length - 1}`;
+  const shown = q.trim() ? options.filter((o) => o.label.toLowerCase().includes(q.trim().toLowerCase())) : options;
+  return (
+    <span className={styles.fmWrap} ref={ref}>
+      <span className={`${styles.fmTrigger} ${picked.length ? styles.fmTriggerOn : ""}`} style={{ paddingRight: 8 }}>
+        <button type="button" className={styles.fmTriggerText} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)} style={{ border: "none", background: "none", color: "inherit", font: "inherit", cursor: "pointer", padding: 0 }}>
+          {label}: <span style={{ fontWeight: 600 }}>{summary}</span> <span className={styles.fmCaret}>▼</span>
+        </button>
+        <button type="button" className={styles.fmX} aria-label={`Remove the ${label} filter`} onClick={onRemove}>×</button>
+      </span>
+      {open && (
+        <div className={styles.fmPop} role="listbox" aria-label={label}>
+          {options.length > 8 && <input className={styles.fmSearch} autoFocus placeholder={`Search ${label.toLowerCase()}…`} value={q} onChange={(e) => setQ(e.target.value)} />}
+          <div className={styles.fmList}>
+            {shown.length === 0 && <div className={styles.fmEmpty}>{options.length ? "Nothing matches" : "No ads to choose from"}</div>}
+            {shown.map((o) => {
+              const on = selected.includes(o.key);
+              return (
+                <button key={o.key} type="button" role="option" aria-selected={on} className={styles.fmRow} onClick={() => onToggle(o.key)}>
+                  <span className={`${styles.fmBox} ${on ? styles.fmBoxOn : ""}`}>{on ? "✓" : ""}</span>
+                  <span className={styles.fmLabel} title={o.label}>{o.label}</span>
+                  <span className={styles.fmCount}>{o.count}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className={styles.fmFoot}>
+            <button type="button" className={styles.fmLink} disabled={!selected.length} onClick={onClear}>Clear</button>
+            <button type="button" className={styles.fmLink} onClick={() => setOpen(false)}>Done</button>
+          </div>
+        </div>
+      )}
+    </span>
+  );
+}
