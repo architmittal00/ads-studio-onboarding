@@ -54,6 +54,8 @@ import { isoDate, addDaysUTC, todayUTC, computeRange, inclusiveDayCount, formatT
 import DateRangeMenu from "@/components/DateRangeMenu";
 import { useIsMobile, MOBILE_TOP_BAR_HEIGHT } from "@/lib/useIsMobile";
 import BottomSheet from "@/components/BottomSheet";
+import { AddFilterMenu, FilterPill, MetricPill } from "@/components/FilterMenu";
+import { AD_TYPE_OPTIONS, conversionOptions, ctaOptions, applyFacetFilters, FACET_FILTERS_BY_LEVEL } from "@/lib/copyAdsFilters";
 import ExploreMobileList from "@/components/ExploreMobileList";
 import styles from "@/styles/Home.module.css";
 import { track } from "@/lib/analytics";
@@ -229,7 +231,8 @@ const METRIC_FILTER_OPERATOR_WORDS = {
 };
 
 // What Report format filters by: nothing.
-const NO_RESULT_FILTERS = { metricConditions: [], statusValues: null, needsAttention: false };
+const NO_RESULT_FILTERS = { metricConditions: [], statusValues: null, needsAttention: false, adTypes: [], conversions: [], ctas: [] };
+// Ad type / Optimised for / Call to action: read from each ad (or its ad set) in the background once a person adds such a filter (see loadFacets).
 
 function compareMetricValue(rowValue, operator, threshold) {
   if (typeof rowValue !== "number" || isNaN(rowValue) || typeof threshold !== "number" || isNaN(threshold)) return false;
@@ -267,7 +270,7 @@ function compareMetricValue(rowValue, operator, threshold) {
 // on a row with no comparable previous value, which compareMetricValue
 // already treats as "doesn't match," the same honest non-match as a missing
 // metric value.
-function applyResultFilters(rows, resultFilters, availableMetricKeys, statusAvailable = true, attention = null) {
+function applyResultFilters(rows, resultFilters, availableMetricKeys, statusAvailable = true, attention = null, level = null) {
   if (!rows) return rows;
   let out = rows;
   const conditions = (resultFilters?.metricConditions || []).filter(
@@ -300,6 +303,8 @@ function applyResultFilters(rows, resultFilters, availableMetricKeys, statusAvai
   if (resultFilters?.needsAttention && attention) {
     out = out.filter((row) => attention.needs.has(attentionKey(row.accountId, attention.level, row.entityId)));
   }
+  // Ad type / Optimised for / Call to action: only the ones this level has; a row whose details are not read yet does not match
+  out = applyFacetFilters(out, resultFilters, level);
   return out;
 }
 
@@ -359,7 +364,7 @@ function createBlankView(seedAccountId = "") {
     // are already fully computed (no re-aggregation concern the way
     // nameFilters has), and `statusValues` is `null` for "no filter" (every
     // status shown) or an explicit array of statuses to keep.
-    resultFilters: { metricConditions: [], statusValues: null, needsAttention: false },
+    resultFilters: { metricConditions: [], statusValues: null, needsAttention: false, adTypes: [], conversions: [], ctas: [] },
     // Off = only entities that spent (the default). On = also list entities with zero spend.
     includeZeroSpend: false,
     result: null,
@@ -1203,7 +1208,7 @@ export default function Explore() {
         idFilter: v.idFilter || { field: "campaignId", value: "" },
         compareCustomSince: v.compareCustomSince || "",
         compareDisplay: v.compareDisplay === "absolute" ? "absolute" : "change",
-        resultFilters: v.resultFilters || { metricConditions: [], statusValues: null, needsAttention: false },
+        resultFilters: { ...NO_RESULT_FILTERS, ...(v.resultFilters || {}) },
         tableSortKey: v.tableSortKey ?? null,
         tableSortDir: v.tableSortDir || "desc",
         includeZeroSpend: !!v.includeZeroSpend,
@@ -1695,7 +1700,7 @@ export default function Explore() {
   const filteredRows = useMemo(
     () =>
       result
-        ? applyResultFilters(result.rows, activeResultFilters, result.meta.metricKeys, !!result.meta.statusAvailable, attentionReady ? { needs: attentionNeeds, level: result.meta.level } : null)
+        ? applyResultFilters(result.rows, activeResultFilters, result.meta.metricKeys, !!result.meta.statusAvailable, attentionReady ? { needs: attentionNeeds, level: result.meta.level } : null, result.meta.level)
         : [],
     [result, activeResultFilters, attentionReady, attentionNeeds]
   );
@@ -1780,6 +1785,38 @@ export default function Explore() {
     updateActive((v) => ({ resultFilters: { ...v.resultFilters, needsAttention: !v.resultFilters.needsAttention } }));
   }
 
+  // ── Ad type / Optimised for / Call to action ──
+  // Not part of the insight rows: read for the ads (or ad sets) in the result only once a person adds one of these filters, then kept on the rows as `_facets`.
+  const level = result?.meta?.level;
+  const facetKinds = FACET_FILTERS_BY_LEVEL[level] || [];
+  const [facetBusy, setFacetBusy] = useState(false), [facetError, setFacetError] = useState("");
+  const [shownFilters, setShownFilters] = useState([]);
+  const [justAddedFilter, setJustAddedFilter] = useState(""), [openCondId, setOpenCondId] = useState(null);
+  const wantOpenCond = useRef(false);
+  // a metric filter just added opens its editor straight away
+  useEffect(() => { if (wantOpenCond.current && draftConditions.length) { setOpenCondId(draftConditions[draftConditions.length - 1].id); wantOpenCond.current = false; } }, [draftConditions.length]);   // eslint-disable-line react-hooks/exhaustive-deps   // filter kinds added from "+ Add filter" (kinds with a selection always show)
+  const rf = activeView.resultFilters;
+  const facetsSelected = (rf.adTypes?.length || 0) + (rf.conversions?.length || 0) + (rf.ctas?.length || 0);
+  useEffect(() => { if (facetsSelected > 0 && result && result.rows.some((r) => !r._facets)) loadFacets(); }, [result, facetsSelected]);   // eslint-disable-line react-hooks/exhaustive-deps
+  async function loadFacets() {
+    if (!result || facetBusy || !(level === "ad" || level === "adset")) return;
+    const ids = [...new Set(result.rows.filter((r) => r.entityId && !r._facets).map((r) => r.entityId))];
+    if (!ids.length) return;
+    setFacetBusy(true); setFacetError("");
+    try {
+      const got = {};
+      for (let i = 0; i < ids.length; i += 300) {
+        const res = await fetchWithTimeout("/api/fb/entity-facets", { idempotent: true, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ level, ids: ids.slice(i, i + 300) }) });
+        const json = await readApiResponse(res);
+        Object.assign(got, json.facets || {});
+        if (json.error) setFacetError(json.error);
+      }
+      const source = result;
+      updateActive((v) => (v.result && isSameResultQuery(v.result, source) ? { result: { ...v.result, rows: v.result.rows.map((r) => (r.entityId && got[r.entityId] ? { ...r, _facets: got[r.entityId] } : r)) } } : {}));
+    } catch (e) { setFacetError(e.message || "Could not read the ads."); }
+    setFacetBusy(false);
+  }
+
   // Prefixes each row's `label` with its account's name whenever more than
   // one account is selected, so ExploreChart's pivot-by-label logic
   // naturally separates accounts into distinct lines/bars/series — purely a
@@ -1847,7 +1884,7 @@ export default function Explore() {
     if (!result.meta.lazyDates) return { rows: filteredRows, meta: result.meta };
     const spec = buildQuerySpecFromView({ ...activeView, viewMode: "chart" }, customMetrics, adAccounts);
     const full = await fetchExploreInsights(spec);
-    return { rows: applyResultFilters(full.rows, activeResultFilters, full.meta.metricKeys, !!full.meta.statusAvailable, null), meta: full.meta };
+    return { rows: applyResultFilters(full.rows, activeResultFilters, full.meta.metricKeys, !!full.meta.statusAvailable, null, full.meta.level), meta: full.meta };
   }
 
   async function handleExportCsv() {
@@ -1967,6 +2004,7 @@ export default function Explore() {
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   // Which condition's metric/operator picker sheet is open: { id, kind: "metric" | "operator" }.
   const [filterPick, setFilterPick] = useState(null);
+  useEffect(() => { if (mobileFiltersOpen && facetKinds.length) loadFacets(); }, [mobileFiltersOpen]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   // Phone filter sheet: statuses as tappable chips, each metric condition as a
   // card that reads like a sentence ("Spend is at least 1,000"), a live
@@ -1974,19 +2012,20 @@ export default function Explore() {
   function renderMobileFilterSheet() {
     const numericKeys = (result?.meta.metricKeys || []).filter((k) => effectiveCatalog.find((m) => m.key === k)?.format !== "text");
     const statusSelected = (s) => !activeView.resultFilters.statusValues || activeView.resultFilters.statusValues.includes(s);
-    const hasAnyFilter = draftConditions.length > 0 || !!activeView.resultFilters.statusValues || !!activeView.resultFilters.needsAttention || activeView.resultFilters.metricConditions.length > 0;
+    const hasAnyFilter = draftConditions.length > 0 || !!activeView.resultFilters.statusValues || !!activeView.resultFilters.needsAttention || activeView.resultFilters.metricConditions.length > 0 || facetsSelected > 0;
     // What the table would show if the drafts were applied right now.
     const previewCount = applyResultFilters(
       result.rows,
       { ...activeView.resultFilters, metricConditions: draftConditions },
       result.meta.metricKeys,
       !!result.meta.statusAvailable,
-      attentionReady ? { needs: attention.needs, level: result.meta.level } : null
+      attentionReady ? { needs: attention.needs, level: result.meta.level } : null,
+      result.meta.level
     ).length;
     const pickingCond = filterPick ? draftConditions.find((c) => c.id === filterPick.id) : null;
     function clearAll() {
       setDraftConditions([]);
-      updateActive((v) => ({ resultFilters: { ...v.resultFilters, metricConditions: [], statusValues: null, needsAttention: false } }));
+      updateActive((v) => ({ resultFilters: { ...v.resultFilters, metricConditions: [], statusValues: null, needsAttention: false, adTypes: [], conversions: [], ctas: [] } }));
     }
     return (
       <BottomSheet
@@ -2048,6 +2087,25 @@ export default function Explore() {
             </div>
           </div>
         )}
+
+        {facetKinds.map((id) => {
+          const { sel: fsel, options: fopt } = buildFacetOptions();
+          const names = { adTypes: "Ad type", conversions: "Optimised for", ctas: "Call to action" };
+          const pickF = (k) => updateActive((v) => { const cur = v.resultFilters[id] || []; return { resultFilters: { ...v.resultFilters, [id]: cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k] } }; });
+          return (
+            <div key={id} className={styles.fsSection}>
+              <div className={styles.fsLabel}>{names[id]}</div>
+              <div className={styles.fsChips}>
+                {fopt[id].length === 0 && <span className={styles.fsHint}>{facetBusy ? "Reading the ads…" : "Nothing to choose from"}</span>}
+                {fopt[id].map((o) => (
+                  <button key={o.key} type="button" aria-pressed={fsel[id].includes(o.key)} className={fsel[id].includes(o.key) ? `${styles.fsChip} ${styles.fsChipOn}` : styles.fsChip} onClick={() => pickF(o.key)}>
+                    {o.label} ({o.count})
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
 
         <div className={styles.fsSection}>
           <div className={styles.fsLabel}>Metrics</div>
@@ -2238,117 +2296,92 @@ export default function Explore() {
     );
   }
 
+  // the picked values and the choices (with counts) of every result filter kind, shared by the desktop pills and the phone sheet
+  function buildFacetOptions() {
+    const sel = { status: rf.statusValues || [], attention: rf.needsAttention ? ["on"] : [], adTypes: rf.adTypes || [], conversions: rf.conversions || [], ctas: rf.ctas || [] };
+    const facetRows = result.rows.map((r) => r._facets || {});
+    const keepSelected = (list, selected, all) => { for (const k of selected) if (!list.some((o) => o.key === k)) { const f = all.find((o) => o.key === k); list.push({ key: k, label: f?.label || k, count: 0 }); } return list; };
+    const options = {
+      status: availableStatuses.map((st) => ({ key: st, label: humanizeStatus(st), count: result.rows.filter((r) => (/_PAUSED$/.test(r.status || "") ? "PAUSED" : r.status) === st).length })),
+      attention: [{ key: "on", label: "Only rows your rules flagged", count: attention.count }],
+      adTypes: keepSelected(AD_TYPE_OPTIONS.map((o) => ({ key: o.value, label: o.label, count: facetRows.filter((f) => (f.adTypes || []).includes(o.value)).length })).filter((o) => o.count > 0), sel.adTypes, AD_TYPE_OPTIONS.map((o) => ({ key: o.value, label: o.label }))),
+      conversions: keepSelected(conversionOptions(facetRows), sel.conversions, conversionOptions(facetRows)),
+      ctas: keepSelected(ctaOptions(facetRows), sel.ctas, ctaOptions(facetRows)),
+    };
+    return { sel, options };
+  }
+
   function renderFilterCard() {
+    const NAMES = { status: "Status", attention: "Needs attention", adTypes: "Ad type", conversions: "Optimised for", ctas: "Call to action" };
+    const kinds = [
+      result.meta.statusAvailable && availableStatuses.length > 0 && "status",
+      showAttention && "attention",
+      ...facetKinds,
+    ].filter(Boolean);
+    const { sel, options } = buildFacetOptions();
+    const isShown = (id) => shownFilters.includes(id) || sel[id].length > 0;
+    const toggle = {
+      status: (st) => updateActive((v) => { const cur = v.resultFilters.statusValues; const next = !cur ? [st] : cur.includes(st) ? cur.filter((x) => x !== st) : [...cur, st]; return { resultFilters: { ...v.resultFilters, statusValues: next.length ? next : null } }; }),
+      attention: () => toggleNeedsAttention(),
+      adTypes: (k) => toggleFacet("adTypes", k), conversions: (k) => toggleFacet("conversions", k), ctas: (k) => toggleFacet("ctas", k),
+    };
+    function toggleFacet(field, k) {
+      updateActive((v) => { const cur = v.resultFilters[field] || []; return { resultFilters: { ...v.resultFilters, [field]: cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k] } }; });
+    }
+    const clearOne = (id) => updateActive((v) => ({ resultFilters: { ...v.resultFilters, ...(id === "status" ? { statusValues: null } : id === "attention" ? { needsAttention: false } : { [id]: [] }) } }));
+    const hasAny = draftConditions.length > 0 || kinds.some((id) => sel[id].length > 0);
+    const emptyText = facetBusy ? "Reading the ads…" : "Nothing to choose from";
+    const numericMetrics = result.meta.metricKeys.filter((k) => effectiveCatalog.find((m) => m.key === k)?.format !== "text").map((k) => ({ key: k, label: effectiveCatalog.find((m) => m.key === k)?.label || k }));
     return (
       <div className={styles.card} style={{ padding: 12 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <span className={styles.muted} style={{ fontWeight: 600 }}>
-                Filter results
-              </span>
-              <button type="button" className={styles.btnSecondary} onClick={addDraftCondition}>
-                + Metric filter
-              </button>
-              {(draftConditions.length > 0 || hasPendingMetricChanges) && (
-                <button
-                  type="button"
-                  className={styles.btnPrimary}
-                  disabled={!hasPendingMetricChanges}
-                  onClick={applyMetricFilters}
-                >
-                  Apply Filters
-                </button>
-              )}
-            </div>
-
-            {draftConditions.length > 0 && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
-                {draftConditions.map((c) => (
-                  <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <select
-                      className={styles.select}
-                      value={c.metricKey}
-                      onChange={(e) => updateDraftCondition(c.id, { metricKey: e.target.value })}
-                    >
-                      {result.meta.metricKeys
-                        .filter((k) => effectiveCatalog.find((m) => m.key === k)?.format !== "text")
-                        .map((k) => (
-                          <option key={k} value={k}>
-                            {effectiveCatalog.find((m) => m.key === k)?.label || k}
-                          </option>
-                        ))}
-                    </select>
-                    {/* "% Change" only makes sense (and only has data) once
-                        the view is actually comparing to a previous period
-                        — hidden rather than shown-but-always-empty otherwise. */}
-                    {result.meta.compareToPrevious && (
-                      <select
-                        className={styles.select}
-                        value={c.basis || "value"}
-                        onChange={(e) => updateDraftCondition(c.id, { basis: e.target.value })}
-                      >
-                        <option value="value">Value</option>
-                        <option value="change">% Change</option>
-                      </select>
-                    )}
-                    <select
-                      className={styles.select}
-                      value={c.operator}
-                      onChange={(e) => updateDraftCondition(c.id, { operator: e.target.value })}
-                    >
-                      {METRIC_FILTER_OPERATORS.map((op) => (
-                        <option key={op.value} value={op.value}>
-                          {op.label}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="number"
-                      className={styles.select}
-                      style={{ width: 110 }}
-                      value={c.value}
-                      onChange={(e) => updateDraftCondition(c.id, { value: e.target.value === "" ? "" : Number(e.target.value) })}
-                      onKeyDown={(e) => e.key === "Enter" && applyMetricFilters()}
-                    />
-                    {c.basis === "change" && result.meta.compareToPrevious && <span className={styles.muted}>%</span>}
-                    <button
-                      type="button"
-                      className={styles.btnSecondary}
-                      onClick={() => removeDraftCondition(c.id)}
-                      aria-label="Remove filter"
-                    >
-                      <CloseIcon size={12} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {result.meta.statusAvailable && availableStatuses.length > 0 && (
-              <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", marginTop: 12 }}>
-                <span className={styles.muted}>Status</span>
-                {availableStatuses.map((s) => (
-                  <label key={s} style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 13 }}>
-                    <input
-                      type="checkbox"
-                      checked={!activeView.resultFilters.statusValues || activeView.resultFilters.statusValues.includes(s)}
-                      onChange={() => toggleStatus(s)}
-                    />
-                    {humanizeStatus(s)}
-                  </label>
-                ))}
-              </div>
-            )}
-
-            {showAttention && (
-              <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", marginTop: 12 }}>
-                <span className={styles.muted}>Recommendations</span>
-                <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 13 }} title="Only rows your rules flagged (the ones marked !)">
-                  <input type="checkbox" checked={!!activeView.resultFilters.needsAttention} disabled={attentionBusy} onChange={toggleNeedsAttention} />
-                  Needs attention ({attentionBusy ? "checking…" : attention.count})
-                </label>
-              </div>
-            )}
-          </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <span className={styles.muted} style={{ fontWeight: 600 }}>Filter results</span>
+          {facetBusy && <span className={styles.muted} style={{ fontSize: 12 }}>Reading the ads…</span>}
+          {facetError && <span style={{ fontSize: 12, color: "#b45309" }}>{facetError}</span>}
+        </div>
+        <div className={styles.fmBar}>
+          {draftConditions.map((c) => (
+            <MetricPill
+              key={c.id}
+              condition={c}
+              metrics={numericMetrics}
+              operators={METRIC_FILTER_OPERATORS}
+              bases={result.meta.compareToPrevious ? [{ value: "value", label: "Value" }, { value: "change", label: "% change" }] : null}
+              onChange={(patch) => updateDraftCondition(c.id, patch)}
+              onApply={applyMetricFilters}
+              onRemove={() => removeDraftCondition(c.id)}
+              pending={hasPendingMetricChanges}
+              autoOpen={openCondId === c.id}
+            />
+          ))}
+          {kinds.filter(isShown).map((id) => (
+            <FilterPill
+              key={id}
+              label={NAMES[id]}
+              options={options[id]}
+              selected={sel[id]}
+              onToggle={toggle[id]}
+              onClear={() => clearOne(id)}
+              onRemove={() => { clearOne(id); setShownFilters((f) => f.filter((x) => x !== id)); }}
+              autoOpen={justAddedFilter === id}
+              emptyText={emptyText}
+            />
+          ))}
+          <AddFilterMenu
+            options={[{ id: "metric", label: "Metric (spend, CTR, purchases…)" }, ...kinds.filter((id) => !isShown(id)).map((id) => ({ id, label: NAMES[id] }))]}
+            onPick={(id) => {
+              if (id === "metric") { wantOpenCond.current = true; addDraftCondition(); return; }
+              setJustAddedFilter(id); setShownFilters((f) => [...f, id]);
+              if (facetKinds.includes(id)) loadFacets();
+            }}
+          />
+          {hasAny && (
+            <button type="button" className={styles.fmLink} onClick={() => { setDraftConditions([]); updateActive((v) => ({ resultFilters: { ...NO_RESULT_FILTERS } })); }}>
+              Clear all
+            </button>
+          )}
+        </div>
+      </div>
     );
   }
 
@@ -2448,7 +2481,7 @@ export default function Explore() {
                   className={styles.linkButton}
                   onClick={() => {
                     setDraftConditions([]);
-                    updateActive((v) => ({ resultFilters: { ...v.resultFilters, metricConditions: [], statusValues: null, needsAttention: false } }));
+                    updateActive((v) => ({ resultFilters: { ...v.resultFilters, metricConditions: [], statusValues: null, needsAttention: false, adTypes: [], conversions: [], ctas: [] } }));
                   }}
                 >
                   Clear filters

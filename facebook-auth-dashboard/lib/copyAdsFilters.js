@@ -141,3 +141,18 @@ export function ctaOptions(rows) {
   for (const r of rows || []) for (const t of r.ctas || []) { const x = m.get(t.key) || { key: t.key, label: t.label, count: 0 }; x.count += 1; m.set(t.key, x); }
   return [...m.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }
+
+// ── Custom Views: the same three filters on rows that carry `_facets` ({ adTypes, ctas, conversionEvent }), read in the background (pages/api/fb/entity-facets.js) ──
+/** Which of the three each level can filter by: ads have all, ad sets only what they are optimised for. */
+export const FACET_FILTERS_BY_LEVEL = { ad: ["adTypes", "conversions", "ctas"], adset: ["conversions"] };
+
+/** rf = { adTypes: [], conversions: [], ctas: [] } (keys picked). A row whose details are not read yet does not match a picked filter. */
+export function applyFacetFilters(rows, rf, level) {
+  if (!rows) return rows;
+  const allowed = FACET_FILTERS_BY_LEVEL[level] || [];
+  let out = rows;
+  if (allowed.includes("adTypes") && rf?.adTypes?.length) out = out.filter((r) => (r._facets?.adTypes || []).some((t) => rf.adTypes.includes(t)));
+  if (allowed.includes("conversions") && rf?.conversions?.length) out = out.filter((r) => rf.conversions.includes(r._facets?.conversionEvent?.key));
+  if (allowed.includes("ctas") && rf?.ctas?.length) out = out.filter((r) => (r._facets?.ctas || []).some((t) => rf.ctas.includes(t.key)));
+  return out;
+}

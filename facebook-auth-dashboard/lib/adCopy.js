@@ -305,7 +305,7 @@ export async function fetchAdsInAdsetForCopy(token, adsetId, { onBatch } = {}) {
 // under the current field name/permission, this retries the WHOLE batch
 // without it rather than silently losing every ad in that batch — safer
 // than trying to isolate which one id was the problem.
-async function fetchAdsBatchForListing(token, ids) {
+export async function fetchAdsBatchForListing(token, ids) {
   try {
     return await graphGet("", token, { ids: ids.join(","), fields: LIST_AD_FIELDS });
   } catch (err) {
