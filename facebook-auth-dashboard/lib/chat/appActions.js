@@ -31,7 +31,7 @@ export const APP_ACTIONS = [
   A("account_creatives", "read", "GET", "/api/fb/account-creatives", "Existing creatives of the account (for swapping an ad's creative).", "accountId"),
   A("interest_search", "read", "GET", "/api/fb/interest-search", "Search interests to target.", "q, limit?, accountId"),
   A("targeting_search", "read", "GET", "/api/fb/targeting-search", "Search locations or languages for targeting.", "q, type (location|language), limit?"),
-  A("copy_source_ads", "read", "GET", "/api/fb/copy-ads/source-ads", "Browse ads (any account the person can use) to copy. Each ad carries conversionEvent.label (what its ad set is optimised for: Purchases, Purchase value, Add to cart, Landing page views, ...) and adTypes: filter by them when asked, e.g. only ads optimised for purchases.", "accountId, since?, until?"),
+  A("copy_source_ads", "read", "GET", "/api/fb/copy-ads/source-ads", "Browse ads (any account the person can use) to copy. Each ad carries conversionEvent.label (what its ad set is optimised for: Purchases, Purchase value, Add to cart, Landing page views, ...) ctas (its call-to-action buttons: Shop now, Learn more, ...) and adTypes: filter by them when asked, e.g. only ads optimised for purchases.", "accountId, since?, until?"),
   A("copy_adset_ads", "read", "GET", "/api/fb/copy-ads/adset-ads", "Ads of one ad set, ready to copy.", "adsetId"),
   A("rules_check", "read", "GET", "/api/fb/rules/check", "Check an ad account against the account health rules.", "accountId"),
   A("custom_rules", "read", "GET", "/api/fb/custom-rules", "The person's saved custom alert rules.", ""),

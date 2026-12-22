@@ -80,7 +80,7 @@ function copyAdFields(withInstagram, withPlacementAssets = true) {
     "adset{id,name,optimization_goal,promoted_object{custom_event_type,custom_conversion_id}},campaign{id,name}," +
     // url_tags, Advantage+ creative settings and site links: carried onto the copy (full variant only, like the placement
     // fields below: the list and the ad editor read the lighter set).
-    `creative{id,object_type,${withPlacementAssets ? "url_tags,degrees_of_freedom_spec,creative_sourcing_spec{site_links_spec}," : ""}product_set_id,thumbnail_url,effective_object_story_id,` +
+    `creative{id,object_type,call_to_action_type,${withPlacementAssets ? "url_tags,degrees_of_freedom_spec,creative_sourcing_spec{site_links_spec}," : ""}product_set_id,thumbnail_url,effective_object_story_id,` +
     "facebook_branded_content,instagram_branded_content,branded_content," +
     `object_story_spec{page_id${withInstagram ? ",instagram_user_id" : ""},` +
     "link_data{link,message,name,description,call_to_action,image_hash," +

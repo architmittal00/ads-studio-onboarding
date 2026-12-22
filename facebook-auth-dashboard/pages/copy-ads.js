@@ -19,7 +19,7 @@ import { useAccounts } from "@/components/AccountProvider";
 import { RANGE_PRESETS, computeRange } from "@/lib/dateRanges";
 import { DEFAULT_COPY_METRIC_KEYS } from "@/lib/adCopy";
 import { METRIC_CATALOG, formatMetricValue } from "@/lib/insightsMetrics";
-import { METRIC_FILTER_OPERATORS, applyResultFilters, AD_TYPE_OPTIONS, applyAdTypeFilter, applyConversionFilter, conversionOptions } from "@/lib/copyAdsFilters";
+import { METRIC_FILTER_OPERATORS, applyResultFilters, AD_TYPE_OPTIONS, applyAdTypeFilter, applyConversionFilter, conversionOptions, applyCtaFilter, ctaOptions } from "@/lib/copyAdsFilters";
 import { fetchWithTimeout, parseJsonResponse, responseError } from "@/lib/fetchJson";
 import { getCopyAdsQueryPanelCollapsed, setCopyAdsQueryPanelCollapsed } from "@/lib/clientStorage";
 import styles from "@/styles/Home.module.css";
@@ -162,6 +162,9 @@ function MetricFilterBar({
   conversionKeys,
   conversionChoices,
   onToggleConversion,
+  ctaKeys,
+  ctaChoices,
+  onToggleCta,
 }) {
   return (
     <div className={styles.card} style={{ padding: 12, marginBottom: 20 }}>
@@ -216,6 +219,22 @@ function MetricFilterBar({
             const on = conversionKeys.includes(o.key);
             return (
               <button key={o.key} type="button" className={on ? styles.btnPrimary : styles.btnSecondary} aria-pressed={on} onClick={() => onToggleConversion(o.key)}>
+                {o.label} <span style={{ opacity: 0.7 }}>{o.count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {ctaChoices && ctaChoices.length > 0 && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+          <span className={styles.muted} style={{ fontWeight: 600 }} title="The button on the ad">
+            Call to action
+          </span>
+          {ctaChoices.map((o) => {
+            const on = ctaKeys.includes(o.key);
+            return (
+              <button key={o.key} type="button" className={on ? styles.btnPrimary : styles.btnSecondary} aria-pressed={on} onClick={() => onToggleCta(o.key)}>
                 {o.label} <span style={{ opacity: 0.7 }}>{o.count}</span>
               </button>
             );
@@ -643,19 +662,25 @@ export default function CopyAdsPage() {
   function toggleAdType(t) {
     setAdTypeFilter((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
   }
-  // "Optimised for": the conversion event of each ad's ad set. Each facet's counts follow the other one's selection, so a chip's number is what picking it would show.
+  // Ad type, "Optimised for" (the conversion event of each ad's ad set) and "Call to action" are three facets. Each one's chip counts follow the other two's selection,
+  // so a chip's number is what picking it would show.
   const [conversionFilter, setConversionFilter] = useState([]);
-  function toggleConversion(k) {
-    setConversionFilter((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
-  }
+  const [ctaFilter, setCtaFilter] = useState([]);
+  const toggleIn = (setter) => (k) => setter((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
+  const toggleConversion = toggleIn(setConversionFilter), toggleCta = toggleIn(setCtaFilter);
+  const without = (skip) => {
+    let rows = ads;
+    if (skip !== "type") rows = applyAdTypeFilter(rows, adTypeFilter);
+    if (skip !== "conversion") rows = applyConversionFilter(rows, conversionFilter);
+    if (skip !== "cta") rows = applyCtaFilter(rows, ctaFilter);
+    return rows;
+  };
   const adTypeCounts = {};
-  for (const a of applyConversionFilter(ads, conversionFilter)) for (const t of a.adTypes || []) adTypeCounts[t] = (adTypeCounts[t] || 0) + 1;
-  const conversionChoices = (() => {
-    const list = conversionOptions(applyAdTypeFilter(ads, adTypeFilter));
-    for (const k of conversionFilter) if (!list.some((o) => o.key === k)) { const l = conversionOptions(ads).find((o) => o.key === k); if (l) list.push({ ...l, count: 0 }); }
-    return list;
-  })();
-  const filteredAds = applyConversionFilter(applyAdTypeFilter(applyResultFilters(ads, appliedConditions, metricKeys), adTypeFilter), conversionFilter);
+  for (const a of without("type")) for (const t of a.adTypes || []) adTypeCounts[t] = (adTypeCounts[t] || 0) + 1;
+  const withSelected = (list, selected, all) => { for (const k of selected) if (!list.some((o) => o.key === k)) { const l = all.find((o) => o.key === k); if (l) list.push({ ...l, count: 0 }); } return list; };
+  const conversionChoices = withSelected(conversionOptions(without("conversion")), conversionFilter, conversionOptions(ads));
+  const ctaChoices = withSelected(ctaOptions(without("cta")), ctaFilter, ctaOptions(ads));
+  const filteredAds = applyCtaFilter(applyConversionFilter(applyAdTypeFilter(applyResultFilters(ads, appliedConditions, metricKeys), adTypeFilter), conversionFilter), ctaFilter);
 
   // "Select all" only ever acts on what's currently visible (filtered) and
   // actually selectable (copyable) — same scope `toggle` already enforces
@@ -1050,6 +1075,9 @@ export default function CopyAdsPage() {
             conversionKeys={conversionFilter}
             conversionChoices={conversionChoices}
             onToggleConversion={toggleConversion}
+            ctaKeys={ctaFilter}
+            ctaChoices={ctaChoices}
+            onToggleCta={toggleCta}
           />
 
           <div ref={tableRef}>
@@ -1060,7 +1088,7 @@ export default function CopyAdsPage() {
               defaultSortDir="asc"
               searchable
               searchKeys={["name", "campaignName", "adsetName"]}
-              emptyMessage={appliedConditions.length > 0 || adTypeFilter.length > 0 || conversionFilter.length > 0 ? "No ads match the current filters." : "No ads found in this account."}
+              emptyMessage={appliedConditions.length > 0 || adTypeFilter.length > 0 || conversionFilter.length > 0 || ctaFilter.length > 0 ? "No ads match the current filters." : "No ads found in this account."}
               fixedColumnWidths
               maxHeight={tableMaxHeight}
             />

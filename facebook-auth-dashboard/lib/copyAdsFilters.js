@@ -114,3 +114,28 @@ export function conversionOptions(rows) {
   for (const r of rows || []) { const e = r.conversionEvent; if (!e) continue; const x = m.get(e.key) || { key: e.key, label: e.label, count: 0 }; x.count += 1; m.set(e.key, x); }
   return [...m.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }
+
+// ── Call to action (Shop now, Learn more, Notify me, ...) ──
+const CTA_LABEL = { NO_BUTTON: "No button" };
+const ctaWords = (code) => CTA_LABEL[code] || String(code || "").toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+
+/** The call-to-action buttons an ad has, as [{ key, label }]: the creative's own button (single image / video / carousel / template), its Advantage+ list of buttons, or the button of the post it uses. An ad with none gets "No button". */
+export function ctaTypesOf(ad) {
+  const c = ad?.creative || {}, o = c.object_story_spec || {};
+  const codes = [o.link_data?.call_to_action?.type, o.video_data?.call_to_action?.type, o.template_data?.call_to_action?.type, ...(c.asset_feed_spec?.call_to_action_types || []), c.call_to_action_type].filter(Boolean);
+  const unique = [...new Set(codes)];
+  return (unique.length ? unique : ["NO_BUTTON"]).map((code) => ({ key: code, label: ctaWords(code) }));
+}
+
+/** Keeps the ads that have any of the selected buttons (nothing selected = all). */
+export function applyCtaFilter(rows, selected) {
+  if (!rows || !selected || selected.length === 0) return rows;
+  return rows.filter((row) => (row.ctas || []).some((t) => selected.includes(t.key)));
+}
+
+/** The distinct buttons among rows with how many ads have each: [{ key, label, count }], most ads first. */
+export function ctaOptions(rows) {
+  const m = new Map();
+  for (const r of rows || []) for (const t of r.ctas || []) { const x = m.get(t.key) || { key: t.key, label: t.label, count: 0 }; x.count += 1; m.set(t.key, x); }
+  return [...m.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
